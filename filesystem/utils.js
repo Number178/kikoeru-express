@@ -279,7 +279,7 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
  * 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
  * @param {Object} rootFolder 根文件夹对象 { name: '别名', path: '绝对路径' }
  */
-const codeRegex = /((RJ|BJ)\d+)/;
+const codeRegex = /((RJ|BJ|VJ)\d+)/i;
 async function* getFolderList(rootFolder, current = '', depth = 0, logger = console ) { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
@@ -293,7 +293,7 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger = cons
       if ((await fs.promises.stat(absolutePath)).isDirectory()) { // 检查是否为文件夹
           if (folder.match(codeRegex)) { // 检查文件夹名称中是否含有RJ号
             // Found a work folder, don't go any deeper.
-            yield { absolutePath, relativePath, rootFolderName: rootFolder.name, code: folder.match(codeRegex)[1] };
+            yield { absolutePath, relativePath, rootFolderName: rootFolder.name, code: folder.match(codeRegex)[1].toUpperCase() };
           } else if (depth + 1 < config.scannerMaxRecursionDepth) {
             // 若文件夹名称中不含有RJ号，就进入该文件夹内部
             // Found a folder that's not a work folder, go inside if allowed.
@@ -358,6 +358,7 @@ const saveCoverImageToDisk = (stream, rjcode, type) => new Promise((resolve, rej
  * @param {number} id
  * @return {string}
  */
+const ID_TYPE_LIST = ["RJ", "BJ", "VJ"];
 const idSplitter = 1e12
 function getIdType(id) {
   const t = typeof(id);
@@ -384,20 +385,31 @@ function formatID(idDigit) {
     return `000000${idDigit}`.slice(-6);
   }
 }
+// 1 -> "RJ000001"
+// 1000000 -> "RJ01000000"
+// 1 * idSplitter + 1 -> "BJ000001"
+// 1 * idSplitter + 1000000 -> "BJ01000000"
+// 2 * idSplitter + 1 -> "VJ000001"
+// 2 * idSplitter + 1000000 -> "VJ01000000"
 function idNumberToCode(id) {
   const idDigit = getIdDigit(id);
   const idType = getIdType(id);
-  const idPrefix = ["RJ", "BJ"][idType];
+  const idPrefix = ID_TYPE_LIST[idType];
   return `${idPrefix}${formatID(idDigit)}`;
 }
+// "RJ000000001" ->                  1
+// "BJ000000001" -> 1 * idSplitter + 1
+// "VJ000000001" -> 2 * idSplitter + 1
 function codeToIdNumber(code) {
-  if (code.startsWith("RJ")) {
-    return parseInt(code.substr(2))
-  } else if (code.startsWith("BJ")) {
-    return 1 * idSplitter + parseInt(code.substr(2))
-  } else {
-    throw Error(`unkown code format: ${code}`)
+  const upcode = code.toUpperCase();
+  let idx = 0;
+  for (let type of ID_TYPE_LIST) {
+    if (upcode.startsWith(type)) {
+      return idx * idSplitter + parseInt(upcode.substr(2))
+    }
+    idx++
   }
+  throw Error(`unkown code format: ${code}`)
 }
 
 module.exports = {
@@ -413,5 +425,6 @@ module.exports = {
   idNumberToCode,
   codeToIdNumber,
   idSplitter,
+  ID_TYPE_LIST,
   scrapeWorkMemo,
 };

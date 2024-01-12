@@ -352,7 +352,7 @@ const scrapeCoverIdForTranslatedWorkFromDLsite = (rjcode, language) => new Promi
       const linked_id_list = $('.work_edition_linklist.type_trans a.work_edition_linklist_item').get()
         .map(l => l.attribs['href'])
         .filter(h => typeof h === 'string')
-        .map(h => /((RJ|BJ)\d{6,8})/.exec(h))
+        .map(h => /((RJ|BJ|VJ)\d{6,8})/.exec(h))
         .filter(r => r != null && r.length >= 2)
         .map(r =>r[1]);
       
@@ -369,7 +369,7 @@ const scrapeCoverIdForTranslatedWorkFromDLsite = (rjcode, language) => new Promi
             isNoImgMain = true;
           }
 
-          return /((RJ|BJ)\d{6,8})[_\w\.]+$/.exec(h);
+          return /((RJ|BJ|VJ)\d{6,8})[_\w\.]+$/.exec(h);
         })
         .filter(r => r != null && r.length >= 2)
         .map(r => r[1])

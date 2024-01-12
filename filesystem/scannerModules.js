@@ -274,6 +274,8 @@ function buildCoverUrl(code, type, id2Padding) {
     key2 = "doujin";
   } else if (idType === "BJ") {
     key2 = "books";
+  } else if (idType === "VJ") {
+    key2 = "professional"
   }
 
   if (type === '240x240'|| type === '360x360') { 
