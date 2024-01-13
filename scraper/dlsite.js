@@ -3,7 +3,7 @@ const cheerio = require('cheerio'); // 解析器
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
-const { idNumberToCode } = require('../filesystem/utils');
+const { idNumberToCode, getIDTypeString } = require('../filesystem/utils');
 
 /**
  * Scrapes static work metadata from public DLsite page HTML.
@@ -134,7 +134,11 @@ const scrapeStaticWorkMetadataFromDLsite = (id, language) => new Promise((resolv
       }
     })
     .then(() => {
-      if (work.vas.length === 0) { 
+      // 仅当作品是RJ的情况下，才去hvdb查找声优信息，因为hvdb上只有RJ的声优信息
+      const idTypeString = getIDTypeString(rjcode);
+      if (work.vas.length > 0) {
+        resolve(work);
+      } else if (idTypeString === "RJ") { 
         // 从 DLsite 抓不到声优信息时, 从 HVDB 抓取声优信息
         scrapeWorkMetadataFromHVDB(id)
           .then((metadata) => {
@@ -155,8 +159,15 @@ const scrapeStaticWorkMetadataFromDLsite = (id, language) => new Promise((resolv
           .catch((error) => {
             reject(new Error(error.message));
           });
-      } else {
+      } else if (idTypeString === "VJ" || idTypeString === "BJ") {
+        // 抓不到声优信息的，直接返回
+        work.vas.push({
+          id: nameToUUID("N/A"),
+          name: "N/A",
+        });
         resolve(work);
+      } else {
+        reject(new Error(`cannot handle voice actor metadata of code: ${rjcode}`))
       } 
     })
     .catch((error) => {
@@ -226,7 +237,11 @@ const scrapeStaticWorkMetadataFromDLsiteJson = (id, language) => new Promise((re
       }
     })
     .then(() => {
-      if (work.vas.length === 0) { 
+      // 仅当作品是RJ的情况下，才去hvdb查找声优信息，因为hvdb上只有RJ的声优信息
+      const idTypeString = getIDTypeString(rjcode);
+      if (work.vas.length > 0) {
+        resolve(work);
+      } else if (idTypeString === "RJ") { 
         // 从 DLsite 抓不到声优信息时, 从 HVDB 抓取声优信息
         scrapeWorkMetadataFromHVDB(id)
           .then((metadata) => {
@@ -247,8 +262,15 @@ const scrapeStaticWorkMetadataFromDLsiteJson = (id, language) => new Promise((re
           .catch((error) => {
             reject(new Error(error.message));
           });
-      } else {
+      } else if (idTypeString === "VJ" || idTypeString === "BJ") {
+        // 抓不到声优信息的，直接返回
+        work.vas.push({
+          id: nameToUUID("N/A"),
+          name: "N/A",
+        });
         resolve(work);
+      } else {
+        reject(new Error(`cannot handle voice actor metadata of code: ${rjcode}`))
       } 
     })
     .catch((error) => {

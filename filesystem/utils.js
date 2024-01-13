@@ -359,6 +359,9 @@ const saveCoverImageToDisk = (stream, rjcode, type) => new Promise((resolve, rej
  * @return {string}
  */
 const ID_TYPE_LIST = ["RJ", "BJ", "VJ"];
+// usage ID_TYPE_NUMBER.RJ == 1
+const ID_TYPE_TO_NUMBER = ID_TYPE_LIST.reduce((d, e) => (d[e] = ID_TYPE_LIST.indexOf(e), d), {})
+console.log("ID_TYPE_TO_NUMBER = ", ID_TYPE_TO_NUMBER)
 const idSplitter = 1e12
 function getIdType(id) {
   const t = typeof(id);
@@ -402,14 +405,23 @@ function idNumberToCode(id) {
 // "VJ000000001" -> 2 * idSplitter + 1
 function codeToIdNumber(code) {
   const upcode = code.toUpperCase();
-  let idx = 0;
-  for (let type of ID_TYPE_LIST) {
-    if (upcode.startsWith(type)) {
-      return idx * idSplitter + parseInt(upcode.substr(2))
-    }
-    idx++
+  const idType = getIdType(upcode);
+  const digits = parseInt(getIdDigit(upcode));
+  const n = ID_TYPE_TO_NUMBER[idType] * idSplitter + digits;
+  return n
+}
+// "RJ000001" -> "RJ"
+// 000001 -> "RJ"
+// 1 * idSplitter + 1 -> "BJ"
+// "BJ00000001" -> "BJ"
+function getIDTypeString(idNumberOrCode) {
+  const idType = getIdType(idNumberOrCode);
+  const t = typeof(idType);
+  if (t === 'number') {
+    return ID_TYPE_LIST[t];
+  } else {
+    return idType;
   }
-  throw Error(`unkown code format: ${code}`)
 }
 
 module.exports = {
@@ -425,6 +437,7 @@ module.exports = {
   idNumberToCode,
   codeToIdNumber,
   idSplitter,
+  getIDTypeString,
   ID_TYPE_LIST,
   scrapeWorkMemo,
 };
