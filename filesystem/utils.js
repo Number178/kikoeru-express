@@ -1,6 +1,8 @@
 const fs = require('fs');
+const fsPromises = fs.promises;
 const path = require('path');
 const recursiveReaddir = require('recursive-readdir');
+const iconv = require('iconv-lite');
 const { orderBy } = require('natural-orderby');
 const { joinFragments } = require('../routes/utils/url');
 const { config } = require('../config');
@@ -347,6 +349,24 @@ const saveCoverImageToDisk = (stream, rjcode, type) => new Promise((resolve, rej
   }
 });
 
+// workDir the directory to be fixed
+async function fixGBKShiftJISEncodingBug(workDir) {
+  // console.log("fix gbk shift-jis encoding bug dir: ", workDir)
+  const subItems = await fsPromises.readdir(workDir);
+  for (let item of subItems) {
+    const absItem = path.join(workDir, item);
+    const stat = fs.lstatSync(absItem);
+
+    if (stat.isDirectory()) {
+      await fixGBKShiftJISEncodingBug(absItem)
+    }
+
+    // fix name
+    const buf = iconv.encode(item, 'gbk');
+    const newName = iconv.decode(buf, 'shift-jis')
+    await fsPromises.rename(absItem, path.join(workDir, newName))
+  }
+}
 
 /**
  * 格式化 id，适配 8 位、6 位 id，转换成带有RJ前缀的番号
@@ -441,4 +461,5 @@ module.exports = {
   getIDTypeString,
   ID_TYPE_LIST,
   scrapeWorkMemo,
+  fixGBKShiftJISEncodingBug,
 };

@@ -65,6 +65,7 @@
     "express-validator": "^6.10.1",
     "htmlparser2": "^4.1.0",
     "https": "^1.0.0",
+    "iconv-lite": "^0.6.3",
     "invariant": "^2.2.4",
     "jimp": "^0.22.8",
     "jschardet": "^3.0.0",
