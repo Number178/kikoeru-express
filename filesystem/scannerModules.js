@@ -187,23 +187,25 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
       
   let metadata = null;
 
-  try {
-    metadata = await scrapeWorkMetadataFromDLsite(id, tagLanguage) // 抓取该音声的元数据
-  } catch(error) {
-    LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
+  if (metadata === null) { // dlsite html 抓取
+    try {
+      metadata = await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html")
+    } catch(error) {
+      LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
+    }
   }
 
-  if (metadata === null) {
+  if (metadata === null) { // asmr one 抓取
     try {
-      metadata = await scrapeWorkMetadataFromAsmrOne(id, tagLanguage) // 抓取该音声的元数据
+      metadata = await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
     } catch(error) {
       LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
     }
   }
 
-  if (metadata === null) {
+  if (metadata === null) { // dlsite json api 抓取
     try {
-      metadata = await scrapeWorkMetadataFromDLsiteJson(id, tagLanguage) // 抓取该音声的元数据
+      metadata = await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json")
     } catch(error) {
       LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
     }

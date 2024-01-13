@@ -361,6 +361,7 @@ const saveCoverImageToDisk = (stream, rjcode, type) => new Promise((resolve, rej
 const ID_TYPE_LIST = ["RJ", "BJ", "VJ"];
 // usage ID_TYPE_NUMBER.RJ == 1
 const ID_TYPE_TO_NUMBER = ID_TYPE_LIST.reduce((d, e) => (d[e] = ID_TYPE_LIST.indexOf(e), d), {})
+console.log("ID_TYPE_LIST = ", ID_TYPE_LIST)
 console.log("ID_TYPE_TO_NUMBER = ", ID_TYPE_TO_NUMBER)
 const idSplitter = 1e12
 function getIdType(id) {
@@ -418,7 +419,7 @@ function getIDTypeString(idNumberOrCode) {
   const idType = getIdType(idNumberOrCode);
   const t = typeof(idType);
   if (t === 'number') {
-    return ID_TYPE_LIST[t];
+    return ID_TYPE_LIST[idType];
   } else {
     return idType;
   }
