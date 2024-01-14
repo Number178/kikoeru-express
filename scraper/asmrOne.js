@@ -2,7 +2,7 @@ const cheerio = require('cheerio'); // 解析器
 
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
-const { formatID } = require('../filesystem/utils');
+const { idNumberToCode, getIdDigit, getIDTypeString } = require('../filesystem/utils');
 
 let asmrOneApiUrl = '';
 
@@ -27,13 +27,17 @@ async function updateAsmrOneApiUrl() {
 async function scrapeWorkMetadataFromAsmrOne(id) {
   if (asmrOneApiUrl === '') await updateAsmrOneApiUrl();
 
-  const rjcode = formatID(id);
-  const url = `https://api.asmr-200.com/api/workInfo/${rjcode}`;
+  const rjcode = idNumberToCode(id);
+  const idTypeString = getIDTypeString(id);
+
+  if (idTypeString !== "RJ") throw Error(`ASMR ONE can only handle RJ, ${idTypeString}, id = ${id}, typeof(id) = ${typeof(id)}`)
+
+  const digits = getIdDigit(rjcode);
+  const url = `${asmrOneApiUrl}/api/workInfo/${digits}`;
   const response = await axios.retryGet(url, {
     retry: {},
     headers: { "cookie": 'locale=zh-cn' },
   });
-  // console.log(`RJ${rjcode} asmr one data = `, response.data);
   // const data = JSON.parse(response.data);
   const data = response.data;
 

@@ -1,8 +1,8 @@
 const cheerio = require('cheerio'); // 解析器
 
 const axios = require('./axios'); // 数据请求
-const { nameToUUID } = require('./utils');
-const { formatID } = require('../filesystem/utils');
+const { nameToUUID, hasLetter } = require('./utils');
+const { idNumberToCode } = require('../filesystem/utils');
 
 // 修复之前抓取hvdb数据的bug，之前声优名字只能抓到最后一个单字而不是完整的名字，这里修复
 function scrapeHvdbHtml(data) {
@@ -40,12 +40,14 @@ function scrapeHvdbHtml(data) {
   $('a[href*="CVWorks"]').each((idx, e) => {
     const elem = $(e);
     const cvName = elem.text();
+
+    if (hasLetter(cvName)) return; // 过滤掉英文的声优名
+
     work.vas.push({
       id: nameToUUID(cvName),
       name: cvName,
     });
   })
-  
   return work;
 }
 
@@ -54,10 +56,10 @@ function scrapeHvdbHtml(data) {
  * @param {number} id Work id.
  */
 const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
-  const rjcode = formatID(id);
-  const url = `https://hvdb.me/Dashboard/WorkDetails/${id}`;
+  const rjcode = idNumberToCode(id);
+  const url = `https://hvdb.me/Dashboard/WorkDetails/${rjcode}`;
 
-  console.log(`[RJ${rjcode}] 从 HVDB 抓取元数据...`);
+  console.log(`[${rjcode}] 从 HVDB 抓取元数据...`);
   axios.retryGet(url, { retry: {} })
     .then(response => {
       console.log('res HVDB');
@@ -66,11 +68,10 @@ const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
     .then((data) => { //解析
       const work = scrapeHvdbHtml(data);
       work.id = id;
-
       if (work.tags.length === 0 && work.vas.length === 0) {
         reject(new Error('Couldn\'t parse data from HVDB work page.'));
       } else {
-        console.log(`[RJ${rjcode}] 成功从 HVDB 抓取元数据...`);
+        console.log(`[${rjcode}] 成功从 HVDB 抓取元数据...`);
         resolve(work);
       }
     })
