@@ -171,6 +171,33 @@ function uniqueFolderListSeparate(arr) {
   };
 };
 
+async function retryScrapeWorkMetadata(id, tagLanguage) {
+  const rjcode = utils.idNumberToCode(id);
+
+  try {
+    // dlsite html 抓取
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html")
+  } catch(error) {
+    LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
+  }
+
+  try {
+    // asmr one 抓取
+    return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
+  } catch(error) {
+    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
+  }
+
+  try {
+    // dlsite json api 抓取
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json")
+  } catch(error) {
+    LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
+  }
+
+  LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`)
+}
+
 /**
  * 从 DLsite 抓取该音声的元数据，并保存到数据库，
  * 返回一个 Promise 对象，处理结果: 'added' or 'failed'
@@ -185,31 +212,7 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...')
       
-  let metadata = null;
-
-  if (metadata === null) { // dlsite html 抓取
-    try {
-      metadata = await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html")
-    } catch(error) {
-      LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
-    }
-  }
-
-  if (metadata === null) { // asmr one 抓取
-    try {
-      metadata = await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
-    } catch(error) {
-      LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
-    }
-  }
-
-  if (metadata === null) { // dlsite json api 抓取
-    try {
-      metadata = await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json")
-    } catch(error) {
-      LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
-    }
-  }
+  const metadata = await retryScrapeWorkMetadata(id, tagLanguage);
 
   if (metadata === null) {
     LOG.task.error(rjcode, `元数据获取失败`)
@@ -636,7 +639,7 @@ async function updateMetadata(id, options = {}) {
   let scrapeProcessor = () => scrapeDynamicWorkMetadataFromDLsite(id);
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
     // static + dynamic
-    scrapeProcessor = () => scrapeWorkMetadataFromDLsite(id, config.tagLanguage);
+    scrapeProcessor = () => retryScrapeWorkMetadata(id, config.tagLanguage);
   }
 
   const rjcode = utils.idNumberToCode(id); // zero-pad to 6 or 8 digits
