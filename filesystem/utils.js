@@ -276,6 +276,24 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
   return tree;
 };
 
+// 修复rawCode，正确番号应该是8或6位，有的时候番号出现7位，尝试修复这些位数不对的番号
+const fixRegex = /^([a-zA-Z]{2})(\d*)$/;
+function tryNormalizeCode(rawCode) {
+  const result = fixRegex.exec(rawCode);
+  if (!result) throw new Error(`${rawCode} is not a valide code for dlsite`);
+
+  let type = result[1];
+  let digits = result[2];
+  if (digits.length < 6) {
+    while(digits.length < 6) { digits = "0".concat(digits); }
+  } else if (6 < digits.length && digits.length < 8) {
+    while(digits.length < 8) { digits = "0".concat(digits); }
+  }
+  const returnCode = `${type}${digits}`;
+  console.log("normalize ", rawCode, " to ", returnCode)
+  return returnCode;
+}
+
 /**
  * 返回一个成员为指定根文件夹下所有包含 RJ 号的音声文件夹对象的数组，
  * 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
@@ -295,7 +313,12 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger = cons
       if ((await fs.promises.stat(absolutePath)).isDirectory()) { // 检查是否为文件夹
           if (folder.match(codeRegex)) { // 检查文件夹名称中是否含有RJ号
             // Found a work folder, don't go any deeper.
-            yield { absolutePath, relativePath, rootFolderName: rootFolder.name, code: folder.match(codeRegex)[1].toUpperCase() };
+            yield {
+              absolutePath,
+              relativePath,
+              rootFolderName: rootFolder.name,
+              code: tryNormalizeCode(folder.match(codeRegex)[1].toUpperCase())
+            };
           } else if (depth + 1 < config.scannerMaxRecursionDepth) {
             // 若文件夹名称中不含有RJ号，就进入该文件夹内部
             // Found a folder that's not a work folder, go inside if allowed.
