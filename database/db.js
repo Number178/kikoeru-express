@@ -344,10 +344,11 @@ function lyricFilter(lyricFilter, knexQuery) {
       : `lyric_status LIKE '%${x}%'`)
     .join(" OR ");
 
+  let query = knexQuery;
   if (raw.length > 0) {
-    return knexQuery.whereRaw(raw);
+    query = knexQuery.whereRaw(`(${raw})`); // group in ()
   }
-  return knexQuery;
+  return query;
 }
 
 /**
