@@ -329,19 +329,25 @@ function nsfwFilter(nsfw, knexQuery) {
 
 /**
  * @param {String} lyricFilter
- *      “”： 不限制
- *      “ai”： 包含ai字幕的作品
- *      “local”： 包含本地字幕的作品
- *      “ai_local”： 包含本地字幕或者ai字幕的作品
+ * lyricFilter should be string of options, like "ai_local", "local", "local_no", "ai_local_no"
+ * condition is OR
  */
 function lyricFilter(lyricFilter, knexQuery) {
-  switch(lyricFilter) {
-    case "ai": return knexQuery.whereIn('lyric_status', ["ai", "ai_local"]); // 选择包含ai字幕的作品
-    case "local": return knexQuery.whereIn('lyric_status', ["local", "ai_local"]); // 选择包含本地字幕的作品
-    case "ai_local": return knexQuery.whereNot('lyric_status', ""); // 选择包含字幕的作品，无论是本地字幕还是ai字幕
-    case "": return knexQuery; // 无限制
-    default: return knexQuery;
+
+  const raw = lyricFilter
+    .trim()
+    .split("_")
+    .filter(x => x.length > 0)
+    .filter(x => ["local", "ai", "no"].includes(x))
+    .map(x => x === "no"
+      ? `lyric_status = ''`
+      : `lyric_status LIKE '%${x}%'`)
+    .join(" OR ");
+
+  if (raw.length > 0) {
+    return knexQuery.whereRaw(raw);
   }
+  return knexQuery;
 }
 
 /**

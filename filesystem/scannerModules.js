@@ -196,6 +196,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
   }
 
   LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`)
+  return null;
 }
 
 /**
