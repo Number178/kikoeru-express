@@ -179,6 +179,7 @@ function scrapeDlsiteJsonObject(jsonObj) {
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  * @param {String} scrapeType 抓取方式，‘html', 'json'
  */
+const defaultNVA = { id: nameToUUID("N/A"), name: "N/A" }; // 默认没有声优的情况下，也必须插入这一个N/A声优信息
 async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
   const rjcode = idNumberToCode(id);
   const localeKeyTexts = getLocalKeyText(language);
@@ -227,16 +228,17 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
   if (idTypeString === "RJ") { 
     // 从 DLsite 抓不到声优信息时, 从 HVDB 抓取声优信息
     // 如果有任何错误则直接让异常向上抛
-    const metadata = await scrapeWorkMetadataFromHVDB(id);
-    work.vas = metadata.vas;
+    try {
+      const metadata = await scrapeWorkMetadataFromHVDB(id);
+      work.vas = metadata.vas;
+    } catch (e) {
+      console.log(`[${rjcode}] HVDB scrape voice actor failed, assume it do not have VA at all`);
+    }
   }
 
   // 还是没有声优信息的话，强制默认加上一个N/A，避免数据库插入失败
   if (work.vas.length === 0) {
-    work.vas.push({
-      id: nameToUUID("N/A"),
-      name: "N/A",
-    });
+    work.vas.push(defaultNVA);
   }
 
   return work;
