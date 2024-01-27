@@ -394,14 +394,15 @@ const AdvanceSearchCondType = {
   VA: 2,
   TAG: 3,
   CIRCLE: 4,
+  CODE: 5,
 }
 // 高级搜索功能，支持多关键字聚合搜索
 function advanceSearch(conditions, username) {
   const intersectQueryList = []
   for (let cond of conditions) {
     const data = cond.d;
-    // 先只考虑全文模糊搜索（差不多够用了），以后再做其他的精准搜索类型特化
     if (cond.t === AdvanceSearchCondType.FUZZY) {
+      // 全文模糊搜索
       // console.log("cond hit")
       // 构建模糊匹配，返回work_id query
       const circleIdQuery = knex('t_circle').select('id').where('name', 'like', `%${data}%`);
@@ -419,6 +420,36 @@ function advanceSearch(conditions, username) {
 
       intersectQueryList.push(workIdQuery)
       // console.log("cond sql = ", workIdQuery.toString())
+    } else if (cond.t === AdvanceSearchCondType.TAG) {
+      // 标签id搜索
+      const workIdQuery = knex('r_tag_work').select('work_id').where('tag_id', '=', data)
+      intersectQueryList.push(workIdQuery);
+    } else if (cond.t === AdvanceSearchCondType.VA) {
+      // 声优id搜索
+      const workIdQuery = knex('r_va_work').select('work_id').where('va_id', '=', data)
+      intersectQueryList.push(workIdQuery);
+    } else if (cond.t === AdvanceSearchCondType.CIRCLE) {
+      // 社团id搜索
+      const workIdQuery = knex('t_work').select('id as work_id').where('circle_id', '=', data);
+      intersectQueryList.push(workIdQuery);
+    } else if (cond.t === AdvanceSearchCondType.CODE) {
+      // 番号搜索
+      const searchCode = data;
+      let workIdQuery = knex('t_work').select('id as work_id');
+      if (/^(RJ|BJ|VJ)\d+/i.test(searchCode)) { // search with RJ.../BJ.../VJ...
+        const idNumber = codeToIdNumber(searchCode);
+        workIdQuery = workIdQuery.where('id', '=', idNumber);
+      } else if (/^\d+/.test(searchCode)) { // search only with numbers
+        const idNumber = parseInt(searchCode);
+        workIdQuery = workIdQuery.where('id', '=', idNumber)
+        ID_TYPE_LIST.forEach((_, idTypeNumber) => {
+          if (idTypeNumber === 0) return
+          workIdQuery = workIdQuery.orWhere('id', '=', idTypeNumber * idSplitter + idNumber)
+        })
+      } else {
+        continue; // do not add workIdQuery if searchCode is not whether RJ... or pure number
+      }
+      intersectQueryList.push(workIdQuery);
     }
   }
 
