@@ -121,7 +121,7 @@ const listenPort = process.env.PORT || config.listenPort || 6789;
 const localOnly = config.blockRemoteConnection;
 
 // Note: for some unknown reasons, :: does not always work 
-localOnly ? server.listen(listenPort, 'localhost') : server.listen(listenPort);
+localOnly ? server.listen(listenPort, 'localhost') : server.listen(listenPort, "0.0.0.0");
 if (config.httpsEnabled && httpsSuccess) {
   localOnly ? httpsServer.listen(config.httpsPort, 'localhost') : httpsServer.listen(config.httpsPort);
 }
