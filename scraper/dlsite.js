@@ -214,10 +214,10 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
 
   work.id = id; // 记录id
 
-  // 如果既没有标签、也没有声优信息，则直接判定为抓取失败
-  if (work.tags.length === 0 && work.vas.length === 0) {
-    throw new Error('Couldn\'t parse data from DLsite work page.');
-  }
+  // // 如果既没有标签、也没有声优信息，则直接判定为抓取失败
+  // if (work.tags.length === 0 && work.vas.length === 0) {
+  //   throw new Error('Couldn\'t parse data from DLsite work page.');
+  // }
 
   // 有声优信息的话就可以直接返回了
   if (work.vas.length > 0) return work;
@@ -254,7 +254,30 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
 
   try {
     const response = await axios.retryGet(url, { retry: {} });
-    const data = response.data[`${rjcode}`];
+    let data = response.data[`${rjcode}`];
+    if (data === undefined) {
+      console.log(`[${rjcode}] 无法获取到动态元数据，尝试读取parent作品数据`);
+      const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+      try {
+        const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+        const parentWorkno = response.data[0].translation_info.parent_workno;
+        console.log(`[${rjcode}] parent作品为${parentWorkno}`);
+        if (parentWorkno) {
+          console.log(`[${rjcode}] 读取parent作品动态元数据: ${parentWorkno}`);
+          const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${parentWorkno}`;
+          const response = await axios.retryGet(url, { retry: {} });
+          // 将数据替换到顶层的data中
+          data = response.data[parentWorkno];
+          if (data === undefined) {
+            console.log(`[${rjcode}] 读取parent作品动态元数据失败`);
+          }
+        }
+      } catch(err) {
+        console.error(err)
+        console.log(`[${rjcode}] 尝试通过parent作品获取动态元数据失败`);
+      }
+    }
+
     const work = {};
     work.dl_count = data.dl_count ? data.dl_count : "0"; // 售出数
     work.rate_average_2dp = data.rate_average_2dp ? data.rate_average_2dp : 0.0; // 平均评价
