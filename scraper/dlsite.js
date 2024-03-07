@@ -367,13 +367,36 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
     }
     return result;
   } catch(error) {
-    if (error.response) {
-      // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-      throw new Error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`);
+    if (error.response && error.response.status === 404) {
+      console.log("尝试获取作品封面id失败，可能作品已经下架")
+      // 后面尝试重新获取original_workno
     } else {
-      throw error;
+      // 请求已发出，但服务器响应的状态码不在 2xx 范围内
+      console.error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`);
     }
   }
+
+  // 获取到404回应，尝试读取作品的original_workno
+  try {
+    const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+    const original_workno = response.data[0].translation_info.original_workno;
+    if (original_workno !== null) {
+      console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
+      return {
+        coverFromCode: original_workno,
+        isNoImgMain: false,
+      };
+    }
+  } catch (err) {
+    console.log("尝试获取作品的original＿workno失败", err);
+  }
+
+  console.log("尝试获取作品封面id失败，仍然以原始id尝试获取封面");
+  return {
+    coverFromCode: rjcode,
+    isNoImgMain: false,
+  };
 }
 
 module.exports = {
