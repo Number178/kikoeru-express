@@ -6,10 +6,14 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList } = require('../filesystem/utils');
+const { getTrackList, supportedMediaExtList, audioLyricMatchLevel } = require('../filesystem/utils');
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
+
+const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
+
+
 
 // GET (stream) a specific track from work folder
 router.get('/stream/:id/:index',
@@ -116,71 +120,75 @@ router.get('/download/:id/:index',
 router.get('/check-lrc/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
-  (req, res, next) => {
-    if(!isValidRequest(req, res)) return;
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
-      .select('root_folder', 'dir', 'memo')
-      .where('id', '=', req.params.id)
-      .first()
-      .then((work) => {
-        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
-            .then((tracks) => {
-              const track = tracks[req.params.index];
-              const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
-              const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', req.params.id)
+        .first();
 
+      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+      if (!rootFolder) {
+        res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+        return;
+      }
 
+      const tracks = await getTrackList(req.params.id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+      const track = tracks[req.params.index];
+      // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
-              let foundLyricFileName = "";
-              let foundLyricExtension = "";
-              const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
-              const trackTitle = track.title;
-              for (const ext of supportedLyricExtensions) {
-                // 几种不同的查找歌词文件的方式
-                const tryFileLocs = [
-                  trackTitle.substring(0, trackTitle.lastIndexOf(".")) + ext, // sometitle.mp3 -> sometitle.lrc
-                  trackTitle.substring(0, trackTitle.lastIndexOf(".")) + ext.toUpperCase(), // sometitle.mp3 -> sometitle.LRC
-                  trackTitle + ext, // sometitle.mp3 -> sometitle.mp3.lrc
-                  trackTitle + ext.toUpperCase(), // sometitle.mp3 -> sometitle.mp3.LRC
-                ];
-                for (const tryFileLoc of tryFileLocs) {
-                  console.log(`尝试查找歌词文件：${tryFileLoc}`)
-                  if (fs.existsSync(path.join(fileDir, tryFileLoc))) {
-                    foundLyricFileName = tryFileLoc;
-                    break;
-                  }
-                }
-                if (foundLyricFileName != "") {
-                  foundLyricExtension = ext;
-                  break;
-                }
-              }
+      console.log("[find-lrc]", track.subtitle, track.title)
 
+      const lyricTracks = tracks.filter((track) => {
+        const ext = path.extname(track.title).toLowerCase();
+        return supportedLyricExtensions.includes(ext);
+      });
+      console.log("[find-lrc] tracks: ", lyricTracks)
 
-              if (foundLyricFileName != "") {
-                console.log('找到歌词文件');
-                const subtitleToFind = track.subtitle;
-                console.log('歌词文件名： ', foundLyricFileName);
-                // 文件名、子目录名相同
-                tracks.forEach(trackItem => {
-                  if (trackItem.title === foundLyricFileName && subtitleToFind === trackItem.subtitle) {
-                      res.send({result: true, message:'找到歌词文件', hash: trackItem.hash, lyricExtension: foundLyricExtension});
-                  }
-                })
-              } else {
-                res.send({result: false, message:'不存在歌词文件', hash: ''});
-              }
-            })
-            .catch(err => next(err));
-        } else {
-          res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
+      const fileBasename = path.parse(track.title).name;
+      console.log("[find-lrc] fileBasename: ", fileBasename, track.title);
+      const matchedTracks = lyricTracks.map((lrcTrack) => {
+        // 将歌词文件名处理一下，去掉扩展名，以及可能的音频扩展名，比如 testAudio.mp3.lrc 需要处理成 testAudio
+        let lyricName = lrcTrack.title;
+        lyricName = path.parse(lyricName).name; // 移除歌词扩展名
+
+        // 尝试移除音频扩展名
+        const p = path.parse(lyricName);
+        if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
+          lyricName = p.name;
         }
+
+        let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
+        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel)
+
+        // 歌词和音频文件的文件夹路径不同的情况下，matchLeve稍微增加一点
+        if (lrcTrack.subtitle != track.subtitle) {
+          matchLevel += 0.5
+        }
+
+        return Object.assign({ matchLevel }, lrcTrack);
       })
-      .catch(err => next(err));
-});
+      .filter((lrcTrack) => lrcTrack.matchLevel >= 0);
+
+      // 根据匹配排名排序，越相似matchLeve越小
+      matchedTracks.sort((la, lb) => la.matchLevel - lb.matchLevel);
+      console.log("[find-lrc] matchedTracks: ", matchedTracks)
+
+      if (matchedTracks.length == 0) {
+        res.send({ result: false, message: '不存在歌词文件', hash: '' });
+        return;
+      }
+
+      const firstTrack = matchedTracks[0];
+      res.send({ result: true, message: '找到歌词文件', hash: firstTrack.hash, lyricExtension: path.extname(firstTrack.title).toLowerCase() });
+
+    } catch (err) {
+      next(err)
+    }
+  });
 
 // GET (stream) a specific track from work folder
 router.get('/small-img/:id/:index',

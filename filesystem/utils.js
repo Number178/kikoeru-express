@@ -468,6 +468,110 @@ function getIDTypeString(idNumberOrCode) {
   }
 }
 
+function editDistance(s1, s2) {
+  s1 = s1.toLowerCase();
+  s2 = s2.toLowerCase();
+
+  var costs = new Array();
+  for (var i = 0; i <= s1.length; i++) {
+    var lastValue = i;
+    for (var j = 0; j <= s2.length; j++) {
+      if (i == 0)
+        costs[j] = j;
+      else {
+        if (j > 0) {
+          var newValue = costs[j - 1];
+          if (s1.charAt(i - 1) != s2.charAt(j - 1))
+            newValue = Math.min(Math.min(newValue, lastValue),
+              costs[j]) + 1;
+          costs[j - 1] = lastValue;
+          lastValue = newValue;
+        }
+      }
+    }
+    if (i > 0)
+      costs[s2.length] = lastValue;
+  }
+  return costs[s2.length];
+}
+
+// return [similarity in 0.0~1.0, editDistance]
+function similarity(s1, s2) {
+  let longer = s1;
+  let shorter = s2;
+  if (s1.length < s2.length) {
+    longer = s2;
+    shorter = s1;
+  }
+  const longerLength = longer.length;
+  if (longerLength == 0) {
+    return 1.0;
+  }
+
+  const ed = editDistance(longer, shorter);
+  return [(longerLength - ed) / parseFloat(longerLength), ed];
+}
+
+function bidirectionSimilarity(s1, s2) {
+  let longer = s1;
+  let shorter = s2;
+  if (s1.length < s2.length) {
+    longer = s2;
+    shorter = s1;
+  }
+  const longerLength = longer.length;
+  const shorterLength = shorter.length;
+
+  if (longerLength == 0) {
+    return 1.0;
+  }
+
+  const buf = Array(longerLength).fill(0);
+  for (let i = 0; i < shorterLength; ++i) {
+    if (longer[i] == shorter[i]) buf[i]++;
+    if (longer[longerLength - i - 1] == shorter[shorterLength - i - 1]) buf[longerLength - i]++;
+  }
+
+  const samePortion = buf.reduce((acc, x) => acc + (x == 0 ? 0 : 1), 0);
+  const value =  samePortion / shorterLength;
+  return value;
+}
+
+// return match level
+// audioName: 无扩展明的音频文件名
+// lyricName: 无扩展明的歌词文件名
+// return -1 表示肯定不匹配
+function audioLyricMatchLevel(audioName, lyricName) {
+  if (audioName === lyricName) return 0; // 完全相等
+  else if (audioName.includes(lyricName)) return 1;
+
+  // 针对SEなし SEなし 这类文件名进行处理
+  const opposition = /(あり|なし)/g, oppositionPlaceholder = "<o><p><o>";
+  if (audioName.replace(opposition, oppositionPlaceholder) === lyricName.replace(opposition, oppositionPlaceholder)) {
+    return 1
+  }
+
+  // 去掉文件名中所有的数字后，检查字符串是否一致，
+  // 如果一致，说明两个文件名只有数字不同，不进行任何相似度判断
+  // 直接判定为不同的两个文件
+  const digitDetector = /\d/g;
+  if (digitDetector.test(audioName) && digitDetector.test(lyricName) && audioName.replace(digitDetector, "") === lyricName.replace(digitDetector, "")) {
+    return -1;
+  }
+
+  const [sim, ed] = similarity(audioName, lyricName);
+  if (audioName.length == lyricName.length && ed <= 2) {
+    // 如果两个字符串长度一样，编辑距离相差小于2，则认为两者是仅序号不同的文件，将其判定为不匹配的音频和字幕
+    return -1;
+  }
+
+  // 相似度判断
+  if (sim > 0.8) return 2;
+  else if (bidirectionSimilarity(audioName, lyricName) > 0.9) return 3;
+
+  return -1;
+}
+
 module.exports = {
   isContainLyric,
   getTrackList,
@@ -485,4 +589,6 @@ module.exports = {
   ID_TYPE_LIST,
   scrapeWorkMemo,
   fixGBKShiftJISEncodingBug,
+  supportedMediaExtList,
+  audioLyricMatchLevel,
 };
