@@ -10,6 +10,8 @@ const { getTrackList, supportedMediaExtList, audioLyricMatchLevel } = require('.
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
+const iconv = require('iconv-lite');
+const { parseLrc } = require('../filesystem/lyricParser');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 
@@ -182,8 +184,22 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const firstTrack = matchedTracks[0];
-      res.send({ result: true, message: '找到歌词文件', hash: firstTrack.hash, lyricExtension: path.extname(firstTrack.title).toLowerCase() });
+      // 找到最匹配的歌词文件，尝试读取内容并直接返回
+      const bestLrcTrack = matchedTracks[0];
+
+      const fileName = path.join(rootFolder.path, work.dir, bestLrcTrack.subtitle || '', bestLrcTrack.title);
+      const fileBuffer = fs.readFileSync(fileName);
+      const charsetMatch = jschardet.detect(fileBuffer).encoding;
+      const fileContent = iconv.decode(fileBuffer, charsetMatch);
+      const lrc = parseLrc(fileContent);
+
+      res.send({
+        result: true,
+        message: '找到歌词文件',
+        hash: bestLrcTrack.hash,
+        lyricExtension: path.extname(bestLrcTrack.title).toLowerCase(),
+        lrc: lrc,
+      });
 
     } catch (err) {
       next(err)
