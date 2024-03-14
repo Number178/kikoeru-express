@@ -11,7 +11,8 @@ const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
 const iconv = require('iconv-lite');
-const { parseLrc } = require('../filesystem/lyricParser');
+const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
+const { AILyricTaskStatus } = require('../common');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 
@@ -124,11 +125,13 @@ router.get('/check-lrc/:id/:index',
   param('index').isInt(),
   async (req, res, next) => {
     if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const track_index = req.params.index;
 
     try {
       const work = await db.knex('t_work')
         .select('root_folder', 'dir', 'memo')
-        .where('id', '=', req.params.id)
+        .where('id', '=', work_id)
         .first();
 
       const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
@@ -137,8 +140,8 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(req.params.id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
-      const track = tracks[req.params.index];
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+      const track = tracks[track_index];
       // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
@@ -150,9 +153,24 @@ router.get('/check-lrc/:id/:index',
       });
       console.log("[find-lrc] tracks: ", lyricTracks)
 
+      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, AILyricTaskStatus.SUCCESS);
+      const aiLrcTrackList = aiLrcTaskList.map(task => {
+        const pp = path.parse(task.audio_path);
+        const mockExt = ".lrc";
+        return {
+          title: pp.base + mockExt, // ai歌词以lrc为扩展名
+          subtitle: pp.dir,
+          hash: task.id,
+          ext: mockExt,
+          isAI: true,
+        };
+      });
+
+      const localAndAiTracks = lyricTracks.concat(aiLrcTrackList);
+
       const fileBasename = path.parse(track.title).name;
       console.log("[find-lrc] fileBasename: ", fileBasename, track.title);
-      const matchedTracks = lyricTracks.map((lrcTrack) => {
+      const matchedTracks = localAndAiTracks.map((lrcTrack) => {
         // 将歌词文件名处理一下，去掉扩展名，以及可能的音频扩展名，比如 testAudio.mp3.lrc 需要处理成 testAudio
         let lyricName = lrcTrack.title;
         lyricName = path.parse(lyricName).name; // 移除歌词扩展名
@@ -187,11 +205,31 @@ router.get('/check-lrc/:id/:index',
       // 找到最匹配的歌词文件，尝试读取内容并直接返回
       const bestLrcTrack = matchedTracks[0];
 
-      const fileName = path.join(rootFolder.path, work.dir, bestLrcTrack.subtitle || '', bestLrcTrack.title);
+      let fileName = "";
+      if (bestLrcTrack.isAI) {
+        // ai歌词
+        const lyricFolder = config.lyricFolderDir;
+        fileName = path.join(lyricFolder, `${bestLrcTrack.hash}.lrc`);
+      } else {
+        // 本地文件歌词
+        fileName = path.join(rootFolder.path, work.dir, bestLrcTrack.subtitle || '', bestLrcTrack.title);
+      }
       const fileBuffer = fs.readFileSync(fileName);
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
-      const lrc = parseLrc(fileContent);
+
+      let lrc = [];
+      switch(bestLrcTrack.ext) {
+        case ".lrc": 
+          lrc = parseLrc(fileContent);
+          break;
+        case ".srt":
+        case ".vtt":
+          lrc = parseSrtOrVtt(fileContent);
+          break;
+        default:
+          break;
+      }
 
       res.send({
         result: true,

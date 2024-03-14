@@ -1,12 +1,10 @@
-const { map } = require("bluebird");
-
-const timeFieldExp = /^\[((\d+):)?(\d+):(\d+)\.(\d+)\]/;
-// x = /^\[((\d*):)?(\d+):(\d{2})\.(\d{2})\]/.exec("[23:33.43]")
-// (6) ['[23:33.43]', undefined, undefined, '23', '33', '43', index: 0, input: '[23:33.43]', groups: undefined]
-// x = /^\[((\d*):)?(\d+):(\d{2})\.(\d{2})\]/.exec("[33:23:33.43]")
-// (6) ['[33:23:33.43]', '33:', '33', '23', '33', '43', index: 0, input: '[33:23:33.43]', groups: undefined]
-
 function parseLrc(textContent, isRemoveBlankLine = true) {
+  const timeFieldExp = /^\[((\d+):)?(\d+):(\d+)\.(\d+)\]/;
+  // x = /^\[((\d*):)?(\d+):(\d{2})\.(\d{2})\]/.exec("[23:33.43]")
+  // (6) ['[23:33.43]', undefined, undefined, '23', '33', '43', index: 0, input: '[23:33.43]', groups: undefined]
+  // x = /^\[((\d*):)?(\d+):(\d{2})\.(\d{2})\]/.exec("[33:23:33.43]")
+  // (6) ['[33:23:33.43]', '33:', '33', '23', '33', '43', index: 0, input: '[33:23:33.43]', groups: undefined]
+
   // console.log("parseLrc content = \n", textContent)
   const lines = textContent
     .split(/\r\n|\n|\r/)
@@ -39,6 +37,46 @@ function parseLrc(textContent, isRemoveBlankLine = true) {
   return lines;
 }
 
+function parseSrtOrVtt(text) {
+  let lines = text.split("\n").map(l => l.trim())
+  let isVtt = lines[0] == 'WEBVTT';
+  if (isVtt) { // 去掉vtt格式顶部的WEBVTT标记
+    lines = lines.slice(1)
+  }
+
+  const timeParseRe = /(\d*):(\d*):(\d*)(\.|,)(\d*)\s*-->\s*(\d*):(\d*):(\d*)(\.|,)(\d*)/;
+  const chunks = [[]];
+  // 按照空行分隔区块
+  lines.forEach((line, index) => {
+    if (line !== "") {
+      chunks[chunks.length - 1].push(line);
+    } else {
+      chunks.push([])
+    }
+  });
+  const parsedLines = chunks
+    .filter(c => c.length > 0)
+    .map(c => {
+      const parseResult = timeParseRe.exec(c[1]);
+      if (!parseResult) return null
+
+      const [_, sh, sm, ss, sep1, sms, eh, em, es, _sep2, ems] = parseResult;
+      const time = parseInt(sh) * 60 * 60 * 1000 + parseInt(sm) * 60 * 1000 + parseInt(ss) * 1000 + parseInt(sms);
+      const timeEnd = parseInt(eh) * 60 * 60 * 1000 + parseInt(em) * 60 * 1000 + parseInt(es) * 1000 + parseInt(ems);
+      const text = c.slice(2).join("\n")
+      return {
+        time,
+        timeEnd,
+        text,
+        extLrc: [],
+      }
+    })
+    .filter(c => c !== null);
+
+  return parsedLines;
+}
+
 module.exports = {
   parseLrc,
+  parseSrtOrVtt,
 }
