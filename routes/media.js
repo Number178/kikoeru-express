@@ -160,7 +160,7 @@ router.get('/check-lrc/:id/:index',
         return {
           title: pp.base + mockExt, // ai歌词以lrc为扩展名
           subtitle: pp.dir,
-          hash: task.id,
+          hash: `${task.id}`, // 将task的id从数字转换成string类型，对其标准track中hash的字符串类型，例如"333333/2"这样的普通track字符串
           ext: mockExt,
           isAI: true,
         };
