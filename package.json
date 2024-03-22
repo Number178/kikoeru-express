@@ -27,7 +27,8 @@
     ],
     "assets": [
       "dist/**/*",
-      "static/**/*"
+      "static/**/*",
+      "node_modules/sqlite3/lib/binding/**/*"
     ]
   },
   "nodemonConfig": {
