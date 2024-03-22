@@ -153,7 +153,8 @@ function scrapeDlsiteJsonObject(jsonObj) {
   work.nsfw = data.age_category == 3; // 3 for adult, 1 for all 全年龄, 2 for R15
 
   // 贩卖日 (YYYY-MM-DD)
-  work.release = /\d{4}-\d{2}-\d{2}/.exec(data.regist_date)
+  const releaseResult = /\d{4}-\d{2}-\d{2}/.exec(data.regist_date);
+  work.release = releaseResult[0];
 
   // 忽略系列，外面都没有用这个，有些作品也根本没有系列
 
