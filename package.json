@@ -28,7 +28,8 @@
     "assets": [
       "dist/**/*",
       "static/**/*",
-      "node_modules/sqlite3/lib/binding/**/*"
+      "node_modules/sqlite3/lib/binding/**/*",
+      "node_modules/better-sqlite3/build/Release/*"
     ]
   },
   "nodemonConfig": {
