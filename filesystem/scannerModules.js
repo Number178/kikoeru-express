@@ -245,7 +245,7 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
  * @param {number} id work id
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImageForTranslated(code, types) {
+async function getCoverImageForTranslated(code, types, skipFailed = false) {
   const rjcode = code;
   let coverFromCode = rjcode; // 默认就使用原始的作品id
   let isNoImgMain = false;
@@ -264,8 +264,8 @@ async function getCoverImageForTranslated(code, types) {
 
   const result = await getCoverImage(rjcode, coverFromCode, types);
 
-  if (result === 'failed' && isNoImgMain) {
-    LOG.main.warn(`${rjcode} 作品本身在DlSite上没有封面图片，无法抓取封面`)
+  if (result === 'failed' && (isNoImgMain || skipFailed)) {
+    LOG.main.warn(`${rjcode} 作品本身在DlSite上缺失部分图片，忽略这些问题`)
     return 'skipped';
   }
 
@@ -315,16 +315,17 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
       const imageRes = await axios.retryGet(url, { responseType: "stream", retry: {} });
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg 下载成功.`);
-      return 'added';
+      return `added_${type}`;
     } catch(err) {
       LOG.task.warn(coverForCode, `在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
-      return 'failed';
+      LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
+      return `failed_${type}`;
     }
   }))
 
-  return results.includes("failed") 
-      ? "failed" 
-      : "added";
+  return (results.includes('added_main')  || results.includes('added_240x240'))
+      ? "added" 
+      : "failed";
 };
 
 /**
@@ -360,7 +361,7 @@ async function processFolder(folder) {
       LOG.task.add(rjcode);
       LOG.task.info(rjcode, '封面图片缺失，重新下载封面图片...')
 
-      coverResult = await getCoverImageForTranslated(folder.code, lostCoverTypes);
+      coverResult = await getCoverImageForTranslated(folder.code, lostCoverTypes, true /*skip failed*/);
     } else {
       coverResult = 'skipped';
     }
