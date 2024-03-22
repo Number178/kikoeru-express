@@ -2,7 +2,7 @@
 # It copies build artifacts the from front-end image
 # If you want to separate the front-end from the back-end, it should work as well
 
-FROM node:14-alpine as build-dep
+FROM node:18-alpine as build-dep
 
 # Create app directory
 WORKDIR /usr/src/kikoeru
@@ -17,7 +17,7 @@ COPY package*.json ./
 RUN npm ci --only=production
 
 # Final stage
-FROM node:14-alpine
+FROM node:18-alpine
 ENV IS_DOCKER=true
 WORKDIR /usr/src/kikoeru
 
