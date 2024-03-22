@@ -58,7 +58,7 @@ function knexInit (flags) {
     console.error(`No migrations directory at '${flags.migrations}'`)
   }
 
-  if (config.client === 'sqlite3') {
+  if (config.client === 'sqlite3' || config.client === 'better-sqlite3') {
     config.useNullAsDefault = true
   }
 

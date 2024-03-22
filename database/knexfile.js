@@ -1,10 +1,14 @@
 const path = require('path')
 const { config } = require('../config')
 
+// const sqlite_type = "sqlite3" // 默认选项
+const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
+console.warn("using sqlite type: ", sqlite_type)
+
 module.exports = {
   // Default environment
   development: {
-    client: 'sqlite3', // 数据库类型
+    client: sqlite_type, // 数据库类型
     useNullAsDefault: true,
     connection: { // 连接参数
       filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
@@ -12,22 +16,34 @@ module.exports = {
     acquireConnectionTimeout: 40000, // 连接计时器
     pool: {
       afterCreate: (conn, done) => {
-        conn.run('PRAGMA foreign_keys = ON;', function (err) {
-          if (err) {
-            done(err, conn);
-          } else {
-            conn.run(`PRAGMA busy_timeout = ${config.dbBusyTimeout};`, function (err) {
+        if (sqlite_type === 'sqlite3') {
+          conn.run('PRAGMA foreign_keys = ON;', function (err) {
+            if (err) {
               done(err, conn);
-            });
+            } else {
+              conn.run(`PRAGMA busy_timeout = ${config.dbBusyTimeout};`, function (err) {
+                done(err, conn);
+              });
+            }
+          });
+        } else if (sqlite_type === 'better-sqlite3') {
+          // console.log("better-sqlite3 conn = ", conn)
+          try {
+            conn.pragma('foreign_keys = ON')
+            conn.pragma(`busy_timeout = ${config.dbBusyTimeout}`)
+          } catch (err) {
+            done(err, conn)
+            return
           }
-        });
+          done(null, conn)
+        }
       }
     }
   },
 
   // For migration only. Foreign keys are disabled (SQLite default)
   upgrade: {
-    client: 'sqlite3',
+    client: sqlite_type,
     connection: {
       filename: path.join(config.databaseFolderDir, 'db.sqlite3')
     },
@@ -37,7 +53,7 @@ module.exports = {
   },
 
   test: {
-    client: "sqlite3",
+    client: sqlite_type,
     connection: {
       filename: path.join(__dirname, '../test/db-test.sqlite3'),
     },
