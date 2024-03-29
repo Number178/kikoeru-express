@@ -45,6 +45,7 @@ function parseSrtOrVtt(text) {
   }
 
   const timeParseRe = /(\d*):(\d*):(\d*)(\.|,)(\d*)\s*-->\s*(\d*):(\d*):(\d*)(\.|,)(\d*)/;
+  const numberRe = /^\d*$/;
   const chunks = [[]];
   // 按照空行分隔区块
   lines.forEach((line, index) => {
@@ -57,13 +58,17 @@ function parseSrtOrVtt(text) {
   const parsedLines = chunks
     .filter(c => c.length > 0)
     .map(c => {
-      const parseResult = timeParseRe.exec(c[1]);
+      if (numberRe.test(c[0])) {
+        c = c.slice(1) // 适配 srt 的序号
+      }
+
+      const parseResult = timeParseRe.exec(c[0]);
       if (!parseResult) return null
 
       const [_, sh, sm, ss, sep1, sms, eh, em, es, _sep2, ems] = parseResult;
       const time = parseInt(sh) * 60 * 60 * 1000 + parseInt(sm) * 60 * 1000 + parseInt(ss) * 1000 + parseInt(sms);
       const timeEnd = parseInt(eh) * 60 * 60 * 1000 + parseInt(em) * 60 * 1000 + parseInt(es) * 1000 + parseInt(ems);
-      const text = c.slice(2).join("\n")
+      const text = c.slice(1).join("\n")
       return {
         time,
         timeEnd,

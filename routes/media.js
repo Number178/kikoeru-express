@@ -153,7 +153,7 @@ router.get('/check-lrc/:id/:index',
       });
       console.log("[find-lrc] tracks: ", lyricTracks)
 
-      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, AILyricTaskStatus.SUCCESS);
+      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
       const aiLrcTrackList = aiLrcTaskList.map(task => {
         const pp = path.parse(task.audio_path);
         const mockExt = ".lrc";
