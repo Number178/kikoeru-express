@@ -29,6 +29,7 @@
       "dist/**/*",
       "static/**/*",
       "node_modules/sqlite3/lib/binding/**/*",
+      "node_modules/sqlite3/build/Release/*",
       "node_modules/better-sqlite3/build/Release/*"
     ]
   },
