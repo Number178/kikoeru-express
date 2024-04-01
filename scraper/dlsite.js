@@ -373,7 +373,7 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
       // 后面尝试重新获取original_workno
     } else {
       // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-      console.error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`);
+      console.error(`Couldn't request work page HTML (${url}), received: ${error}.`);
     }
   }
 
