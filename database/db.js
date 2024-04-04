@@ -41,6 +41,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
       rate_count_detail: JSON.stringify(work.rate_count_detail),
       rank: work.rank ? JSON.stringify(work.rank) : null,
       lyric_status: work.lyric_status,
+      original_work_id: work.original_work_id,
     }))
   .then(() => {
     // Now that work is in the database, insert relationships
@@ -96,6 +97,7 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
       rate_average_2dp: work.rate_average_2dp,
       rate_count_detail: JSON.stringify(work.rate_count_detail),
       rank: work.rank ? JSON.stringify(work.rank) : null,
+      original_work_id: work.original_work_id,
     });
 
   if (options.includeVA || options.refreshAll) {
@@ -462,10 +464,17 @@ function advanceSearch(conditions, username) {
   let query = knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
     .leftJoin(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id');
 
-  // 将前面的多个查询条件通过andWhere叠加到数据源条件中
-  const queryWithConditions = intersectQueryList.reduce((accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), query)
+  // 关联作品搜索
+  const originalWorkIds = intersectQueryList.reduce(
+    // 将前面的多个查询条件通过andWhere叠加
+    (accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), 
+    knex('t_work').select('original_work_id'),
+  );
+  const relatedWorkIds = query.andWhere("original_work_id", "in", originalWorkIds);
+
+  // const queryWithConditions = intersectQueryList.reduce((accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), query)
   // console.log("advance search query = ", queryWithConditions.toString())
-  return queryWithConditions
+  return relatedWorkIds
 }
 
 /**

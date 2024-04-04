@@ -3,7 +3,7 @@ const cheerio = require('cheerio'); // 解析器
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
-const { idNumberToCode, getIDTypeString } = require('../filesystem/utils');
+const { idNumberToCode, getIDTypeString, codeToIdNumber } = require('../filesystem/utils');
 
 // 获取本地话的网页抓取关键词
 // language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
@@ -286,6 +286,11 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
     work.rate_count_detail = data.rate_count_detail; // 评价分布明细
     work.review_count = data.review_count; // 评论数量
     work.price = data.price; // 价格
+
+    // 尝试获取翻译关联作品信息
+    const translation_info = await scrapeTranslationInfoFromDLsite(id);
+    Object.assign(work, translation_info);
+
     if (data.rank.length) {
       work.rank = data.rank; // 成绩
     }
@@ -299,6 +304,33 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
       throw error;
     }
   }
+}
+
+/**
+ * 获取作品对应的原始作品，适用于翻译类作品，查找指向原始作品的id，如果没有原始作品，则返回自身作为原始作品
+ * @param {number} id 
+ */
+async function scrapeTranslationInfoFromDLsite(id) {
+  const rjcode = idNumberToCode(id);
+  const work = { original_work_id: id };
+
+  try {
+    const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+
+    const info = response.data[0];
+    if (info.translation_info.is_original) {
+      return work;
+    }
+
+    const original_workno = response.data[0].translation_info.original_workno;
+    work.original_work_id = codeToIdNumber(original_workno);
+    return work;
+  } catch (err) {
+    console.error("获取原始作品id失败");
+  }
+
+  return work;
 }
 
 /**

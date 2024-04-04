@@ -27,6 +27,12 @@ const createSchema = () => knex.schema
     table.text('rank'); // TEXT 类型 [历史销售业绩]
     table.string('lyric_status').notNullable(); // TEXT 类型 [歌词状态] , "" "local" "ai" "local_ai"
 
+    // id 作为翻译作品指向原始作品的id，id形式遵守kikoeru内部的RJ/BJ/VJ类id，
+    // 指向的原始id可以不存在于kikoeru服务器中，
+    // 因为有可能原始作品并未收录，但是指收录了翻译作品的情况，因此不添加外键。
+    // 没有原始作品的original_work_id应当指向当前work_id本身，方便搜索逻辑。
+    table.integer('original_work_id').notNullable().defaultTo(0); 
+
     table.json('memo'); // 关于这个作品的各种信息记录，音频文件，音频文件时长，歌词映射
     
     table.foreign('circle_id').references('id').inTable('t_circle'); // FOREIGN KEY 外键
@@ -135,7 +141,11 @@ const createSchema = () => knex.schema
     //    
   })
   .raw(`
-    CREATE VIEW IF NOT EXISTS staticMetadata AS
+  CREATE VIEW IF NOT EXISTS staticMetadata AS
+
+  SELECT baseQueryWithVaTag.* , 
+    json_object('related_works', json_group_array(json_object('id', t_work.id, 'name', t_work.title))) AS relatedWorkObj
+  FROM (
     SELECT baseQueryWithVA.*,
       json_object('tags', json_group_array(json_object('id', t_tag.id, 'name', t_tag.name))) AS tagObj
     FROM (
@@ -158,7 +168,8 @@ const createSchema = () => knex.schema
           t_work.rate_average_2dp,
           t_work.rate_count_detail,
           t_work.rank,
-          t_work.lyric_status
+          t_work.lyric_status,
+          t_work.original_work_id
         FROM t_work
         JOIN t_circle ON t_circle.id = t_work.circle_id
       ) AS baseQuery
@@ -168,7 +179,10 @@ const createSchema = () => knex.schema
     ) AS baseQueryWithVA
     LEFT JOIN r_tag_work ON r_tag_work.work_id = baseQueryWithVA.id
     LEFT JOIN t_tag ON t_tag.id = r_tag_work.tag_id
-    GROUP BY baseQueryWithVA.id;
+    GROUP BY baseQueryWithVA.id
+  ) AS baseQueryWithVaTag 
+  LEFT JOIN t_work ON t_work.original_work_id = baseQueryWithVaTag.original_work_id
+  GROUP BY baseQueryWithVaTag.id;
   `)
   .then(() => {
     console.log(' * 成功构建数据库结构.');
