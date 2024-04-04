@@ -181,12 +181,12 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
     LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
   }
 
-  try {
-    // asmr one 抓取
-    return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
-  } catch(error) {
-    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
-  }
+  // try {
+  //   // asmr one 抓取
+  //   return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
+  // } catch(error) {
+  //   LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
+  // }
 
   try {
     // dlsite json api 抓取
