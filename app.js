@@ -120,8 +120,13 @@ if (config.httpsEnabled) {
 const listenPort = process.env.PORT || config.listenPort || 6789;
 const localOnly = config.blockRemoteConnection;
 
-// Note: for some unknown reasons, :: does not always work 
-localOnly ? server.listen(listenPort, 'localhost') : server.listen(listenPort, "0.0.0.0");
+if (localOnly) {
+  server.listen(listenPort, 'localhost')
+} else {
+  // Note: for some unknown reasons, :: does not always work 
+  // 根据之前的注释，ipv6可能会有bug，先只在config.json中提供可选配置
+  server.listen(listenPort, config.enableIPV6 ? "::" : "0.0.0.0")
+}
 if (config.httpsEnabled && httpsSuccess) {
   localOnly ? httpsServer.listen(config.httpsPort, 'localhost') : httpsServer.listen(config.httpsPort);
 }

@@ -70,6 +70,7 @@ const defaultConfig = {
   offloadMedia: false,
   offloadStreamPath: '/media/stream/',          // /media/stream/RJ123456/subdirs/track.mp3
   offloadDownloadPath: '/media/download/',      // /media/download/RJ123456/subdirs/track.mp3
+  enableIPV6: false, // 开启ipv6支持，根据历史记录，可能会有问题
 };
 defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics")
 
