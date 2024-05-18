@@ -281,6 +281,12 @@ router.get('/:field(circle|tag|va)s/',
       .catch(err => next(err));
 });
 
+router.post('/uncensor/tags', async function(req, res) {
+  console.log("uncensor tags name")
+  await db.uncensorDlsiteTags();
+  res.send({ result: "finished" });
+})
+
 // 刷新单个作品文件夹中的文件信息记录，例如音频文件发生变动后，通过这个请求重新扫描音频文件时长
 router.post('/work/scan/:id',
   param('id').isInt(),

@@ -3,6 +3,7 @@ const path = require('path');
 const { config } = require('../config');
 const { AILyricTaskStatus } = require('../common');
 const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('../filesystem/utils');
+const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
 
 const databaseExist = fs.existsSync(path.join(config.databaseFolderDir, 'db.sqlite3'));
 
@@ -776,6 +777,22 @@ async function setWorkMemo(work_id, memo) {
     });
 }
 
+// 反和谐dlsite的标签
+async function uncensorDlsiteTags() {
+  const language = config.tagLanguage;
+  for (let tagId in dlsite_tag_uncensored_lut) {
+    const uncensorTagName = dlsite_tag_uncensored_lut[tagId][language].name;
+    if (!uncensorTagName) {
+      console.warn(`uncensor tag id[${tagId}], get name failed: ${uncensorTagName}, skip it`);
+      continue;
+    }
+    console.log(`reset tag[${tagId}] name to ${uncensorTagName}`)
+    await knex('t_tag').where('id', '=', tagId).update({
+      name: uncensorTagName,
+    });
+  }
+}
+
 module.exports = {
   knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
   updateWorkLyricStatus,
@@ -788,4 +805,5 @@ module.exports = {
   nsfwFilter, lyricFilter,
   getWorkMemo, setWorkMemo,
   advanceSearch,
+  uncensorDlsiteTags,
 };
