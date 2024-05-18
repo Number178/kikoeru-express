@@ -44,7 +44,7 @@ function parseSrtOrVtt(text) {
     lines = lines.slice(1)
   }
 
-  const timeParseRe = /(\d*):(\d*):(\d*)(\.|,)(\d*)\s*-->\s*(\d*):(\d*):(\d*)(\.|,)(\d*)/;
+  const timeParseRe = /((\d*):)?(\d*):(\d*)(\.|,)(\d*)\s*-->\s*((\d*):)?(\d*):(\d*)(\.|,)(\d*)/;
   const numberRe = /^\d*$/;
   const chunks = [[]];
   // 按照空行分隔区块
@@ -65,9 +65,10 @@ function parseSrtOrVtt(text) {
       const parseResult = timeParseRe.exec(c[0]);
       if (!parseResult) return null
 
-      const [_, sh, sm, ss, sep1, sms, eh, em, es, _sep2, ems] = parseResult;
-      const time = parseInt(sh) * 60 * 60 * 1000 + parseInt(sm) * 60 * 1000 + parseInt(ss) * 1000 + parseInt(sms);
-      const timeEnd = parseInt(eh) * 60 * 60 * 1000 + parseInt(em) * 60 * 1000 + parseInt(es) * 1000 + parseInt(ems);
+      // vtt 有可能没有小时位，需要特别处理，下面的sp、ep表示 ((\d*):) 的整体匹配，sh、eh才表示小时位纯数字，有可能位undefined
+      const [_, sp, sh, sm, ss, sep1, sms, ep, eh, em, es, _sep2, ems] = parseResult;
+      const time = parseInt(sh || 0) * 60 * 60 * 1000 + parseInt(sm) * 60 * 1000 + parseInt(ss) * 1000 + parseInt(sms);
+      const timeEnd = parseInt(eh || 0) * 60 * 60 * 1000 + parseInt(em) * 60 * 1000 + parseInt(es) * 1000 + parseInt(ems);
       const text = c.slice(1).join("\n")
       return {
         time,
