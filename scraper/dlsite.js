@@ -3,7 +3,7 @@ const cheerio = require('cheerio'); // 解析器
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
-const { idNumberToCode, getIDTypeString, codeToIdNumber } = require('../filesystem/utils');
+const { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } = require('../filesystem/idConverter');
 
 // 获取本地话的网页抓取关键词
 // language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
@@ -61,9 +61,10 @@ function scrapeDlsiteHtml(htmlText, localeKeyTexts) {
   // 社团
   const circleElement = $('span[class="maker_name"]').children('a');
   const circleUrl = circleElement.attr('href');
+  const circleCode = RegExp(`(${CIRCLE_ID_TYPE_LIST.join('|')})\\d+`).exec(circleUrl)[0]
   const circleName = circleElement.text();
   work.circle = (circleUrl && circleName)
-    ? { id: parseInt(circleUrl.substr(-10,5)), name: circleName }
+    ? { id: circleCodeToId(circleCode), name: circleName }
     : {};
 
   const workOutline = $('#work_outline');
@@ -143,9 +144,11 @@ function scrapeDlsiteJsonObject(jsonObj) {
   const titlePattern = / \[.+\] \| DLsite$/;
   work.title = work.title.replace(titlePattern, '');
 
+  console.log(" circle id string raw = ", data.maker_id);
+
   // 社团
   work.circle = {
-    id: parseInt(data.maker_id.replace("RG", "")),
+    id: circleCodeToId(data.maker_id),
     name: data.maker_name
   };
 

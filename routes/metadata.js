@@ -3,11 +3,11 @@ const express = require('express');
 const router = express.Router();
 const { param, query} = require('express-validator');
 const db = require('../database/db');
-const { getTrackList, toTree } = require('../filesystem/utils');
 const { config } = require('../config');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, idNumberToCode, fixGBKShiftJISEncodingBug } = require('../filesystem/utils');
+const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree } = require('../filesystem/utils');
+const { idNumberToCode } = require('../filesystem/idConverter');
 
 const PAGE_SIZE = config.pageSize || 12;
 

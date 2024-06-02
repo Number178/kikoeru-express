@@ -13,7 +13,7 @@ const { nameToUUID } = require('../scraper/utils');
 
 const { config } = require('../config');
 const { updateLock } = require('../upgrade');
-const utils = require('./utils');
+const idConverter = require('./idConverter');
 const { assert } = require('console');
 
 // 只有在子进程中 process 对象才有 send() 方法
@@ -172,7 +172,7 @@ function uniqueFolderListSeparate(arr) {
 };
 
 async function retryScrapeWorkMetadata(id, tagLanguage) {
-  const rjcode = utils.idNumberToCode(id);
+  const rjcode = idConverter.idNumberToCode(id);
 
   // try {
   //   // asmr one 抓取
@@ -209,7 +209,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
  * @param {boolean} hasLyric 当前作品是否拥有本地字幕
  */
 async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
-  const rjcode = utils.idNumberToCode(id);
+  const rjcode = idConverter.idNumberToCode(id);
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...')
       
@@ -274,7 +274,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
 
 // 获取作品番号对应的图像下载前缀，RJ、BJ作品的图像下载url有稍许不同
 function buildCoverUrl(code, type, id2Padding) {
-  const idType = utils.getIdType(code);
+  const idType = idConverter.getIdType(code);
   let key1, key2, key3;
   if (idType === "RJ") {
     key2 = "doujin";
@@ -303,9 +303,9 @@ function buildCoverUrl(code, type, id2Padding) {
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
 async function getCoverImage(coverForCode, coverFromCode, types) {
-  const coverFromIdDigit = parseInt(utils.getIdDigit(coverFromCode))
+  const coverFromIdDigit = parseInt(idConverter.getIdDigit(coverFromCode))
   const id2 = (coverFromIdDigit % 1000 === 0) ? coverFromIdDigit : Math.floor(coverFromIdDigit / 1000) * 1000 + 1000;
-  const id2Padding = utils.formatID(id2); // zero-pad to 6 or 8 digits
+  const id2Padding = idConverter.formatID(id2); // zero-pad to 6 or 8 digits
 
   LOG.task.info(coverForCode, `从 DLsite 下载封面...`)
   const results = await Promise.all(types.map(async (type) => {
@@ -336,7 +336,7 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
 async function processFolder(folder) {
   const res = await db.knex('t_work')
     .select('id')
-    .where('id', '=', utils.codeToIdNumber(folder.code))
+    .where('id', '=', idConverter.codeToIdNumber(folder.code))
     .count()
     .first();
 
@@ -379,7 +379,7 @@ async function processFolder(folder) {
       { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
     );
     
-    const work_id = utils.codeToIdNumber(folder.code);
+    const work_id = idConverter.codeToIdNumber(folder.code);
     const result = await getMetadata(work_id, folder.rootFolderName, folder.relativePath, config.tagLanguage, hasLyric); // 获取元数据
 
     // 如果获取元数据失败，跳过封面图片下载
@@ -433,7 +433,7 @@ async function performCleanup() {
     }
 
     await db.removeWork(work.id, trxProvider); // 将其数据项从数据库中移除
-    const rjcode = utils.idNumberToCode(work.id); // zero-pad to 6 digits
+    const rjcode = idConverter.idNumberToCode(work.id); // zero-pad to 6 digits
     try {
       // 然后删除其封面图片
       await deleteCoverImageFromDisk(rjcode)    
@@ -644,7 +644,7 @@ async function updateMetadata(id, options = {}) {
     scrapeProcessor = () => retryScrapeWorkMetadata(id, config.tagLanguage);
   }
 
-  const rjcode = utils.idNumberToCode(id); // zero-pad to 6 or 8 digits
+  const rjcode = idConverter.idNumberToCode(id); // zero-pad to 6 or 8 digits
   LOG.task.add(rjcode); // LOG.task.add only accepts a string
 
   try {
@@ -697,7 +697,7 @@ async function refreshWorks(query, idColumnName, processor) {
 
   await Promise.all(works.map(async (work) => {
     const workid = work[idColumnName];
-    const rjcode = utils.idNumberToCode(workid);
+    const rjcode = idConverter.idNumberToCode(workid);
     
     const result = (await processor(workid)) === 'failed'
     ? 'failed'
@@ -715,7 +715,7 @@ async function refreshWorks(query, idColumnName, processor) {
 // 扫描一个作品的文件夹中的文件信息
 // 例如音频时长、是否包含歌词文件等
 async function scanWorkFile(work, index, total) {
-  const rjcode = utils.idNumberToCode(work.id);
+  const rjcode = idConverter.idNumberToCode(work.id);
 
   LOG.main.info(`扫描进度：${index+1}/${total}`);
 

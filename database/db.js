@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { config } = require('../config');
 const { AILyricTaskStatus } = require('../common');
-const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('../filesystem/utils');
+const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('../filesystem/idConverter');
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
 
 const databaseExist = fs.existsSync(path.join(config.databaseFolderDir, 'db.sqlite3'));
