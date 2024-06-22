@@ -6,6 +6,7 @@ const iconv = require('iconv-lite');
 const { orderBy } = require('natural-orderby');
 const { joinFragments } = require('../routes/utils/url');
 const { config } = require('../config');
+const minimatch = require('minimatch')
 
 // 注意 aiff 文件仅能在支持的平台上播放，例如safari浏览器、iOS原生客户端等，即使是apple上的chrome浏览器也无法播放aiff文件
 const supportedMediaExtList = ['.mp3', '.ogg', '.opus', '.wav', '.aac', '.flac', '.webm', '.mp4', '.m4a', '.mka', '.aiff'];
@@ -17,6 +18,19 @@ const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 const util = require('util');
 const exec = util.promisify(require('child_process').exec);
 const execFile = util.promisify(require('child_process').execFile);
+
+
+async function getDirFilesRecursive(dir) {
+  const files = await recursiveReaddir(dir);
+  return files.filter((file) => {
+    if (config.excludeFolderGlobs === null) return true;
+    let exclude = false;
+    config.excludeFolderGlobs.forEach((rule) => {
+      if (minimatch(file, rule)) exclude = true;
+    })
+    return !exclude;
+  });
+}
 
 async function getAudioFileDuration(filePath) {
   try {
@@ -43,7 +57,7 @@ const getAudioFileDurationLimited = (filePath) => limitP.call(getAudioFileDurati
 // @param {String} dir Work directory (absolute).
 async function isContainLyric(dir) {
   console.log("isContainLyric check dir: ", dir)
-  const files = await recursiveReaddir(dir);
+  const files = await getDirFilesRecursive(dir);
   const lyricFiles = files.filter((file) => {
     const ext = path.extname(file).toLocaleLowerCase();
     return supportedSubtitleExtList.includes(ext);
@@ -66,7 +80,7 @@ async function isContainLyric(dir) {
 //    }
 //  }
 async function scrapeWorkMemo(dir, oldMemo) {
-  const files = await recursiveReaddir(dir)
+  const files = await getDirFilesRecursive(dir)
   // Filter out any files not matching these extensions
   const oldMemoMtime = oldMemo.mtime || {};
   const oldMemoDuration = oldMemo.duration || {};
@@ -118,7 +132,7 @@ async function scrapeWorkMemo(dir, oldMemo) {
  */
 const getTrackList = async function (id, dir, readMemo) {
   try {
-    const files = await recursiveReaddir(dir)
+    const files = await getDirFilesRecursive(dir)
     // Filter out any files not matching these extensions
     const filteredFiles = files.filter((file) => {
       const ext = path.extname(file).toLowerCase();
