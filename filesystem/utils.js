@@ -20,16 +20,17 @@ const exec = util.promisify(require('child_process').exec);
 const execFile = util.promisify(require('child_process').execFile);
 
 
-async function getDirFilesRecursive(dir) {
+async function recursiveReaddirWithFilter(dir) {
   const files = await recursiveReaddir(dir);
-  return files.filter((file) => {
-    if (config.excludeFolderGlobs === null) return true;
-    let exclude = false;
-    config.excludeFolderGlobs.forEach((rule) => {
-      if (minimatch(file, rule)) exclude = true;
-    })
-    return !exclude;
-  });
+  if (!config.excludeFolderGlobs) {
+    return files;
+  }
+
+  const filteredFiles = files.filter((file) => 
+    !config.excludeFolderGlobs.some((rule) => minimatch(file, rule))
+  );
+
+  return filteredFiles;
 }
 
 async function getAudioFileDuration(filePath) {
@@ -57,7 +58,7 @@ const getAudioFileDurationLimited = (filePath) => limitP.call(getAudioFileDurati
 // @param {String} dir Work directory (absolute).
 async function isContainLyric(dir) {
   console.log("isContainLyric check dir: ", dir)
-  const files = await getDirFilesRecursive(dir);
+  const files = await recursiveReaddirWithFilter(dir);
   const lyricFiles = files.filter((file) => {
     const ext = path.extname(file).toLocaleLowerCase();
     return supportedSubtitleExtList.includes(ext);
@@ -80,7 +81,7 @@ async function isContainLyric(dir) {
 //    }
 //  }
 async function scrapeWorkMemo(dir, oldMemo) {
-  const files = await getDirFilesRecursive(dir)
+  const files = await recursiveReaddirWithFilter(dir)
   // Filter out any files not matching these extensions
   const oldMemoMtime = oldMemo.mtime || {};
   const oldMemoDuration = oldMemo.duration || {};
@@ -132,7 +133,7 @@ async function scrapeWorkMemo(dir, oldMemo) {
  */
 const getTrackList = async function (id, dir, readMemo) {
   try {
-    const files = await getDirFilesRecursive(dir)
+    const files = await recursiveReaddirWithFilter(dir)
     // Filter out any files not matching these extensions
     const filteredFiles = files.filter((file) => {
       const ext = path.extname(file).toLowerCase();
