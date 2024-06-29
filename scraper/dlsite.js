@@ -39,6 +39,17 @@ function getLocalKeyText(language) {
   }
 }
 
+
+const translationLangToLocaleLangMap = new Map([
+  [`CHI_HANS`, `zh-cn`],
+  [`CHI_HANT`, `zh-tw`],
+]);
+// 将dlsite translation_info中记录的翻译目标语言，转换成locale 标签语言
+// 如果无法转换，则返回defaultLang
+function translationLangToLocaleLang(transLang, defaultLang) {
+  return translationLangToLocaleLangMap.get(transLang) || defaultLang
+}
+
 // htmlText full dlsite html text
 // localeKeyTexts local info returned from getLocalKeyText(...)
 function scrapeDlsiteHtml(htmlText, localeKeyTexts) {
@@ -315,7 +326,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
  */
 async function scrapeTranslationInfoFromDLsite(id) {
   const rjcode = idNumberToCode(id);
-  const work = { original_work_id: id };
+  const work = { original_work_id: id, translation_lang: null };
 
   try {
     const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
@@ -328,6 +339,7 @@ async function scrapeTranslationInfoFromDLsite(id) {
 
     const original_workno = response.data[0].translation_info.original_workno;
     work.original_work_id = codeToIdNumber(original_workno);
+    work.translation_lang = info.translation_info.lang;
     return work;
   } catch (err) {
     console.error("获取原始作品id失败");
@@ -343,8 +355,12 @@ async function scrapeTranslationInfoFromDLsite(id) {
  * @param {String} scrapeType 抓取方式，‘html', 'json'
  */
 async function scrapeWorkMetadataFromDLsite(id, language, scrapeType) {
-  const staticData = await scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType);
   const dynamicData = await scrapeDynamicWorkMetadataFromDLsite(id);
+
+  // 解决翻译作品标题名字与language不符的问题：https://github.com/Number178/kikoeru-express/pull/26
+  const betterLocaleLangForTitle = translationLangToLocaleLang(dynamicData.translation_lang, language);
+  const staticData = await scrapeStaticWorkMetadataFromDLsite(id, betterLocaleLangForTitle, scrapeType);
+
   const work = Object.assign({}, staticData, dynamicData);
   return work;
 };
