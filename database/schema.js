@@ -169,7 +169,8 @@ const createSchema = () => knex.schema
           t_work.rate_count_detail,
           t_work.rank,
           t_work.lyric_status,
-          t_work.original_work_id
+          t_work.original_work_id,
+          t_work.memo
         FROM t_work
         JOIN t_circle ON t_circle.id = t_work.circle_id
       ) AS baseQuery
