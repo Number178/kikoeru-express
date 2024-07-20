@@ -193,6 +193,11 @@ const getTrackList = async function (id, dir, readMemo) {
   }
 }
 
+// 切分文件夹路径，"a/b/c\d\f" => ["a", "b", "c", "d", "f"]
+function splitPathFolders(path) {
+  return path ? path.split(/\/|\\/) : []
+}
+
 /**
  * 转换成树状结构
  * @param {Array} tracks 
@@ -204,8 +209,8 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
   // 插入文件夹
   tracks.forEach(track => {
     let fatherFolder = tree;
-    const path = track.subtitle ? track.subtitle.split('\\') : [];
-    path.forEach(folderName => {
+    const folderList = splitPathFolders(track.subtitle);
+    folderList.forEach(folderName => {
       const index = fatherFolder.findIndex(item => item.type === 'folder' && item.title === folderName);
       if (index === -1) {
         fatherFolder.push({
@@ -221,8 +226,8 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
   // 插入文件
   tracks.forEach(track => {
     let fatherFolder = tree;
-    const paths = track.subtitle ? track.subtitle.split('\\') : [];
-    paths.forEach(folderName => {
+    const folderList = splitPathFolders(track.subtitle);
+    folderList.forEach(folderName => {
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
     });
 
