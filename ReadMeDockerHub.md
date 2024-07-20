@@ -65,6 +65,10 @@ docker run \
     * [百度网盘](https://pan.baidu.com/s/1eNOifsYouqq7uCvFVyf2tA?pwd=22p7)
 
 # 更新记录
+* 20240623
+  * 增加文件过滤功能，感谢 [yorktown-class](https://github.com/yorktown-class) 提供的 [PR](https://github.com/Number178/kikoeru-express/pull/23)
+    * 过滤规则需要在config.json中手动修改excludeFolderGlobs字段，目前默认将群晖的 **@eaDir** 文件夹过滤掉
+  * 修复评论删除页，文字颜色无法区分的bug [issue](https://github.com/Number178/kikoeru-quasar/issues/2)
 * 20240602
   * 修复BJ01288313这类作品添加社团失败的bug，修复BG、VG等社团号id导入失败的问题
 * 20240404
