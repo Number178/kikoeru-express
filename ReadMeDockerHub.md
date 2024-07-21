@@ -65,6 +65,11 @@ docker run \
     * [百度网盘](https://pan.baidu.com/s/1eNOifsYouqq7uCvFVyf2tA?pwd=22p7)
 
 # 更新记录
+* 20240720
+  * 修复翻译作品名和locale不匹配的问题（例如中文作品抓取到的仍然是日文标题名）。感谢 [averageFOSSenjoyer](https://github.com/averageFOSSenjoyer) 提供的 [PR](https://github.com/Number178/kikoeru-express/pull/26)
+  * 网页端增加作品总时长显示功能（作品卡片中显示所有音频文件的总时长）
+  * 修复作品详情页中 [issue 文件夹路径粘连问题](https://github.com/Number178/kikoeru-express/issues/21)  
+    * 增加返回上层文件夹按钮
 * 20240623
   * 增加文件过滤功能，感谢 [yorktown-class](https://github.com/yorktown-class) 提供的 [PR](https://github.com/Number178/kikoeru-express/pull/23)
     * 过滤规则需要在config.json中手动修改excludeFolderGlobs字段，目前默认将群晖的 **@eaDir** 文件夹过滤掉
