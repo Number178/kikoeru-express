@@ -361,6 +361,14 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType) {
   const betterLocaleLangForTitle = translationLangToLocaleLang(dynamicData.translation_lang, language);
   const staticData = await scrapeStaticWorkMetadataFromDLsite(id, betterLocaleLangForTitle, scrapeType);
 
+  // 检查work id和original_work_id是否一致
+  // 如果不一致，需要调整circle id/name，因为 翻译作品的circle是翻译人员的，
+  // 需要修改成原始社团的
+  if (staticData.id != dynamicData.original_work_id) {
+    const originalStaticData = await scrapeStaticWorkMetadataFromDLsite(dynamicData.original_work_id, betterLocaleLangForTitle, scrapeType);
+    staticData.circle = originalStaticData.circle;
+  }
+
   const work = Object.assign({}, staticData, dynamicData);
   return work;
 };
