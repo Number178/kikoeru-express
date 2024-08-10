@@ -134,7 +134,18 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
       nsfw: work.nsfw,
       title: work.title,
       release: work.release,
+      circle_id: work.circle.id,
     });
+
+    await trx.raw(
+      trx('t_circle')
+        .insert({
+          id: work.circle.id,
+          name: work.circle.name,
+        })
+        .toString()
+        .replace('insert', 'insert or ignore')
+    );
   }
 });
 
