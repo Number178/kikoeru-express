@@ -65,6 +65,8 @@ docker run \
     * [百度网盘](https://pan.baidu.com/s/1eNOifsYouqq7uCvFVyf2tA?pwd=22p7)
 
 # 更新记录
+* 20240729
+  * 修复翻译作品社团不是原始作品社团问题
 * 20240720
   * 修复翻译作品名和locale不匹配的问题（例如中文作品抓取到的仍然是日文标题名）。感谢 [averageFOSSenjoyer](https://github.com/averageFOSSenjoyer) 提供的 [PR](https://github.com/Number178/kikoeru-express/pull/26)
   * 网页端增加作品总时长显示功能（作品卡片中显示所有音频文件的总时长）
