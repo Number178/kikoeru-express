@@ -128,15 +128,6 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
   }
 
   if (options.refreshAll) {
-    await trx('t_work')
-    .where('id', '=', work.id)
-    .update({
-      nsfw: work.nsfw,
-      title: work.title,
-      release: work.release,
-      circle_id: work.circle.id,
-    });
-
     await trx.raw(
       trx('t_circle')
         .insert({
@@ -146,6 +137,15 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
         .toString()
         .replace('insert', 'insert or ignore')
     );
+    
+    await trx('t_work')
+    .where('id', '=', work.id)
+    .update({
+      nsfw: work.nsfw,
+      title: work.title,
+      release: work.release,
+      circle_id: work.circle.id,
+    });
   }
 });
 
