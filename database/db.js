@@ -4,8 +4,45 @@ const { config } = require('../config');
 const { AILyricTaskStatus } = require('../common');
 const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('../filesystem/idConverter');
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
+const { ensureIsJsonObject } = require('../filesystem/utils');
+const { dbSqlImpl } = require('../database/knexfile');
 
-const databaseExist = fs.existsSync(path.join(config.databaseFolderDir, 'db.sqlite3'));
+
+function mysqlCheckTableExists(connection, tableName) {
+  return new Promise((resolve, reject) => {
+    const query = `show tables like ?`;
+    connection.query(query, [tableName], (err, results) => {
+      if (err) {
+        console.error('Error executing query:', err);
+        reject(err);
+        return;
+      }
+
+      if (results.length > 0) {
+        console.log(`Table "${tableName}" exists.`);
+        resolve(true);
+      } else {
+        console.log(`Table "${tableName}" does not exist.`);
+        resolve(false);
+      }
+    });
+  });
+}
+
+async function checkDatabaseExists() {
+  if (config.sqliteType.includes("sqlite")) {
+    return fs.existsSync(path.join(config.databaseFolderDir, 'db.sqlite3'));
+  } else if (config.sqliteType.includes("mysql")) {
+    const mysql = require('mysql2');
+    const connection = mysql.createConnection(config.mysqlConnection);
+    const tableName = 't_translate_task'; // t_translate_task作为最后一个数据库被创建，用来检查数据库是否存在
+    const exists = await mysqlCheckTableExists(connection, tableName);
+    // 关闭数据库连接
+    connection.end();
+    return exists;
+  }
+}
+
 
 // knex 操作数据库
 const connEnv = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
@@ -22,7 +59,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
     .insert({
       id: work.circle.id,
       name: work.circle.name,
-    }).toString().replace('insert', 'insert or ignore'),
+    }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
 )
   .then(() => trx('t_work')
     .insert({
@@ -54,7 +91,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
           .insert({
             id: work.tags[i].id,
             name: work.tags[i].name,
-          }).toString().replace('insert', 'insert or ignore'),
+          }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
       )
         .then(() => trx('r_tag_work')
           .insert({
@@ -69,14 +106,14 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
           .insert({
             id: work.vas[i].id,
             name: work.vas[i].name,
-          }).toString().replace('insert', 'insert or ignore'),
+          }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
       )
         .then(() => trx.raw(
           trx('r_va_work')
             .insert({
               va_id: work.vas[i].id,
               work_id: work.id,
-            }).toString().replace('insert', 'insert or ignore'))));
+            }).toString().replace('insert', dbSqlImpl.insertOrIgnore))));
     }
 
     return Promise.all(promises)
@@ -104,8 +141,8 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
   if (options.includeVA || options.refreshAll) {
     await trx('r_va_work').where('work_id', work.id).del();
     for (const va of work.vas) {
-      await trx.raw('INSERT OR IGNORE INTO t_va(id, name) VALUES (?, ?)', [va.id, va.name]);
-      await trx.raw('INSERT OR IGNORE INTO r_va_work(va_id, work_id) VALUES (?, ?)', [va.id, work.id]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, work.id]);
     }
   }
   if (options.includeTags || options.refreshAll) {
@@ -113,8 +150,8 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
       await trx('r_tag_work').where('work_id', work.id).del();
     }
     for (const tag of work.tags) {
-      await trx.raw('INSERT OR IGNORE INTO t_tag(id, name) VALUES (?, ?)', [tag.id, tag.name]);
-      await trx.raw('INSERT OR IGNORE INTO r_tag_work(tag_id, work_id) VALUES (?, ?)', [tag.id, work.id]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, work.id]);
     }
   }
 
@@ -135,7 +172,7 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
           name: work.circle.name,
         })
         .toString()
-        .replace('insert', 'insert or ignore')
+        .replace('insert', dbSqlImpl.insertOrIgnore)
     );
     
     await trx('t_work')
@@ -197,7 +234,7 @@ const getWorkMetadata = async (id, username) => {
   // I think we are done.
 
     const ratingSubQuery = knex('t_review')
-    .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H-%M-%S\', t_review.updated_at, \'localtime\') AS updated_at'), 't_review.user_name'])
+    .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', "t_review.updated_at", 't_review.user_name'])
     .join('t_work', 't_work.id', 't_review.work_id')
     .where('t_review.user_name', username).as('userrate');
 
@@ -622,13 +659,13 @@ const updateUserReview = async (username, workid, rating, review_text = '', prog
     //UPSERT
     if (starOnly) {
       await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);', [username, workid, rating]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);`, [username, workid, rating]);
     } else if (progressOnly) {
       await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);', [username, workid, progress]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);`, [username, workid, progress]);
     } else {
       await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, review_text, progress, username, workid]);
-      await trx.raw('INSERT OR IGNORE INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);', [username, workid, rating, review_text, progress]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);`, [username, workid, rating, review_text, progress]);
     }
 });
 
@@ -644,20 +681,24 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
   let totalCount = 0;
 
   const ratingSubQuery = knex('t_review')
-  .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', knex.raw('strftime(\'%Y-%m-%d %H-%M-%S\', t_review.updated_at, \'localtime\') AS updated_at'), 't_review.user_name'])
+  .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', 't_review.updated_at as review_updated_at', 't_review.user_name'])
   .join('t_work', 't_work.id', 't_review.work_id')
   .where('t_review.user_name', username).as('userrate');
 
+  if (orderBy == "updated_at") {
+    // 这里排序应该是按照review updated_at时间，注意t_work/staticMetadata中也有updated_at
+    orderBy = "review_updated_at"
+  }
   let query = () => knex('staticMetadata')
-    .select(['staticMetadata.*', 'userrate.userRating', 'userrate.review_text', 'userrate.progress', 'userrate.updated_at', 'userrate.user_name'])
+    .select(['staticMetadata.*', 'userrate.userRating', 'userrate.review_text', 'userrate.progress', 'review_updated_at', 'userrate.user_name'])
     .join(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id')
     .orderBy(orderBy, sortOption).orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
 
   if (filter) {
-    totalCount = await query().where('progress', '=', filter).count('id as count');
+    totalCount = await countQuery(query().where('progress', '=', filter), 'id');
     works = await query().where('progress', '=', filter).limit(limit).offset(offset);
   } else {
-    totalCount = await query().count('id as count');
+    totalCount = await countQuery(query(), 'id');
     works = await query().limit(limit).offset(offset);
   }
 
@@ -681,14 +722,14 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
     .join(histroyQuery, 'histroy.work_id', 'staticMetadata.id')
     .orderBy('play_updated_at', sortOption);
 
-  totalCount = await query().count('id as count');
+  totalCount = await countQuery(query(), 'id');
   works = await query().limit(limit).offset(offset);
 
   return {works, totalCount}
 }
 
 const updatePlayHistroy = async (username, work_id, state) => knex.transaction(async(trx) => {
-  await trx.raw('INSERT OR IGNORE INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);', [username, work_id, state])
+  await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state])
   await trx.raw('UPDATE t_play_histroy SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [state, username, work_id]);
 });
 
@@ -777,7 +818,7 @@ async function getWorkMemo(work_id) {
     .where('id', '=', work_id)
     .first();
 
-  return JSON.parse(work.memo);
+  return ensureIsJsonObject(work.memo);
 }
 
 async function setWorkMemo(work_id, memo) {
@@ -804,6 +845,11 @@ async function uncensorDlsiteTags() {
   }
 }
 
+// count rows
+async function countQuery(query, column) {
+  return (await knex.from(query.as("temp")).count(column, {as: "count"}))[0].count;
+}
+
 module.exports = {
   knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
   updateWorkLyricStatus,
@@ -811,10 +857,12 @@ module.exports = {
   getLabels, getMetadata,
   createUser, updateUserPassword, resetUserPassword, deleteUser,
   getWorksWithReviews, updateUserReview, deleteUserReview,
-  databaseExist, getPlayHistroy, updatePlayHistroy, deletePlayHistroy,
+  getPlayHistroy, updatePlayHistroy, deletePlayHistroy,
   createTranslateTask, getTranslateTasks, markWorkAILyricStatus,
   nsfwFilter, lyricFilter,
   getWorkMemo, setWorkMemo,
   advanceSearch,
   uncensorDlsiteTags,
+  checkDatabaseExists,
+  countQuery,
 };

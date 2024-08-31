@@ -1,4 +1,5 @@
 const { knex } = require('./db');
+const { dbSqlImpl } = require('./knexfile');
 
 const dbVersion = '20210502081522';
 
@@ -9,12 +10,15 @@ const createSchema = () => knex.schema
     table.string('name').notNullable(); // VARCHAR 类型 [社团名称]
   })
   .createTable('t_work', (table) => {
-    table.increments(); // id自增列(INTEGER 类型)，会被用作主键 [音声id]
+    // sqlite 默认不区分整数精度，这里改为big主要为了适配新的mysql数据库，
+    // 因此不在migration中额外迁移这些数据库列改动，因为这些migration此前只用于sqlite，
+    // 同理后续的那些bigInteger、unsignedInteger
+    table.bigIncrements('id');
     table.timestamps(true, true); // 时间戳created_at, updated_at
     table.string('root_folder').notNullable(); // VARCHAR 类型 [根文件夹别名]
     table.string('dir').notNullable(); // VARCHAR 类型 [相对存储路径]
     table.string('title').notNullable(); // VARCHAR 类型 [音声名称]
-    table.integer('circle_id').notNullable(); // INTEGER 类型 [社团id]
+    table.integer('circle_id').unsigned().notNullable(); // INTEGER 类型 [社团id]
     table.boolean('nsfw'); // BOOLEAN 类型
     table.string('release');  // VARCHAR 类型 [贩卖日 (YYYY-MM-DD)]
 
@@ -31,7 +35,7 @@ const createSchema = () => knex.schema
     // 指向的原始id可以不存在于kikoeru服务器中，
     // 因为有可能原始作品并未收录，但是指收录了翻译作品的情况，因此不添加外键。
     // 没有原始作品的original_work_id应当指向当前work_id本身，方便搜索逻辑。
-    table.integer('original_work_id').notNullable().defaultTo(0); 
+    table.bigInteger('original_work_id').notNullable().defaultTo(0); 
 
     table.json('memo'); // 关于这个作品的各种信息记录，音频文件，音频文件时长，歌词映射
     
@@ -48,15 +52,15 @@ const createSchema = () => knex.schema
     table.primary('id');
   })
   .createTable('r_tag_work', (table) => {
-    table.integer('tag_id');
-    table.integer('work_id');
+    table.integer('tag_id').unsigned();
+    table.bigInteger('work_id').unsigned();
     table.foreign('tag_id').references('id').inTable('t_tag'); // FOREIGN KEY 外键
     table.foreign('work_id').references('id').inTable('t_work'); // FOREIGN KEY 外键
     table.primary(['tag_id', 'work_id']); // PRIMARY KEYprimary 主键
   })
   .createTable('r_va_work', (table) => {
     table.string('va_id');
-    table.integer('work_id');
+    table.bigInteger('work_id').unsigned();
     table.foreign('va_id').references('id').inTable('t_va').onUpdate('CASCADE').onDelete('CASCADE'); // FOREIGN KEY 外键
     table.foreign('work_id').references('id').inTable('t_work').onUpdate('CASCADE').onDelete('CASCADE'); // FOREIGN KEY 外键
     table.primary(['va_id', 'work_id']); // PRIMARY KEYprimary 主键
@@ -69,7 +73,7 @@ const createSchema = () => knex.schema
   })
   .createTable('t_review', (table) => {
     table.string('user_name').notNullable();
-    table.string('work_id').notNullable();
+    table.bigInteger('work_id').unsigned().notNullable();
     table.integer('rating'); // 用户评分1-5
     table.string('review_text'); // 用户评价文字
     table.timestamps(true, true); // 时间戳created_at, updated_at
@@ -80,9 +84,9 @@ const createSchema = () => knex.schema
   })
   .createTable('t_play_histroy', (table) => {
     table.string('user_name').notNullable();
-    table.integer('work_id').notNullable();
+    table.bigInteger('work_id').unsigned().notNullable();
     table.timestamps(true, true); // 时间戳created_at, updated_at
-    table.string('state').notNullable(); // 播放状态，一个json字符串，从前端村粗的状态，记录了当前播放的队列文件、播放序号、播放时间等
+    table.json('state').notNullable(); // 播放状态，一个json字符串，从前端村粗的状态，记录了当前播放的队列文件、播放序号、播放时间等
 
     table.foreign('user_name').references('name').inTable('t_user').onDelete('CASCADE'); // FOREIGN KEY 
     table.foreign('work_id').references('id').inTable('t_work').onDelete('CASCADE'); // FOREIGN KEY 外键
@@ -95,7 +99,7 @@ const createSchema = () => knex.schema
     // 所以被增加的翻译任务列表，以音频文件为单位进行记录
     // 以下称呼宿主kikoeru环境为host，翻译任务执行所在的服务器为worker
     table.timestamps(true, true); // 时间戳created_at, updated_at
-    table.integer('work_id').notNullable().defaultTo(0) // 该音频对应的作品id
+    table.bigInteger('work_id').unsigned().notNullable().defaultTo(0) // 该音频对应的作品id
     table.string('audio_path').notNullable().defaultTo("") // 音频文件的相对路径，一个音频文件的完整路径是：/ root_folder / work.dir / audio_path
     table.integer('status').notNullable().defaultTo(0) // host翻译任务的状态，0非法状态、1任务已记录尚未被认领执行、2认领成功翻译中、3成功、4失败
 
@@ -140,17 +144,16 @@ const createSchema = () => knex.schema
     //  status = 1 // status 2/3/4 状态均可被kikoeru服务器给重置到 status 1，重新进行翻译
     //    
   })
-  .raw(`
-  CREATE VIEW IF NOT EXISTS staticMetadata AS
+  .raw(`CREATE VIEW staticMetadata AS
 
   SELECT baseQueryWithVaTag.* , 
-    json_object('related_works', json_group_array(json_object('id', t_work.id, 'name', t_work.title))) AS relatedWorkObj
+    json_object('related_works', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_work.id, 'name', t_work.title))) AS relatedWorkObj
   FROM (
     SELECT baseQueryWithVA.*,
-      json_object('tags', json_group_array(json_object('id', t_tag.id, 'name', t_tag.name))) AS tagObj
+      json_object('tags', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_tag.id, 'name', t_tag.name))) AS tagObj
     FROM (
       SELECT baseQuery.*,
-        json_object('vas', json_group_array(json_object('id', t_va.id, 'name', t_va.name))) AS vaObj
+        json_object('vas', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_va.id, 'name', t_va.name))) AS vaObj
       FROM (
         SELECT t_work.id, 
           t_work.created_at,

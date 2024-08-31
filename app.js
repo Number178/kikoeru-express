@@ -29,7 +29,10 @@ const app = express();
 // Initialize database if not exists 
 // Init or migrate database and config
 // Note: non-blocking
-initApp().catch(err => console.error(err));
+initApp().catch(err => {
+  console.error(err);
+  console.error(err.stack);
+});
 
 if (config.behindProxy) {
   // Only useful if you are using a reverse proxy e.g. nginx

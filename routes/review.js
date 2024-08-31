@@ -37,7 +37,7 @@ router.get('/',
         pagination: {
           currentPage,
           pageSize: PAGE_SIZE,
-          totalCount: totalCount[0]['count']
+          totalCount,
         }
       });
     } catch(err) {

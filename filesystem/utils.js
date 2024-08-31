@@ -16,7 +16,6 @@ const supportedImageExtList = ['.jpg', '.jpeg', '.png', '.webp'];
 const LimitPromise = require('limit-promise'); // 限制并发数量
 const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 const util = require('util');
-const exec = util.promisify(require('child_process').exec);
 const execFile = util.promisify(require('child_process').execFile);
 
 
@@ -517,6 +516,21 @@ function audioLyricMatchLevel(audioName, lyricName) {
   return -1;
 }
 
+// 数据库中的json数据，在sqlite、mysql中处理不一致，
+// sqlite返回的是json字符串，mysql返回结果则是parse号的js object，
+// 这里统一处理，如果是字符串，则parse成object，否则直接返回
+function ensureIsJsonObject(stringOrObject) {
+  const t = typeof(stringOrObject);
+  if (t === "string") {
+    return JSON.parse(stringOrObject);
+  } else if (t === "object") {
+    return stringOrObject;
+  }
+
+  console.warn("no string or object is been convert to object, return itself by default");
+  return stringOrObject
+}
+
 module.exports = {
   isContainLyric,
   getTrackList,
@@ -528,4 +542,5 @@ module.exports = {
   fixGBKShiftJISEncodingBug,
   supportedMediaExtList,
   audioLyricMatchLevel,
+  ensureIsJsonObject,
 };

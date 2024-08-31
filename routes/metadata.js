@@ -6,7 +6,7 @@ const db = require('../database/db');
 const { config } = require('../config');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree } = require('../filesystem/utils');
+const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount } = require('../filesystem/utils');
 const { idNumberToCode } = require('../filesystem/idConverter');
 
 const PAGE_SIZE = config.pageSize || 12;
@@ -66,7 +66,7 @@ router.get('/tracks/:id',
       const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
       if (rootFolder) {
         try {
-          const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+          const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
           const tree = toTree(tracks, work.title, work.dir, rootFolder);
           res.send(tree);
         } catch (err) {
@@ -104,7 +104,7 @@ router.get('/works',
 
     try {
       const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy({username: username})));
-      const totalCount = await query().count('id as count');
+      const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
 
@@ -126,7 +126,7 @@ router.get('/works',
         pagination: {
           currentPage,
           pageSize: PAGE_SIZE,
-          totalCount: totalCount[0]['count']
+          totalCount,
         }
       });
     } catch(err) {
@@ -190,7 +190,7 @@ router.get('/search', async (req, res, next) => {
       query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksByKeyWord({keyword: keyword, username: username})));
     }
 
-    const totalCount = await query().count('id as count');
+    const totalCount = await db.countQuery(query(), 'id');
 
     let works = null;
 
@@ -208,7 +208,7 @@ router.get('/search', async (req, res, next) => {
       pagination: {
         currentPage,
         pageSize: PAGE_SIZE,
-        totalCount: totalCount[0]['count']
+        totalCount: totalCount
       }
     });
   } catch(err) {
@@ -239,7 +239,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
 
     try {
       const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy({id: req.params.id, field: req.params.field, username: username})));
-      const totalCount = await query().count('id as count');
+      const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
 
@@ -257,7 +257,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
         pagination: {
           currentPage,
           pageSize: PAGE_SIZE,
-          totalCount: totalCount[0]['count']
+          totalCount: totalCount
         }
       });
     } catch(err) {
@@ -304,7 +304,7 @@ router.post('/work/scan/:id',
         res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder})
         return;
       }
-      const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), JSON.parse(work.memo));
+      const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
       res.send({ memo });
@@ -333,7 +333,7 @@ router.post('/work/fix/gbk/:id',
           const workdir = path.join(rootFolder.path, work.dir);
           await fixGBKShiftJISEncodingBug(workdir);
 
-          const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), JSON.parse(work.memo));
+          const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
           await db.setWorkMemo(work_id, memo);
           await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
           res.send({ memo });

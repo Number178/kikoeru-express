@@ -7,7 +7,7 @@ const { scrapeWorkMetadataFromDLsite, scrapeWorkMetadataFromDLsiteJson, scrapeDy
 const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
 const db = require('../database/db');
 const { createSchema } = require('../database/schema');
-const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo } = require('./utils');
+const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils');
 const { md5 } = require('../auth/utils');
 const { nameToUUID } = require('../scraper/utils');
 
@@ -613,9 +613,6 @@ async function performScan() {
     }
   }
 
-  await tryCreateDatabase();
-  await tryCreateAdminUser();
-
   const fixVADatabaseSuccess = await fixVADatabase();
   await tryCleanupStage();
 
@@ -733,12 +730,12 @@ async function scanWorkFile(work, index, total) {
     // work memo, for instance, memorize all audio durations
     const memo = await scrapeWorkMemo(
       absoluteWorkDir,
-      typeof(work.memo) === 'string' 
-      ? JSON.parse(work.memo)
-      : { /* fallback empty object as memo */ }
+      (// 传入旧memo
+        work.memo
+        ? ensureIsJsonObject(work.memo) // 如果work中有memo，就直接用作旧memo
+        : { /* fallback empty object as memo */ } // 没有就回退到空对象
+      )
     );
-    // console.log('work: ', absoluteWorkDir);
-    // console.log('memo: ', memo);
     await db.setWorkMemo(work.id, memo);
 
     return "updated";

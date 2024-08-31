@@ -5,14 +5,27 @@ const { config } = require('../config')
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)
 
-let connection = null;
+let connection = null; // 数据库连接参数
+let dbSqlImpl = null; // 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
 if (sqlite_type.includes("sqlite3")) {
   connection = { // 连接参数
     filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
   };
+
+  // sqlite 专用 sql 指令
+  dbSqlImpl = {
+    insertOrIgnore: "insert or ignore",
+    jsonArrayAgg: "json_group_array",
+  };
 } else if (sqlite_type.includes("mysql")) {
   connection = config.mysqlConnection;
   console.log("mysql connect = ", connection);
+
+  // mysql 专用 sql 指令
+  dbSqlImpl = {
+    insertOrIgnore: "insert ignore",
+    jsonArrayAgg: "JSON_ARRAYAGG",
+  };
 }
 
 module.exports = {
@@ -70,5 +83,7 @@ module.exports = {
     migrations: {
       tableName: 'knex_migrations'
     }
-  }
+  },
+
+  dbSqlImpl,
 };

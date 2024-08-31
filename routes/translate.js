@@ -56,7 +56,7 @@ router.get('/translate',
       // console.log(`ai_translate search, page = ${page}, work_id = ${work_id}, file_name = ${file_name}, status = ${status}`)
 
       const query = () => db.getTranslateTasks(work_id, file_name, status);
-      const totalCount = (await query().count('t_translate_task.id as count'))[0].count;
+      const totalCount = await db.countQuery(query(), 'id');
       const limitCount = (page == -1 && work_id > 0) ? totalCount : PAGE_SIZE; // 如果page为-1，且work_id有效，则直接返回这个作品的所有翻译任务
       // console.log("limitCount = ", limitCount);
       let tasks = await query().offset(offset).limit(limitCount).orderBy([{ column: 't_translate_task.updated_at', order: 'desc'}]);

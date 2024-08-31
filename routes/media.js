@@ -6,7 +6,7 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList, supportedMediaExtList, audioLyricMatchLevel } = require('../filesystem/utils');
+const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject } = require('../filesystem/utils');
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
@@ -32,7 +32,7 @@ router.get('/stream/:id/:index',
       .then((work) => {
         const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
         if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
             .then((tracks) => {
               const track = tracks[req.params.index];
 
@@ -90,7 +90,7 @@ router.get('/download/:id/:index',
       .then((work) => {
         const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
         if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
             .then((tracks) => {
               const track = tracks[req.params.index];
 
@@ -140,7 +140,7 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), JSON.parse(work.memo))
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
       const track = tracks[track_index];
       // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
