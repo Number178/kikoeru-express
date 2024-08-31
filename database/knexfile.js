@@ -5,14 +5,22 @@ const { config } = require('../config')
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)
 
+let connection = null;
+if (sqlite_type.includes("sqlite3")) {
+  connection = { // 连接参数
+    filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
+  };
+} else if (sqlite_type.includes("mysql")) {
+  connection = config.mysqlConnection;
+  console.log("mysql connect = ", connection);
+}
+
 module.exports = {
   // Default environment
   development: {
     client: sqlite_type, // 数据库类型
     useNullAsDefault: true,
-    connection: { // 连接参数
-      filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
-    },
+    connection,
     acquireConnectionTimeout: 40000, // 连接计时器
     pool: {
       afterCreate: (conn, done) => {
@@ -36,6 +44,9 @@ module.exports = {
             return
           }
           done(null, conn)
+        } else {
+          // console.log("after create", conn);
+          done(null, conn);
         }
       }
     }
@@ -44,9 +55,7 @@ module.exports = {
   // For migration only. Foreign keys are disabled (SQLite default)
   upgrade: {
     client: sqlite_type,
-    connection: {
-      filename: path.join(config.databaseFolderDir, 'db.sqlite3')
-    },
+    connection: connection,
     migrations: {
       tableName: 'knex_migrations'
     }

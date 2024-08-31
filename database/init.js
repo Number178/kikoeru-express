@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { md5 } = require('../auth/utils');
 const knexMigrate = require('./knex-migrate');
-const { databaseExist, createUser } = require('./db');
+const { createUser, checkDatabaseExists } = require('./db');
 const pjson = require('../package.json');
 const compareVersions = require('compare-versions');
 const { config, updateConfig } = require('../config');
@@ -39,6 +39,8 @@ const initApp = async () => {
       }
     }
   }
+
+  const databaseExist = await checkDatabaseExists();
 
   // 迁移或创建数据库结构
   if (databaseExist && compareVersions.compare(currentVersion, configVersion, '>')) {
