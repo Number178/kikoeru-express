@@ -3,6 +3,7 @@ const { config } = require('../config')
 
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)
+config.sqliteType = sqlite_type; // 写回config全局对象
 
 let connection = null; // 数据库连接参数
 let dbSqlImpl = null; // 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
