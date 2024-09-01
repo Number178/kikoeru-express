@@ -1,7 +1,6 @@
 const path = require('path')
 const { config } = require('../config')
 
-// const sqlite_type = "sqlite3" // 默认选项
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)
 
