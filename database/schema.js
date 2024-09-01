@@ -145,6 +145,11 @@ const createSchema = () => knex.schema
     //    
   })
   .raw(`DROP VIEW IF EXISTS staticMetadata;`)
+
+  /**
+   * 警告，t_work.memo有历史依赖问题，目前暂时不去掉，且在sqlite3中暂未发现显著的性能问题，先保留
+   * 但是注意在mysql实现中，t_work.memo有两倍的查询耗时开销，放开mysql支持前需要解决这个t_work.memo问题。
+   */
   .raw(`
     CREATE VIEW staticMetadata AS
     WITH 
@@ -195,6 +200,7 @@ const createSchema = () => knex.schema
       t_work.rank,
       t_work.lyric_status,
       t_work.original_work_id,
+      t_work.memo,
       relatedWorks.related_work_ids,
       relatedWorks.related_work_titles,
 		  workWithVa.vaNames,
