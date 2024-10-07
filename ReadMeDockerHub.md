@@ -64,6 +64,11 @@ docker run \
   * 翻译软件、权重、使用方法录屏参考这个链接里的最新版本：[Kikoeru translate relealse](https://github.com/Number178/kikoeru-translate/releases)
 
 # 更新记录
+* 20241007
+  * 歌词选择+歌词保存功能
+* 20240917
+  * 修复翻译任务的更新时间没有变化的bug
+  * AI翻译模型已更新到最新的largev2 3500h模型，请移步[Kikoeru translate relealse](https://github.com/Number178/kikoeru-translate/releases) 下载
 * 20240901
   * 优化数据库查询速度（better-sqlite3下，总数1600作品的数据库查询速度从900ms降低到160ms）
 * 20240818
