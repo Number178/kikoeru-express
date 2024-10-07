@@ -258,6 +258,7 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
         type: 'text',
         hash: track.hash,
         title: track.title,
+        subtitle: track.subtitle,
         workTitle,
         mediaStreamUrl: textStreamBaseUrl,
         mediaDownloadUrl: textDownloadBaseUrl
@@ -267,6 +268,7 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
         type: 'image',
         hash: track.hash,
         title: track.title,
+        subtitle: track.subtitle,
         workTitle,
         mediaStreamUrl,
         mediaDownloadUrl
@@ -276,6 +278,7 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
         type: 'other',
         hash: track.hash,
         title: track.title,
+        subtitle: track.subtitle,
         workTitle,
         mediaStreamUrl,
         mediaDownloadUrl
@@ -285,6 +288,7 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
         type: 'audio',
         hash: track.hash,
         title: track.title,
+        subtitle: track.subtitle,
         duration: track.duration,
         workTitle,
         mediaStreamUrl,
@@ -531,6 +535,20 @@ function ensureIsJsonObject(stringOrObject) {
   return stringOrObject
 }
 
+function formatSeconds(seconds, showMillis = false) {
+  const hours = Math.floor(seconds / 3600);
+  const h = `${hours}`
+  const m = `${Math.floor(seconds / 60) % 60}`.padStart(2, "0")
+  const s = `${Math.floor(seconds) % 60}`.padStart(2, "0")
+
+  let ms = Math.floor(seconds * 1000) % 1000
+  let mss = showMillis ? "." + `${ms}`.padStart(3, "0") : ""
+
+  return hours === 0
+    ? m + ":" + s + mss
+    : h + ":" + m + ":" + s + mss
+}
+
 module.exports = {
   isContainLyric,
   getTrackList,
@@ -543,4 +561,5 @@ module.exports = {
   supportedMediaExtList,
   audioLyricMatchLevel,
   ensureIsJsonObject,
+  formatSeconds,
 };

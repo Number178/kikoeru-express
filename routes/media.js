@@ -6,7 +6,7 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject } = require('../filesystem/utils');
+const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds } = require('../filesystem/utils');
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
@@ -120,7 +120,7 @@ router.get('/download/:id/:index',
       });
 });
 
-router.get('/check-lrc/:id/:index',
+router.get('/query-lrc/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
   async (req, res, next) => {
@@ -185,6 +185,217 @@ router.get('/check-lrc/:id/:index',
         console.log("[find-lrc] ", fileBasename, lyricName, matchLevel)
 
         // 歌词和音频文件的文件夹路径不同的情况下，matchLeve稍微增加一点
+        if (lrcTrack.subtitle != track.subtitle) {
+          matchLevel += 0.5
+        }
+
+        return Object.assign({ matchLevel }, lrcTrack);
+      })
+
+      // 根据匹配排名排序，越相似matchLeve越小
+      // 负数表示完全不匹配的数据，负数的大小没有任何参考意义，仅有正数才有意义
+      matchedTracks.sort((la, lb) => la.matchLevel - lb.matchLevel);
+      console.log("[find-lrc] matchedTracks: ", matchedTracks)
+
+      res.send({
+        result: true,
+        lyricList: matchedTracks,
+      });
+    } catch (err) {
+      next(err)
+    }
+  }
+)
+
+// 根据query-lrc选择的歌词，返回对应的歌词内容
+router.get('/fetch-lrc/:id/:hash/:ai',
+  param('id').isInt(),
+  param('hash').isInt(),
+  param('ai').isInt(), // 是否是ai歌词，0 = false，1 = true
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const hash = req.params.hash; // hash可以表示歌词文件的hash，也可以是ai翻译歌词任务的id
+    const is_ai_lyric = Number(req.params.ai) == 1
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+      if (!rootFolder) {
+        res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+        return;
+      }
+
+      let fileName = "";
+      if (is_ai_lyric) {
+        // ai歌词
+        const lyricFolder = config.lyricFolderDir;
+        fileName = path.join(lyricFolder, `${hash}.lrc`);
+      } else {
+        const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+        const track = tracks[hash];
+        // 本地文件歌词
+        fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      }
+
+      const fileBuffer = fs.readFileSync(fileName);
+      const charsetMatch = jschardet.detect(fileBuffer).encoding;
+      const fileContent = iconv.decode(fileBuffer, charsetMatch);
+
+      let lrc = [];
+      let extension = path.extname(fileName);
+      switch(extension) {
+        case ".lrc": 
+          lrc = parseLrc(fileContent);
+          break;
+        case ".srt":
+        case ".vtt":
+          lrc = parseSrtOrVtt(fileContent);
+          break;
+        default:
+          break;
+      }
+
+      res.send({
+        result: true,
+        message: '找到歌词文件',
+        hash,
+        lyricExtension: extension,
+        lrc: lrc,
+      }); 
+    } catch(e) {
+      next(e);
+    }
+  }
+)
+
+router.post('/save-lrc/:id', 
+  param('id').isInt(),
+  async (req, res, next) => {
+    const work_id = req.params.id
+    const writePath = req.body.writePath;
+    const lyricLines = req.body.lrc;
+
+    if (!writePath.endsWith(".vtt")) {
+      res.status(500).send({ error: `只能保存vtt格式的歌词文件，当前保存路径格式无效${writePath}`});
+      return;
+    }
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+      if (!rootFolder) {
+        res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+        return;
+      }
+
+      const absWorkDir = path.join(rootFolder.path, work.dir);
+
+      const absWritePath = path.join(absWorkDir, writePath);
+
+      // json转换成vtt格式
+      let vtt_content = "WEBVTT\n\n";
+      for (let i = 0; i < lyricLines.length; ++i) {
+        const oneLyric = lyricLines[i];
+        const startMillis = oneLyric.time;
+        let endMills = oneLyric.timeEnd >= 0 ? oneLyric.timeEnd : null;
+        if (endMills === null) {
+          if (i === lyricLines.length - 1) {
+            endMills = startMillis + 60 * 1000 * 3600 * 3600;  // 加上一个很长的时间作为末尾
+          } else {
+            endMills = lyricLines[i + 1].time - 1; // 以下一句歌词的开始时间作为结尾
+          }
+        }
+
+        const startTs = formatSeconds(startMillis / 1000, true);
+        const endTs = formatSeconds(endMills / 1000, true);
+        vtt_content += `${startTs} --> ${endTs}\n${oneLyric.text}\n\n`;
+      }
+
+      fs.writeFileSync(absWritePath, vtt_content)
+
+      res.send({
+        result: true,
+      });
+    } catch(e) {
+      next(e)
+    }
+  }
+)
+
+router.get('/check-lrc/:id/:index',
+  param('id').isInt(),
+  param('index').isInt(),
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const track_index = req.params.index;
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+      if (!rootFolder) {
+        res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+        return;
+      }
+
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+      const track = tracks[track_index];
+      // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
+
+      console.log("[find-lrc]", track.subtitle, track.title)
+
+      const lyricTracks = tracks.filter((track) => {
+        const ext = path.extname(track.title).toLowerCase();
+        return supportedLyricExtensions.includes(ext);
+      });
+      console.log("[find-lrc] tracks: ", lyricTracks)
+
+      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
+      const aiLrcTrackList = aiLrcTaskList.map(task => {
+        const pp = path.parse(task.audio_path);
+        const mockExt = ".lrc";
+        return {
+          title: pp.base + mockExt, // ai歌词以lrc为扩展名
+          subtitle: pp.dir,
+          hash: `${task.id}`, // 将task的id从数字转换成string类型，对其标准track中hash的字符串类型，例如"333333/2"这样的普通track字符串
+          ext: mockExt,
+          isAI: true,
+        };
+      });
+
+      const localAndAiTracks = lyricTracks.concat(aiLrcTrackList);
+
+      const fileBasename = path.parse(track.title).name;
+      console.log("[find-lrc] fileBasename: ", fileBasename, track.title);
+      const matchedTracks = localAndAiTracks.map((lrcTrack) => {
+        // 将歌词文件名处理一下，去掉扩展名，以及可能的音频扩展名，比如 testAudio.mp3.lrc 需要处理成 testAudio
+        let lyricName = lrcTrack.title;
+        lyricName = path.parse(lyricName).name; // 移除歌词扩展名
+
+        // 尝试移除音频扩展名
+        const p = path.parse(lyricName);
+        if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
+          lyricName = p.name;
+        }
+
+        let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
+        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel)
+
+        // 歌词和音频文件的文件夹路径不同的情况下，matchLeve稍微增加一点，增加分离度
         if (lrcTrack.subtitle != track.subtitle) {
           matchLevel += 0.5
         }
