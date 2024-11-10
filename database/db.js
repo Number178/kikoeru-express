@@ -209,8 +209,10 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
             ELSE (SELECT MIN(id) FROM t_tag) - 1  -- 否则插入最小值减一
           END,
           ?
-        )`, [tag.name]);
-        tag.id = result.lastInsertRowid; // 使用刚刚新增的id
+        )
+        RETURNING id; -- knex可能版本太老没有returning()能用，只能在sql里手动return了
+        `, [tag.name]);
+        tag.id = result[0] && result[0].id; // 使用刚刚新增的id
       } else {
         // 其他已有tag则直接尝试添加
         await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
