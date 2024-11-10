@@ -38,6 +38,8 @@ const createSchema = () => knex.schema
     table.bigInteger('original_work_id').notNullable().defaultTo(0); 
 
     table.json('memo'); // 关于这个作品的各种信息记录，音频文件，音频文件时长，歌词映射
+
+    table.integer('is_custom_meta').defaultTo(0); // 是否包含自定义meta信息，0不包含，1包含，用于判断作品信息是否已经被人工编辑
     
     table.foreign('circle_id').references('id').inTable('t_circle'); // FOREIGN KEY 外键
     table.index(['circle_id', 'release', 'dl_count', 'review_count', 'price', 'rate_average_2dp'], 't_work_index'); // INDEX 索引

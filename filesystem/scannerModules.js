@@ -14,7 +14,6 @@ const { nameToUUID } = require('../scraper/utils');
 const { config } = require('../config');
 const { updateLock } = require('../upgrade');
 const idConverter = require('./idConverter');
-const { assert } = require('console');
 
 // 只有在子进程中 process 对象才有 send() 方法
 process.send = process.send || function () {};
@@ -645,6 +644,12 @@ async function updateMetadata(id, options = {}) {
   LOG.task.add(rjcode); // LOG.task.add only accepts a string
 
   try {
+    const work = await db.knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', id).first();
+    if (work && work.is_custom_meta >= 1) {
+      LOG.task.log(rjcode, `存在自定义元数据，为避免覆盖掉自定义内容，跳过当前作品的更新流程`)
+      return 'failed';
+    }
+
     const metadata = await scrapeProcessor() // 抓取该音声的元数据
     // 将抓取到的元数据插入到数据库
     LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`)

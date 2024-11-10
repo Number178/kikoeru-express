@@ -20,6 +20,7 @@ router.use('/media', require('./media'));
 router.use('/review', require('./review'));
 router.use('/histroy', require('./play_histroy'));
 router.use('/lyric', require('./translate'))
+router.use('/edit', require('./edit'));
 // Other routes
 router.use('/', require('./metadata'));
 

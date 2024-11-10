@@ -6,6 +6,7 @@ const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('..
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
 const { ensureIsJsonObject } = require('../filesystem/utils');
 const { dbSqlImpl } = require('../database/knexfile');
+const { nameToUUID } = require('../scraper/utils');
 
 
 function mysqlCheckTableExists(connection, tableName) {
@@ -182,6 +183,78 @@ const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) 
       title: work.title,
       release: work.release,
       circle_id: work.circle.id,
+    });
+  }
+});
+
+const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx) => {
+  // 修改标题
+  if (someMetadata.title) {
+    await trx('t_work').where('id', '=', workId).update({title: someMetadata.title});
+  }
+
+  // 修改标签
+  if (someMetadata.tags) {
+    // 先删除原有标签关系
+    await trx('r_tag_work').where('work_id', workId).del();
+
+    // 重新添加标签关系
+    for (const tag of someMetadata.tags) {
+      // id == 0，表示这个是新增的自定义tag，保证自定义的id为负数，和dlsite的正数id区分开来
+      if (tag.id === 0) {
+        const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (
+          CASE 
+            WHEN (SELECT MIN(id) FROM t_tag) IS NULL THEN -1  -- 如果表为空，插入 -1
+            WHEN (SELECT MIN(id) FROM t_tag) > 0 THEN -1  -- 如果最小值大于0，插入 -1
+            ELSE (SELECT MIN(id) FROM t_tag) - 1  -- 否则插入最小值减一
+          END,
+          ?
+        )`, [tag.name]);
+        tag.id = result.lastInsertRowid; // 使用刚刚新增的id
+      } else {
+        // 其他已有tag则直接尝试添加
+        await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
+      }
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, workId]);
+    }
+  }
+
+  // 修改声优
+  if (someMetadata.vas) {
+    await trx('r_va_work').where('work_id', workId).del();
+    for (const va of someMetadata.vas) {
+      if (va.id == 0) va.id = nameToUUID(va.name); // 新增的声优需要强制设置一遍id
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, workId]);
+    } 
+  }
+
+  // 修改社团
+  if (someMetadata.circle) {
+    const circle = someMetadata.circle;
+
+    // id == 0，表示这个是新增的自定义社团，保证自定义的id为负数，和dlsite的正数id区分开来
+    if (circle.id === 0) {
+      const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (
+        CASE 
+          WHEN (SELECT MIN(id) FROM t_tag) IS NULL THEN -1  -- 如果表为空，插入 -1
+          WHEN (SELECT MIN(id) FROM t_tag) > 0 THEN -1  -- 如果最小值大于0，插入 -1
+          ELSE (SELECT MIN(id) FROM t_tag) - 1  -- 否则插入最小值减一
+        END,
+        ?
+      )`, [circle.name]);
+      circle.id = result.lastInsertRowid; // 使用刚刚新增的id
+    } else {
+      // 其他已有circle则直接尝试添加
+      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?, ?)`, [circle.id, circle.name]);
+    }
+    
+    // 更新社团，并标记当前作品已经被自定义过，其他刷新meta的时候不要修改这个作品
+    await trx('t_work')
+    .where('id', '=', workId)
+    .update({
+      circle_id: circle.id,
+      is_custom_meta: 1,
     });
   }
 });
@@ -865,4 +938,5 @@ module.exports = {
   uncensorDlsiteTags,
   checkDatabaseExists,
   countQuery,
+  customWorkMetadata,
 };
