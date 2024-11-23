@@ -272,6 +272,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
     let data = response.data[`${rjcode}`];
     if (data === undefined) {
       console.log(`[${rjcode}] 无法获取到动态元数据，尝试读取parent作品数据`);
+      // 注意这里的jsonApiUrl是获取静态元数据的url，和上面的不一样
       const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
       try {
         const response = await axios.retryGet(jsonApiUrl, { retry: {}});
@@ -291,6 +292,15 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
         console.error(err)
         console.log(`[${rjcode}] 尝试通过parent作品获取动态元数据失败`);
       }
+    }
+
+    // 修复翻译作品 ID+1 无法获取评分数据的bug，应该是dlsite的某些特性，翻译作品的id还有一个id+1的番号，意义不明
+    // 这个id+1的番号的动态信息没有rate_average_2dp信息，这里尝试从父作品获取
+    if (data && !data.rate_average_2dp && data.translation_info && data.translation_info.parent_workno) {
+      const parentWorkno = data.translation_info.parent_workno;
+      const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${parentWorkno}`;
+      const response = await axios.retryGet(url, { retry: {} });
+      data.rate_average_2dp = response.data[parentWorkno].rate_average_2dp || 0.0;
     }
 
     const work = {};
