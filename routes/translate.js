@@ -133,28 +133,34 @@ router.delete('/translate/:id',
     if(!isValidRequest(req, res)) return;
 
     const id = parseInt(req.params.id);
+    // 以批量形式处理删除任务
+    const idArr = req.body.idArr ? req.body.idArr : [id];
+
     try {
-      const task = await db.knex('t_translate_task').select('work_id').where('id', '=', id).first();
-      const work_id = task.work_id;
+      for (const id of idArr) {
+        const task = await db.knex('t_translate_task').select('work_id').where('id', '=', id).first();
+        const work_id = task.work_id;
 
-      // delete
-      const counts = await db.knex('t_translate_task').select('*').where('id', '=', id).first().del()
-      const lyric_path = path.join(config.lyricFolderDir, `${id}.lrc`);
-      if (fs.existsSync(lyric_path)) {
-        fs.unlinkSync(lyric_path);
-      }
-      res.send({ counts });
+        // delete
+        await db.knex('t_translate_task').select('*').where('id', '=', id).first().del()
+        const lyric_path = path.join(config.lyricFolderDir, `${id}.lrc`);
+        if (fs.existsSync(lyric_path)) {
+          fs.unlinkSync(lyric_path);
+        }
 
-      // 检查该作品还有没有其他翻译任务，如果没有的话，就将当前作品的ai歌词状态清空
-      const remainTask = await db.knex('t_translate_task')
-            .select('id')
-            .where('work_id', '=', work_id)
-            .first();
-      if (!remainTask) {
-        const username = config.auth ? req.user.name : 'admin';
-        await db.markWorkAILyricStatus(work_id, username, false);
-        console.log(`work[${work_id}] has no translate task no, clear its ai lyric status`);
+        // 检查该作品还有没有其他翻译任务，如果没有的话，就将当前作品的ai歌词状态清空
+        const remainTask = await db.knex('t_translate_task')
+              .select('id')
+              .where('work_id', '=', work_id)
+              .first();
+        if (!remainTask) {
+          const username = config.auth ? req.user.name : 'admin';
+          await db.markWorkAILyricStatus(work_id, username, false);
+          console.log(`work[${work_id}] has no translate task no, clear its ai lyric status`);
+        }
       }
+
+      res.send({ result: "success" });
     } catch (err) {
       res.status(500).send({error: "删除翻译任务失败：" + err.message})
     }
@@ -191,8 +197,11 @@ router.post('/translate/redo/:id',
     if(!isValidRequest(req, res)) return;
 
     const id = parseInt(req.params.id);
+    // 以批量形式处理删除任务
+    const idArr = req.body.idArr ? req.body.idArr : [id];
+
     try {
-      const counts = await db.knex('t_translate_task').where('id', '=', id).update({
+      const counts = await db.knex('t_translate_task').whereIn('id', idArr).update({
         status: AILyricTaskStatus.PENDING,
         worker_name: "",
         worker_status: "",
