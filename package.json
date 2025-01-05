@@ -80,6 +80,7 @@
     "lodash": "^4.17.21",
     "md5": "^2.3.0",
     "minimatch": "^3.0.4",
+    "multer": "^1.4.5-lts.1",
     "mysql2": "^3.11.0",
     "natural-orderby": "^2.0.3",
     "recursive-readdir": "^2.2.2",

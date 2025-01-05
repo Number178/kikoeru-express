@@ -16,6 +16,7 @@ const supportedImageExtList = ['.jpg', '.jpeg', '.png', '.webp'];
 const LimitPromise = require('limit-promise'); // 限制并发数量
 const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 const util = require('util');
+const { idNumberToCode } = require('./idConverter');
 const execFile = util.promisify(require('child_process').execFile);
 
 
@@ -549,6 +550,14 @@ function formatSeconds(seconds, showMillis = false) {
     : h + ":" + m + ":" + s + mss
 }
 
+// type: 'main', 'sam', '240x240', '360x360'
+// currentUsing: 用以区分原始图像和现在正在使用的图像，用户自定义封面图像后，可以通过currentUsing=false来获取原本的封面图像，方便恢复
+function getCoverPath(workId, type, currentUsing=true) {
+  const rjcode = idNumberToCode(workId);
+  const usingTag = currentUsing ? "" : "_origin";
+  return path.join(config.coverFolderDir, `${rjcode}_img_${type}${usingTag}.jpg`);
+}
+
 module.exports = {
   isContainLyric,
   getTrackList,
@@ -562,4 +571,5 @@ module.exports = {
   audioLyricMatchLevel,
   ensureIsJsonObject,
   formatSeconds,
+  getCoverPath,
 };

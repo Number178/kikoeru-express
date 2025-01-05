@@ -46,6 +46,7 @@ function formatID(idDigit) {
 // 2 * idSplitter + 1 -> "VJ000001"
 // 2 * idSplitter + 1000000 -> "VJ01000000"
 function idNumberToCode(id) {
+  id = parseInt(id);
   const idDigit = getIdDigit(id);
   const idType = getIdType(id);
   const idPrefix = ID_TYPE_LIST[idType];

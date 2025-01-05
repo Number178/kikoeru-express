@@ -3,6 +3,13 @@ const { param } = require('express-validator');
 const router = express.Router();
 const { isValidRequest } = require('./utils/validate');
 const { customWorkMetadata } = require('../database/db');
+const os = require('os');
+const fs = require('fs');
+
+const multer  = require('multer');
+const { idNumberToCode } = require('../filesystem/idConverter');
+const { getCoverPath } = require('../filesystem/utils');
+const upload = multer({ dest: os.tmpdir() });
 
 router.post('/work/:id',
   param('id').isInt(),
@@ -18,6 +25,62 @@ router.post('/work/:id',
     } catch(err) {
       console.error(err);
       res.status(500).send({ error: "修改作品meta失败：" + err.message })
+    }
+  }
+)
+
+// 更新作品封面，需要作品的id，和image图像的base64编码
+router.post('/img/:id',
+  param('id').isInt(),
+  upload.single('file'),
+  async (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const imgFile = req.file;
+    const coverType = req.body.type;
+    const rjcode = idNumberToCode(work_id);
+
+    if (imgFile.mimetype != "image/jpeg") {
+      res.status(500).send({success: false, message: "图像文件非jpeg，无法保存自定义封面，目前只支持jpeg格式的封面"});
+      return;
+    }
+
+    const type = req.query.type || 'main'; // 'main', 'sam', '240x240', '360x360'
+
+    const origin_cover_path = getCoverPath(work_id, type, false);
+    const using_cover_path = getCoverPath(work_id, type, true);
+
+    if (!fs.existsSync(origin_cover_path) && fs.existsSync(using_cover_path)) {
+      // 如果原始文件还不存在，说明用户还没有更新过作品封面，这里要复制一份，方便回退到原始封面
+      fs.copyFileSync(using_cover_path, origin_cover_path);
+    }
+    fs.copyFileSync(imgFile.path, using_cover_path);
+    console.log("work edit img: ", work_id, coverType, imgFile);
+    res.send({success: true});
+  }
+)
+
+// 恢复原始作品封面
+router.post('/recover/img/:id',
+  param('id').isInt(),
+  upload.single('file'),
+  async (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const coverType = req.body.type;
+    const rjcode = idNumberToCode(work_id);
+
+    const type = coverType || 'main'; // 'main', 'sam', '240x240', '360x360'
+
+    const origin_cover_path = getCoverPath(work_id, type, false);
+    const using_cover_path = getCoverPath(work_id, type, true);
+
+    if (fs.existsSync(origin_cover_path)) {
+      fs.copyFileSync(origin_cover_path, using_cover_path);
+      fs.unlinkSync(origin_cover_path);
+      res.send({success: true});
+    } else {
+      res.send({success: false, message: "origin cover not exists"});
     }
   }
 )
