@@ -473,4 +473,5 @@ module.exports = {
   scrapeWorkMetadataFromDLsite,
   scrapeDynamicWorkMetadataFromDLsite,
   scrapeCoverIdForTranslatedWorkFromDLsite,
+  defaultNVA,
 };

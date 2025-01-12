@@ -321,10 +321,11 @@ function tryNormalizeCode(rawCode) {
 
 /**
  * 返回一个成员为指定根文件夹下所有包含 RJ 号的音声文件夹对象的数组，
+ * CC开头的是自定义作品，默认支持8位数字，
  * 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
  * @param {Object} rootFolder 根文件夹对象 { name: '别名', path: '绝对路径' }
  */
-const codeRegex = /((RJ|BJ|VJ)\d+)/i;
+const codeRegex = /((RJ|BJ|VJ|CC)\d+)/i;
 async function* getFolderList(rootFolder, current = '', depth = 0, logger = console ) { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    

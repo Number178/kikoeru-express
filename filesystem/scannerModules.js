@@ -3,7 +3,7 @@ const path = require('path');
 const LimitPromise = require('limit-promise'); // 限制并发数量
 
 const axios = require('../scraper/axios.js'); // 数据请求
-const { scrapeWorkMetadataFromDLsite, scrapeWorkMetadataFromDLsiteJson, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite } = require('../scraper/dlsite');
+const { scrapeWorkMetadataFromDLsite, scrapeWorkMetadataFromDLsiteJson, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
 const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
 const db = require('../database/db');
 const { createSchema } = require('../database/schema');
@@ -14,6 +14,7 @@ const { nameToUUID } = require('../scraper/utils');
 const { config } = require('../config');
 const { updateLock } = require('../upgrade');
 const idConverter = require('./idConverter');
+const isCustomCode = idConverter.isCustomCode;
 
 // 只有在子进程中 process 对象才有 send() 方法
 process.send = process.send || function () {};
@@ -237,6 +238,64 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
   return 'added';
 };
 
+// 插入一个自定义作品
+// 如果插入成功，返回插入的meta信息，并且会自动分配一个自定义作品id，在meta.id中存储
+// 如果插入失败，返回null
+async function insertCustomMetadata(productAbsoluteFolder, rootFolderName, dir, hasLyric) {
+  const initCustomCodeRegex = /CC\d{6,}/g;
+  const initMeta = {
+    "tags": [],
+    "vas": [
+      defaultNVA,
+    ],
+    "title": path.basename(dir).replace(initCustomCodeRegex, ""), // 用文件夹名作为初始名字
+    "circle": {
+        "id": 0,
+        "name": "自定义社团"
+    },
+    rootFolderName,
+    dir,
+    lyric_status: hasLyric ? "local" : "",
+    "nsfw": false,
+    "release": "2025-01-01",
+    "id": 0,
+    "dl_count": 0,
+    "rate_average_2dp": 0,
+    "rate_count": 0,
+    "rate_count_detail": [],
+    "review_count": 0,
+    "price": 100,
+    "original_work_id": 0,
+    "translation_lang": null,
+    "rank": [],
+  };
+  await db.fillNewCustomMetaInfo(initMeta);
+  console.log("insert custom metadata: ", initMeta)
+
+  const rjcode = idConverter.idNumberToCode(initMeta.id);
+  initMeta.code = rjcode;
+  LOG.task.add(rjcode);
+  LOG.task.info(`新增自定义作品，配置code为：${rjcode}`);
+
+  const dirname = path.dirname(productAbsoluteFolder);
+  const basename = path.basename(productAbsoluteFolder);
+  const newBasename = basename.replace(initCustomCodeRegex, rjcode);
+  const newAbsolutePath = path.join(dirname, newBasename);
+  const newDirInRootFolder = dir.replace(basename, newBasename);
+  fs.renameSync(productAbsoluteFolder, newAbsolutePath);
+  initMeta.dir = newDirInRootFolder;
+  LOG.task.info(`修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
+
+  try {
+    await db.insertWorkMetadata(initMeta);
+  } catch(error) {
+    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`)
+    return null;
+  }
+
+  return initMeta;
+}
+
 
 /**
  * 从 DLsite 下载封面图片，处理翻译作品本身没有封面的情况，并保存到 Images 文件夹，
@@ -345,7 +404,31 @@ async function processFolder(folder) {
 
   let coverResult = "unknown";
 
-  if (count) { // 查询数据库，检查是否已经写入该音声的元数据
+  if (isCustomCode(rjcode)) {
+    if (count) {
+      // 已有的自定义作品，跳过处理
+      coverResult = "skipped";
+    } else {
+      // 新增的自定义编码作品
+      const hasLyric = await isContainLyric(folder.absolutePath);
+      LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
+
+      LOG.task.info(rjcode, `扫描音频文件时长`);
+      const memo = await scrapeWorkMemo(
+        folder.absolutePath,
+        { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
+      );
+
+      const insertedMetaOrNull = await insertCustomMetadata(folder.absolutePath, folder.rootFolderName, folder.relativePath, hasLyric);
+      if (!insertedMetaOrNull) {
+        return 'failed';
+      }
+      folder.code = insertedMetaOrNull.code;
+      await db.setWorkMemo(insertedMetaOrNull.id, memo);
+
+      coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
+    }
+  } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
     // 已经成功写入元数据
     // 检查音声封面图片是否缺失
     const lostCoverTypes = [];
@@ -548,10 +631,14 @@ async function tryProcessFolderListParallel(folderList) {
     updated: 0
   };
 
+  const customCodeFolder = folderList.filter((x) => isCustomCode(x.code));
+  const dlsitCodeFolder = folderList.filter((x) => !isCustomCode(x.code));
+
   try {
+
     // 去重，避免在之后的并行处理文件夹过程中，出现对数据库同时写入同一条记录的错误
-    const { uniqueList: uniqueFolderList, duplicateSet} = uniqueFolderListSeparate(folderList);
-    const duplicateNum = folderList.length - uniqueFolderList.length;
+    const { uniqueList: uniqueFolderList, duplicateSet} = uniqueFolderListSeparate(dlsitCodeFolder);
+    const duplicateNum = dlsitCodeFolder.length - uniqueFolderList.length;
 
     if (duplicateNum) {
       LOG.main.info(`发现 ${duplicateNum} 个重复的音声文件夹.`);
@@ -575,18 +662,19 @@ async function tryProcessFolderListParallel(folderList) {
 
     counts.skipped += duplicateNum;
 
-    await Promise.all(uniqueFolderList.map(async (folder) => {
+    const readyToBeProcessedFolderList = uniqueFolderList.concat(customCodeFolder);
+    await Promise.all(readyToBeProcessedFolderList.map(async (folder) => {
+      // 如果是新增自定义作品，processFolderLimited，应当更新folder.code变成真正的插入后的code数据
       const result = await processFolderLimited(folder);
       counts[result] += 1;
 
-      const rjcode = folder.code;
       switch (result) {
-        case 'added': LOG.task.info(rjcode, `添加成功! Added: ${counts.added}`); break;
-        case 'failed': LOG.task.error(rjcode, `添加失败! Failed: ${counts.failed}`); break;
+        case 'added': LOG.task.info(folder.code, `添加成功! Added: ${counts.added}`); break;
+        case 'failed': LOG.task.error(folder.code, `添加失败! Failed: ${counts.failed}`); break;
         default: break;
       }
-      LOG.task.remove(rjcode, result);
-      if (result !== 'skipped') LOG.result.add(rjcode, result, counts[result]);
+      LOG.task.remove(folder.code, result);
+      if (result !== 'skipped') LOG.result.add(folder.code, result, counts[result]);
     }));
 
   } catch (err) {
@@ -700,6 +788,8 @@ async function refreshWorks(query, idColumnName, processor) {
   await Promise.all(works.map(async (work) => {
     const workid = work[idColumnName];
     const rjcode = idConverter.idNumberToCode(workid);
+
+
     
     const result = (await processor(workid)) === 'failed'
     ? 'failed'

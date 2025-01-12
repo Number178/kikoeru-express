@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { config } = require('../config');
 const { AILyricTaskStatus } = require('../common');
-const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST } = require('../filesystem/idConverter');
+const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber } = require('../filesystem/idConverter');
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
 const { ensureIsJsonObject } = require('../filesystem/utils');
 const { dbSqlImpl } = require('../database/knexfile');
@@ -259,6 +259,43 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
       is_custom_meta: 1,
     });
   }
+});
+
+// 为新的自定义社团，分配社团id和作品id
+const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => {
+  // 插入默认自定义社团
+  // 检查默认自定义社团是否存在
+  const existingRow = await trx('t_circle').where({ name: someMetadata.circle.name }).first();
+  if (existingRow) {
+    someMetadata.circle.id = existingRow.id;
+  } else {
+    // 插入新社团
+    let minId = 0;
+    const minIdRow = await trx('t_circle').min('id as minId').first();
+    if (!minIdRow) {
+      minId = -1;
+    } else if (minIdRow && minIdRow.minId > 0) {
+      minId = -1;
+    } else {
+      minId = minIdRow.minId - 1;
+    }
+    const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
+  }
+
+
+  // 分配新作品id
+  const result = await trx('t_work')
+    .whereBetween('id', [getMinCustomNumber(), getMaxCustomNumber()])
+    .orderBy('id', 'desc')
+    .first();
+
+  let newWorkId = 0;
+  if (result) {
+    newWorkId = result.id + 1;
+  } else {
+    newWorkId = getMinCustomNumber();
+  }
+  someMetadata.id = newWorkId;
 });
 
 const updateWorkLyricStatus = (workId, new_status) => knex.transaction(async (trx) => {
@@ -941,4 +978,5 @@ module.exports = {
   checkDatabaseExists,
   countQuery,
   customWorkMetadata,
+  fillNewCustomMetaInfo
 };

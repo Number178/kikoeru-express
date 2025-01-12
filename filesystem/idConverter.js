@@ -8,7 +8,7 @@
  * @param {number} id
  * @return {string}
  */
-const ID_TYPE_LIST = ["RJ", "BJ", "VJ"];
+const ID_TYPE_LIST = ["RJ", "BJ", "VJ", "CC"];
 // usage ID_TYPE_NUMBER.RJ == 1
 const ID_TYPE_TO_NUMBER = ID_TYPE_LIST.reduce((d, e) => (d[e] = ID_TYPE_LIST.indexOf(e), d), {})
 console.log("ID_TYPE_LIST = ", ID_TYPE_LIST)
@@ -101,6 +101,18 @@ function circleIdToCode(id) {
   return `${idTypeString}${idDigitString}`;
 }
 
+function isCustomCode(code) {
+  return code.startsWith("CC");
+}
+
+function getMinCustomNumber() {
+  return idSplitter * ID_TYPE_TO_NUMBER["CC"] + 1;
+}
+
+function getMaxCustomNumber() {
+  return idSplitter * (ID_TYPE_TO_NUMBER["CC"] + 1) - 1;
+}
+
 module.exports = {
   formatID,
   getIdType,
@@ -112,5 +124,9 @@ module.exports = {
   ID_TYPE_LIST,
 
   circleCodeToId,
-  circleIdToCode
+  circleIdToCode,
+
+  isCustomCode,
+  getMinCustomNumber,
+  getMaxCustomNumber,
 }
