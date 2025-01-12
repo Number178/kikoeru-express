@@ -113,6 +113,10 @@ function getMaxCustomNumber() {
   return idSplitter * (ID_TYPE_TO_NUMBER["CC"] + 1) - 1;
 }
 
+function isValidWorkId(id) {
+  return getIdDigit(id) != 0;
+}
+
 module.exports = {
   formatID,
   getIdType,
@@ -129,4 +133,5 @@ module.exports = {
   isCustomCode,
   getMinCustomNumber,
   getMaxCustomNumber,
+  isValidWorkId,
 }

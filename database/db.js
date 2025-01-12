@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { config } = require('../config');
 const { AILyricTaskStatus } = require('../common');
-const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber } = require('../filesystem/idConverter');
+const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } = require('../filesystem/idConverter');
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
 const { ensureIsJsonObject } = require('../filesystem/utils');
 const { dbSqlImpl } = require('../database/knexfile');
@@ -282,20 +282,20 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
     const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
   }
 
-
-  // 分配新作品id
-  const result = await trx('t_work')
-    .whereBetween('id', [getMinCustomNumber(), getMaxCustomNumber()])
-    .orderBy('id', 'desc')
-    .first();
-
-  let newWorkId = 0;
-  if (result) {
-    newWorkId = result.id + 1;
-  } else {
-    newWorkId = getMinCustomNumber();
+  if (!isValidWorkId(someMetadata.id)) {
+    // 分配新作品id
+    const result = await trx('t_work')
+      .whereBetween('id', [getMinCustomNumber(), getMaxCustomNumber()])
+      .orderBy('id', 'desc')
+      .first();
+    let newWorkId = 0;
+    if (result) {
+      newWorkId = result.id + 1;
+    } else {
+      newWorkId = getMinCustomNumber();
+    }
+    someMetadata.id = newWorkId;
   }
-  someMetadata.id = newWorkId;
 });
 
 const updateWorkLyricStatus = (workId, new_status) => knex.transaction(async (trx) => {

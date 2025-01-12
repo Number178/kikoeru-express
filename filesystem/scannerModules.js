@@ -241,7 +241,7 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
 // 插入一个自定义作品
 // 如果插入成功，返回插入的meta信息，并且会自动分配一个自定义作品id，在meta.id中存储
 // 如果插入失败，返回null
-async function insertCustomMetadata(productAbsoluteFolder, rootFolderName, dir, hasLyric) {
+async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName, dir, hasLyric) {
   const initCustomCodeRegex = /CC\d{6,}/g;
   const initMeta = {
     "tags": [],
@@ -258,7 +258,7 @@ async function insertCustomMetadata(productAbsoluteFolder, rootFolderName, dir, 
     lyric_status: hasLyric ? "local" : "",
     "nsfw": false,
     "release": "2025-01-01",
-    "id": 0,
+    "id": idConverter.codeToIdNumber(code),
     "dl_count": 0,
     "rate_average_2dp": 0,
     "rate_count": 0,
@@ -419,7 +419,7 @@ async function processFolder(folder) {
         { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
       );
 
-      const insertedMetaOrNull = await insertCustomMetadata(folder.absolutePath, folder.rootFolderName, folder.relativePath, hasLyric);
+      const insertedMetaOrNull = await insertCustomMetadata(folder.code, folder.absolutePath, folder.rootFolderName, folder.relativePath, hasLyric);
       if (!insertedMetaOrNull) {
         return 'failed';
       }
