@@ -45,7 +45,7 @@ router.post('/img/:id',
       return;
     }
 
-    const type = req.query.type || 'main'; // 'main', 'sam', '240x240', '360x360'
+    const type = coverType || 'main'; // 'main', 'sam', '240x240', '360x360'
 
     const origin_cover_path = getCoverPath(work_id, type, false);
     const using_cover_path = getCoverPath(work_id, type, true);
