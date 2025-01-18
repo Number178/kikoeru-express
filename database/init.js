@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { md5 } = require('../auth/utils');
 const knexMigrate = require('./knex-migrate');
-const { createUser, checkDatabaseExists } = require('./db');
+const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
 const pjson = require('../package.json');
 const compareVersions = require('compare-versions');
 const { config, updateConfig } = require('../config');
@@ -80,6 +80,8 @@ const initApp = async () => {
       updateConfig();
     }
   }
+
+  await fixDatabase();
 }
 
 module.exports = { initApp };

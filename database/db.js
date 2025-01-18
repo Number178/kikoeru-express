@@ -50,6 +50,25 @@ const connEnv = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
 const conn = require('./knexfile')[connEnv]
 const knex = require('knex')(conn);
 
+// 各类数据库修复
+async function fixDatabase(){
+  // 修复自定义社团功能初期，导致circle_id可能为0，且存在两个同名circle的bug
+  try {
+    const zeroIdCircle = await knex('t_circle').where('id', 0).first();
+    if (zeroIdCircle) {
+      // 检查是否有同名circle
+      const sameNameCircle = await knex('t_circle').where('name', zeroIdCircle.name).first();
+      if (sameNameCircle) {
+        await knex('t_work').where('circle_id', 0).update({ circle_id: sameNameCircle.id });
+        await knex('t_circle').where('id', 0).del();
+      }
+      console.log(`修复circle id 0 bug`);
+    }
+  } catch (error) {
+    console.error('修复数据库失败', error);
+  }
+}
+
 /**
  * Takes a work metadata object and inserts it into the database.
  * @param {Object} work Work object.
@@ -265,20 +284,27 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
 const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => {
   // 插入默认自定义社团
   // 检查默认自定义社团是否存在
-  const existingRow = await trx('t_circle').where({ name: someMetadata.circle.name }).first();
+  const existingRow = await trx('t_circle').where("name", "=", someMetadata.circle.name).first();
   if (existingRow) {
     someMetadata.circle.id = existingRow.id;
+    console.log("existing row");
   } else {
     // 插入新社团
     let minId = 0;
     const minIdRow = await trx('t_circle').min('id as minId').first();
+    console.log("new minIdRow = ", minIdRow)
     if (!minIdRow) {
       minId = -1;
+      console.log("no circle");
     } else if (minIdRow && minIdRow.minId > 0) {
       minId = -1;
+      console.log("no custom circle");
     } else {
       minId = minIdRow.minId - 1;
+      console.log("next custom circle");
     }
+    console.log("insert new circle ", minId, someMetadata.circle.name);
+    someMetadata.circle.id = minId;
     const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
   }
 
@@ -978,5 +1004,6 @@ module.exports = {
   checkDatabaseExists,
   countQuery,
   customWorkMetadata,
-  fillNewCustomMetaInfo
+  fillNewCustomMetaInfo,
+  fixDatabase
 };
