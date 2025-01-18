@@ -239,9 +239,9 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
     if (circle.id === 0) {
       const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (
         CASE 
-          WHEN (SELECT MIN(id) FROM t_tag) IS NULL THEN -1  -- 如果表为空，插入 -1
-          WHEN (SELECT MIN(id) FROM t_tag) > 0 THEN -1  -- 如果最小值大于0，插入 -1
-          ELSE (SELECT MIN(id) FROM t_tag) - 1  -- 否则插入最小值减一
+          WHEN (SELECT MIN(id) FROM t_circle) IS NULL THEN -1  -- 如果表为空，插入 -1
+          WHEN (SELECT MIN(id) FROM t_circle) > 0 THEN -1  -- 如果最小值大于0，插入 -1
+          ELSE (SELECT MIN(id) FROM t_circle) - 1  -- 否则插入最小值减一
         END,
         ?
       )`, [circle.name]);
@@ -279,7 +279,7 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
     } else {
       minId = minIdRow.minId - 1;
     }
-    const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
+    const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
   }
 
   if (!isValidWorkId(someMetadata.id)) {
