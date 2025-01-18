@@ -263,13 +263,18 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
           ELSE (SELECT MIN(id) FROM t_circle) - 1  -- 否则插入最小值减一
         END,
         ?
-      )`, [circle.name]);
-      circle.id = result.lastInsertRowid; // 使用刚刚新增的id
+      )
+      RETURNING id; -- knex可能版本太老没有returning()能用，只能在sql里手动return了
+      `, [circle.name]);
+      circle.id = result[0] && result[0].id; // 使用刚刚新增的id
+      console.log("insert new circle: ", circle);
     } else {
       // 其他已有circle则直接尝试添加
       await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?, ?)`, [circle.id, circle.name]);
+      console.log("exists circle: ", circle);
     }
     
+    console.log("update circle data");
     // 更新社团，并标记当前作品已经被自定义过，其他刷新meta的时候不要修改这个作品
     await trx('t_work')
     .where('id', '=', workId)
