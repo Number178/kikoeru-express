@@ -57,7 +57,7 @@ async function fixDatabase(){
     const zeroIdCircle = await knex('t_circle').where('id', 0).first();
     if (zeroIdCircle) {
       // 检查是否有同名circle
-      const sameNameCircle = await knex('t_circle').where('name', zeroIdCircle.name).first();
+      const sameNameCircle = await knex('t_circle').where('name', zeroIdCircle.name).andWhereNot('id', zeroIdCircle.id).first();
       if (sameNameCircle) {
         await knex('t_work').where('circle_id', 0).update({ circle_id: sameNameCircle.id });
         await knex('t_circle').where('id', 0).del();
