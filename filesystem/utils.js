@@ -6,7 +6,8 @@ const iconv = require('iconv-lite');
 const { orderBy } = require('natural-orderby');
 const { joinFragments } = require('../routes/utils/url');
 const { config } = require('../config');
-const minimatch = require('minimatch')
+const minimatch = require('minimatch');
+const naturalCompare = require('natural-compare-lite');
 
 // 注意 aiff 文件仅能在支持的平台上播放，例如safari浏览器、iOS原生客户端等，即使是apple上的chrome浏览器也无法播放aiff文件
 const supportedMediaExtList = ['.mp3', '.ogg', '.opus', '.wav', '.aac', '.flac', '.webm', '.mp4', '.m4a', '.mka', '.aiff'];
@@ -301,6 +302,35 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
   return tree;
 };
 
+// 将全角数字转换为半角数字
+function fullWidthToHalfWidth(str) {
+  return str.replace(/[\uFF10-\uFF19]/g, (char) =>
+      String.fromCharCode(char.charCodeAt(0) - 0xfee0)
+  );
+}
+
+// 对toTree返回的树形结构中的文件、文件夹进行自然排序，保持文件夹在前面，文件在后的顺序。
+// 原地修改
+// 解决类似 audio_1、audio_2、audio_11 的自然排序问题，
+//   默认排序成：audio_1、audio_11、audio_2
+//   使其变成：audio_1、audio_2、audio_11
+function naturalSortTree(tree) {
+  const folders = tree.filter(item => item.type === 'folder');
+  const files = tree.filter(item => item.type !== 'folder');
+
+  function naturalSortItem(itemA, itemB) {
+    return naturalCompare(fullWidthToHalfWidth(itemA.title), fullWidthToHalfWidth(itemB.title));
+  }
+
+  folders.sort(naturalSortItem);
+  files.sort(naturalSortItem);
+
+  // 递归处理自文件夹
+  folders.forEach(item => naturalSortTree(item.children))
+
+  tree.splice(0, tree.length, ...folders, ...files);
+}
+
 // 修复rawCode，正确番号应该是8或6位，有的时候番号出现7位，尝试修复这些位数不对的番号
 const fixRegex = /^([a-zA-Z]{2})(\d*)$/;
 function tryNormalizeCode(rawCode) {
@@ -563,6 +593,7 @@ module.exports = {
   isContainLyric,
   getTrackList,
   toTree,
+  naturalSortTree,
   getFolderList,
   deleteCoverImageFromDisk,
   saveCoverImageToDisk,

@@ -6,7 +6,7 @@ const db = require('../database/db');
 const { config } = require('../config');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount } = require('../filesystem/utils');
+const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree } = require('../filesystem/utils');
 const { idNumberToCode } = require('../filesystem/idConverter');
 
 const PAGE_SIZE = config.pageSize || 12;
@@ -68,6 +68,7 @@ router.get('/tracks/:id',
         try {
           const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
           const tree = toTree(tracks, work.title, work.dir, rootFolder);
+          naturalSortTree(tree);
           res.send(tree);
         } catch (err) {
           res.status(500).send({error: '获取文件列表失败，请检查文件是否存在或重新扫描清理'});
