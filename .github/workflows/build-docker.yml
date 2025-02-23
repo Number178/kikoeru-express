@@ -3,7 +3,7 @@ name: Build docker image and push
 on:
   push:
     branches:
-      - alpha
+      - disable_alpha
 
 jobs:
   build-front-end:
