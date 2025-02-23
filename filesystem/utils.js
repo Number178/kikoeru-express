@@ -331,6 +331,50 @@ function naturalSortTree(tree) {
   tree.splice(0, tree.length, ...folders, ...files);
 }
 
+// 根据toTree的返回结构，找到其中音频数量最多的文件夹
+// return pathArr
+function getMaxAudioFileFolderForExtensions(tree, targetExtensions=['.mp3', '.wav', '.mp4', '.flac']) {
+  let maxCount = 0;
+  let maxPathArr = [];
+  for (const ext of targetExtensions) {
+    const [pathArr, count] = getMaxAudioFileFolder(tree, ext);
+    if (count > maxCount) {
+      maxPathArr = pathArr;
+      maxCount = count;
+    }
+  }
+  return maxPathArr;
+}
+
+// 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
+// return newMaxPathArr, count
+function getMaxAudioFileFolder(tree, extension) {
+  let returnPathArr = [];
+  let maxCount = tree.filter((item) => item.type != 'folder').filter((item) => item.title.toLowerCase().endsWith(extension)).length;
+  for (const subFolderTree of tree.filter((item) => item.type == 'folder')) {
+    if (!subFolderTree.children) return;
+    const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, extension);
+    if (subCount > maxCount) {
+      returnPathArr = [subFolderTree.title, ...subTreePathArr];
+      maxCount = subCount;
+    }
+  }
+  return [returnPathArr, maxCount];
+}
+
+// 给toTree返回的数据，设置关键文件夹路径标识，
+// 如果是关键文件夹，就加上important key = true，
+// 用于快速展示音频数量最多的文件夹属性。
+function assignImportantPathFlag(tree, importantPathArr) {
+  if (importantPathArr.length <= 0) return;
+  for (const subTree of tree.filter(item => item.type == 'folder')) {
+    if (subTree.title == importantPathArr[0]) {
+      subTree.important = true;
+      assignImportantPathFlag(subTree.children, importantPathArr.slice(1));
+    }
+  }
+}
+
 // 修复rawCode，正确番号应该是8或6位，有的时候番号出现7位，尝试修复这些位数不对的番号
 const fixRegex = /^([a-zA-Z]{2})(\d*)$/;
 function tryNormalizeCode(rawCode) {
@@ -604,4 +648,6 @@ module.exports = {
   ensureIsJsonObject,
   formatSeconds,
   getCoverPath,
+  getMaxAudioFileFolderForExtensions,
+  assignImportantPathFlag,
 };
