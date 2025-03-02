@@ -74,6 +74,11 @@ const defaultConfig = {
   offloadStreamPath: '/media/stream/',          // /media/stream/RJ123456/subdirs/track.mp3
   offloadDownloadPath: '/media/download/',      // /media/download/RJ123456/subdirs/track.mp3
   enableIPV6: false, // 开启ipv6支持，根据历史记录，可能会有问题
+
+  // 'off'，关闭快速展示重要文件夹
+  // 'time:\\.mp3|\\.wav|\\.mp4$' 过滤显示对应文件
+  // 'count:(mp3|wav|mp4)$' 过滤显示对应文件
+  importantWorkTreeOption: 'count:(mp3|wav|mp4)$', // 快速展示重要文件夹
 };
 defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics")
 

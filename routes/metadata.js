@@ -69,10 +69,11 @@ router.get('/tracks/:id',
           const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
           const tree = toTree(tracks, work.title, work.dir, rootFolder);
           naturalSortTree(tree);
-          const pathArr = getMaxAudioFileFolderForExtensions(tree, [".mp3", ".wav", ".mp4", ".flac"]);
+          const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
           assignImportantPathFlag(tree, pathArr);
           res.send(tree);
         } catch (err) {
+          console.error(err);
           res.status(500).send({error: '获取文件列表失败，请检查文件是否存在或重新扫描清理'});
         }
       } else {

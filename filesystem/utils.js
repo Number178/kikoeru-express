@@ -76,6 +76,7 @@ async function isContainLyric(dir) {
 // return json object:
 //  {
 //    duration: {
+//        // 注意：windows下，这个路径用 \ 分隔，其他系统下这里用 / 分隔
 //      'relative/path/to/audio1.mp3': 334.23, // seconds
 //      'relative/path/to/audio2.mp3': 34.3, // seconds
 //      'relative/directory/to/audio2.wav': 34.23, // seconds
@@ -97,7 +98,7 @@ async function scrapeWorkMemo(dir, oldMemo) {
     }) // filter
     .map((file) => ({
         fullPath: file,
-        shortPath: file.replace(path.join(dir, '/'), '')
+        shortPath: file.replace(path.join(dir, '/'), '') // 注意这里replace根本没起作用...
       })
     ) // map
     .map(async (fileDict) => {
@@ -150,7 +151,7 @@ const getTrackList = async function (id, dir, readMemo) {
 
     // Sort by folder and title
     const sortedFiles = orderBy(filteredFiles.map((file) => {
-      const shortFilePath = file.replace(path.join(dir, '/'), '');
+      const shortFilePath = file.replace(path.join(dir, '/'), ''); // 注意这里replace根本没起作用...
       const dirName = path.dirname(shortFilePath);
 
       return {
@@ -332,28 +333,67 @@ function naturalSortTree(tree) {
 }
 
 // 根据toTree的返回结构，找到其中音频数量最多的文件夹
+// tree: object returned from toTree
+// importantOption: 'off', 'time:mp3,wav,mp4', 'count:mp3,wav,mp4,flac'
+// memo: { duration: {"path/a.mp3": 34, "path_another/b.mp3": 10.3 }} // seconds of each path file
 // return pathArr
-function getMaxAudioFileFolderForExtensions(tree, targetExtensions=['.mp3', '.wav', '.mp4', '.flac']) {
-  let maxCount = 0;
-  let maxPathArr = [];
-  for (const ext of targetExtensions) {
-    const [pathArr, count] = getMaxAudioFileFolder(tree, ext);
-    if (count > maxCount) {
-      maxPathArr = pathArr;
-      maxCount = count;
-    }
+function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
+
+  if (importantOption == 'off') {
+    // option is off, just return empty
+    return [];
   }
-  return maxPathArr;
+
+  const arr = importantOption.split(':', 2);
+  if (arr.length != 2) {
+    console.error("重要文件夹配置项无效，配置不全：", importantOption)
+    return [];
+  }
+
+  const mode = arr[0]; // time or count
+  if (!['time', 'count'].includes(mode)) {
+    console.error("重要文件夹配置项模式异常：", importantOption)
+    return [];
+  }
+
+  let fileRegex = null;
+  try {
+    fileRegex = RegExp(arr[1], 'i'); // 忽略大小写
+  } catch(e) {
+    console.error("重要文件夹配置正则匹配创建失败，", importantOption, e);
+    return [];
+  }
+  const keyMetric = (fileItem) => { // 计算文件权重
+    // 路径匹配时，保证被测试路径统一用 /
+    if (fileRegex.test(path.join(fileItem.subtitle || "", fileItem.title).replaceAll('\\', '/'))) {
+      if (mode == 'count') return 1
+      else if (mode == 'time') {
+        return fileItem.duration || 1;
+      }
+    }
+    return 0;
+  };
+
+  const [pathArr, count] = getMaxAudioFileFolder(tree, keyMetric);
+
+  return pathArr;
 }
 
 // 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
+// keyMetric，传入文件的路径，包含上层文件夹，到作品根目录
 // return newMaxPathArr, count
-function getMaxAudioFileFolder(tree, extension) {
+function getMaxAudioFileFolder(tree, keyMetric) {
   let returnPathArr = [];
-  let maxCount = tree.filter((item) => item.type != 'folder').filter((item) => item.title.toLowerCase().endsWith(extension)).length;
+
+  let localMetric = 0;
+  for (const item of tree.filter(item => item.type != 'folder')) {
+    localMetric += keyMetric(item);
+  }
+
+  let maxCount = localMetric;
   for (const subFolderTree of tree.filter((item) => item.type == 'folder')) {
-    if (!subFolderTree.children) return;
-    const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, extension);
+    if (!subFolderTree.children) break;
+    const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, keyMetric);
     if (subCount > maxCount) {
       returnPathArr = [subFolderTree.title, ...subTreePathArr];
       maxCount = subCount;
