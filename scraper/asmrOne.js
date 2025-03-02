@@ -30,7 +30,7 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
   const rjcode = idNumberToCode(id);
   const idTypeString = getIDTypeString(id);
 
-  if (idTypeString !== "RJ") throw Error(`ASMR ONE can only handle RJ, ${idTypeString}, id = ${id}, typeof(id) = ${typeof(id)}`)
+  // if (idTypeString !== "RJ") throw Error(`ASMR ONE can only handle RJ, ${idTypeString}, id = ${id}, typeof(id) = ${typeof(id)}`)
 
   const digits = getIdDigit(rjcode);
   const url = `${asmrOneApiUrl}/api/workInfo/${digits}`;
