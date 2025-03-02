@@ -46,6 +46,8 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
     va.id = nameToUUID(va.name);
   });
 
+  data.original_work_id = id;
+
   return data;
 }
 

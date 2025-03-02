@@ -174,13 +174,6 @@ function uniqueFolderListSeparate(arr) {
 async function retryScrapeWorkMetadata(id, tagLanguage) {
   const rjcode = idConverter.idNumberToCode(id);
 
-  // try {
-  //   // asmr one 抓取
-  //   return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
-  // } catch(error) {
-  //   LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
-  // }
-
   try {
     // dlsite json api 抓取
     return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json")
@@ -193,6 +186,13 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
     return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html")
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
+  }
+
+  try {
+    // asmr one 抓取
+    return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
+  } catch(error) {
+    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
   }
 
   LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`)
