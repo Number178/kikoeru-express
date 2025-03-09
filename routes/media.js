@@ -6,17 +6,17 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds } = require('../filesystem/utils');
+const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } = require('../filesystem/utils');
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
 const iconv = require('iconv-lite');
 const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
 const { AILyricTaskStatus } = require('../common');
+const audioProcessor = require('../filesystem/audioProcessor');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
-
-
+const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
 
 // GET (stream) a specific track from work folder
 router.get('/stream/:id/:index',
@@ -484,6 +484,193 @@ router.get('/small-img/:id/:index',
       }
     } else {
       res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
+    }
+});
+
+// 服务器转码的通用处理逻辑
+// 如果对应文件的转码任务尚未完成，则立即开始转码，转码结束后返回，返回转码输出文件路径，
+//    如果已经转码完成，则立即返回转码输出文件路径
+// 本文件不负责处理
+// 返回一个可以被发送的本地文件路径
+// 如果readOnly == true，标识仅检查转码文件是否存在，如果存在，返回转码文件的路径，如果不存在，则抛异常
+async function doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, readOnly=false) {
+  const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+
+  const work = await db.knex('t_work')
+    .select('root_folder', 'dir', 'memo')
+    .where('id', '=', workId)
+    .first();
+
+  const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+  if (!rootFolder) {
+    throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
+  }
+  const tracks = await getTrackList(workId, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+  const track = tracks[hashIndex];
+
+  const fileFullPath = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+  const extName = path.extname(fileFullPath).toLocaleLowerCase();
+  if (!supportedMediaExtList.includes(extName)) {
+    throw new Error(`Unsupported media type`)
+  }
+
+  const transcodePath = audioProcessor.genTranscodeOutputPath(workId, hashIndex, targetBitRate, config.transcodeFolderDir);
+  const transcodeTempPath = audioProcessor.genTranscodeTempOutputPath(config.transcodeTempFolderDir);
+
+  const transcodeResultAlreadyExists = fs.existsSync(transcodePath);
+
+  if (transcodeResultAlreadyExists) {
+    return transcodePath;
+  }
+
+  // 只是检查转码产物是否存在的话，到这里说明转码文件不存在，返回null表示文件不存在
+  if (readOnly) {
+    return null;
+  }
+
+  ensureDir(path.dirname(transcodeTempPath));
+
+
+  // 转码状态初始化
+  transcodeTaskStatus.set(transcodeTaskIdentifier, {
+    percent: 0,
+  });
+  function onProgress(progressObj) {
+    // 更新转码状态，状态来自fluent-ffmpeg直接输出的进度信息，包含percent/timemark等内容
+    transcodeTaskStatus.set(transcodeTaskIdentifier, progressObj);
+  }
+  await audioProcessor.convertAudioToM4a(fileFullPath, transcodeTempPath, targetBitRate, onProgress);
+  transcodeTaskStatus.delete(transcodeTaskIdentifier);
+
+  try {
+    // 强制覆盖目标文件，由于windows系统可能会有冲突，加一个try catch保护
+    fs.copyFileSync(transcodeTempPath, transcodePath);
+  } catch(e) {
+    console.log('trancode write file error: ', e);
+  }
+
+  fs.unlink(transcodeTempPath, (err) => {
+    if (err) {
+      console.error('delete temp transcode failed: ', err);
+    }
+  }); // 删除临时文件，不用同步等待，能删掉就行，有可能会报错，不用处理
+
+  setTimeout(() => {
+    audioProcessor.deleteOldFiles(
+      config.transcodeFolderDir,
+      // config.transcodeKeepCount
+      1
+    );
+  // }, 1000 * 60 * 8); // 延时执行一次缓存清理
+  }, 1000 * 10); // 延时执行一次缓存清理
+
+  if (!fs.existsSync(transcodePath)) {
+    throw new Error(`transcode final check error, output file not exist may due to some system error`);
+  }
+
+  return transcodePath;
+}
+
+// 请求一个音频对象的转码结果，如果没有解码，则立即解码，解码完成后再返回文件流
+router.get('/transcode/:id/:index',
+  param('id').isInt(),
+  param('index').isInt(),
+  async (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+    const workId = req.params.id;
+    const hashIndex = req.params.index;
+    const targetBitRate = parseSafeInt(req.query.bitRate, 128);
+
+    const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+
+    // 有正在进行的转码任务，循环等待，直到转码结束（成功 或者 失败）
+    const loopWaitMs = 1000;
+    let waitCount = 0;
+    while (transcodeTaskStatus.has(transcodeTaskIdentifier)) {
+      console.log('wait for same transcoding task...', ++waitCount);
+      await asleep(loopWaitMs);
+    }
+
+    // 到这里，可能前一个转码任务已经执行完毕，这里再次检查一下对应的转码任务状态，
+    // 有一个好处，如果转码成功，这里将直接sendFile
+    //  如果转码失败，没有输出需要的转码文件路径，则这里会再一次尝试转码，等待转码结束后再sendFile，作为一道保险
+    try {
+      const readOnly = false;
+      const transcodePath = await doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, readOnly);
+      res.sendFile(transcodePath);
+    } catch (err) {
+      next(err);
+    }
+});
+
+// 获取对应音频文件的转码是否在本地可以直接使用
+router.get('/pre-transcode/:id/:index',
+  param('id').isInt(),
+  param('index').isInt(),
+  async (req, res, next) => {
+
+  if(!isValidRequest(req, res)) return;
+  const workId = req.params.id;
+  const hashIndex = req.params.index;
+  const targetBitRate = parseSafeInt(req.query.bitRate, 128);
+
+  // 首先直接检查是否已有转码文件可以使用
+  try {
+    const readOnly = true;
+    const transcodePath = await doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, readOnly);
+    if (transcodePath !== null) {
+      res.send({ ready: Boolean(transcodePath), progress: null });
+      return;
+    }
+  } catch (err) {
+    // 文件不存在，说明转码没有完成，后续可以尝试开启转码
+  }
+
+  // 检查是否有正在进行中的转码任务，并返回对应的进度
+  const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+
+  if (!transcodeTaskStatus.has(transcodeTaskIdentifier)) {
+    // 没有对应的转码任务
+    res.send({ ready: false, progress: null });
+    return;
+  }
+
+  // 有转码任务，返回其进度
+  progress = transcodeTaskStatus.get(transcodeTaskIdentifier);
+  res.send({ ready: false, progress });
+});
+
+// 预请求，对一个音频对象进行转码，服务器立即返回消息，这个请求指示用来提前让服务器开始转码，
+// 方便/transcode请求可以直接取转码结果而不需要长时间等待，
+// 但是注意，如果pre-transcode完成前，收到了同名的/transcode请求，则会发生额外一次转码。
+router.post('/pre-transcode/:id/:index', 
+  param('id').isInt(),
+  param('index').isInt(),
+  async (req, res) => {
+    if(!isValidRequest(req, res)) return;
+    const workId = req.params.id;
+    const hashIndex = req.params.index;
+    const targetBitRate = parseSafeInt(req.query.bitRate, 128);
+    const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+
+    let isInTranscoding = transcodeTaskStatus.has(transcodeTaskIdentifier);
+    res.send({
+      message: 'pre-transcode started',
+      alreadyTranscoding: isInTranscoding,
+      progress: transcodeTaskStatus.get(transcodeTaskIdentifier) || null,
+    });
+
+    if (isInTranscoding) {
+      // 已有转码任务，直接退出
+      console.log("already transcoding, identifier: ", transcodeTaskIdentifier)
+      return;
+    }
+
+    try {
+      // 转码正式开始，如果之前已经转码完成过，这个函数会很快返回
+      await doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate);
+    } catch (err) {
+      console.error('pre-transcode failed: ', err);
     }
 });
 

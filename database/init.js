@@ -8,6 +8,21 @@ const { config, updateConfig } = require('../config');
 const { applyFix } = require('../upgrade');
 const { createSchema } = require('./schema');
 
+// return false if mkdir failed
+// if already exists, just return true
+// if mkdir success, return true
+function ensureDir(dirPath) {
+  if (!fs.existsSync(dirPath)) {
+    try {
+      fs.mkdirSync(dirPath, { recursive: true });
+    } catch(err) {
+      console.error("ensureDir failed: ", err);
+      return false;
+    }
+  }
+  return true;
+}
+
 const initApp = async () => {
   let configVersion = config.version;
   let currentVersion = pjson.version;
@@ -30,13 +45,18 @@ const initApp = async () => {
   }
 
   function initDatabaseDir () {
-    const databaseFolderDir = config.databaseFolderDir;
-    if (!fs.existsSync(databaseFolderDir)) {
-      try {
-        fs.mkdirSync(databaseFolderDir, { recursive: true });
-      } catch(err) {
-        console.error(` ! 在创建存放数据库文件的文件夹时出错: ${err.message}`);
-      }
+    if (!ensureDir(config.databaseFolderDir)) {
+      console.error(` ! 在创建存放数据库文件的文件夹时出错`);
+    }
+  }
+
+  function ensureTranscodeDir() {
+    // 创建转码文件夹
+    if (!ensureDir(config.transcodeFolderDir)) {
+      console.error(` ! 在创建存放转码文件的文件夹时出错`);
+    }
+    if (!ensureDir(config.transcodeTempFolderDir)) {
+      console.error(` ! 在创建存放临时转码文件的文件夹时出错`);
     }
   }
 
@@ -81,6 +101,7 @@ const initApp = async () => {
     }
   }
 
+  ensureTranscodeDir();
   await fixDatabase();
 }
 

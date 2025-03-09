@@ -79,8 +79,11 @@ const defaultConfig = {
   // 'time:\\.mp3|\\.wav|\\.mp4$' 过滤显示对应文件
   // 'count:(mp3|wav|mp4)$' 过滤显示对应文件
   importantWorkTreeOption: 'count:(mp3|wav|mp4)$', // 快速展示重要文件夹
+  transcodeKeepCount: 200, // 允许最多数量的转码文件数量
 };
-defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics")
+defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics");
+defaultConfig.transcodeFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode"); // 转码结果文件夹
+defaultConfig.transcodeTempFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode", "temp"); // 临时转码文件夹
 
 const initConfig = (writeConfigToFile = !process.env.FREEZE_CONFIG_FILE) => {
   config = Object.assign(config, defaultConfig);
@@ -135,7 +138,10 @@ const readConfig = () => {
     config.databaseFolderDir = process.pkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
   }
 
+  // 下面这几个文件夹路径默认放在sqlite数据库文件夹下，不允许外部自定义，外部可以定义sqlite的位置，但是sqlite内部的路径都是固定的
   config.lyricFolderDir = path.join(config.databaseFolderDir, "lyrics");
+  config.transcodeFolderDir = path.join(config.databaseFolderDir, "transcode");
+  config.transcodeTempFolderDir = path.join(config.databaseFolderDir, "transcode", "temp");
 
   if (process.env.NODE_ENV === 'production' || config.production) {
     config.auth = true;
