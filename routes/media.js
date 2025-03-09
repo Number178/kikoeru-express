@@ -558,8 +558,7 @@ async function doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, read
   setTimeout(() => {
     audioProcessor.deleteOldFiles(
       config.transcodeFolderDir,
-      // config.transcodeKeepCount
-      1
+      config.transcodeKeepCount
     );
   // }, 1000 * 60 * 8); // 延时执行一次缓存清理
   }, 1000 * 10); // 延时执行一次缓存清理
