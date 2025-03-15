@@ -1,9 +1,12 @@
 const cheerio = require('cheerio'); // 解析器
 
 const axios = require('./axios'); // 数据请求
-const { nameToUUID, hasLetter } = require('./utils');
+const { nameToUUID, hasLetter, decryptDataIfNeed, getKeyAndIV } = require('./utils');
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
 const { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } = require('../filesystem/idConverter');
+const { config } = require('../config');
+
+const globalKeyAndIv = getKeyAndIV(config.metaCryptoKey);
 
 // 获取本地话的网页抓取关键词
 // language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
@@ -193,9 +196,10 @@ function scrapeDlsiteJsonObject(jsonObj) {
  * @param {number} id Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  * @param {String} scrapeType 抓取方式，‘html', 'json'
+ * @param {String} staticUrlPrefix scrapeType为json类型时，发送get请求的url目标
  */
 const defaultNVA = { id: nameToUUID("N/A"), name: "N/A" }; // 默认没有声优的情况下，也必须插入这一个N/A声优信息
-async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
+async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, staticUrlPrefix) {
   const rjcode = idNumberToCode(id);
   const localeKeyTexts = getLocalKeyText(language);
   let work = null, url = "";
@@ -210,11 +214,12 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
       const data = response.data;
       work = scrapeDlsiteHtml(data, localeKeyTexts);
     } else if (scrapeType === 'json') {
-      url = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+      url = `${staticUrlPrefix}${rjcode}`;
       const response = await axios.retryGet(url, {
         retry: {},
         headers: { "cookie": `locale=${language}` } // 自定义请求头
       })
+      response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
       const jsonObj = response.data;
       work = scrapeDlsiteJsonObject(jsonObj);
     }
@@ -263,25 +268,29 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType) {
  * Requests dynamic work metadata from public DLsite API.
  * @param {number} id Work id.
  */
-async function scrapeDynamicWorkMetadataFromDLsite(id) {
+async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticUrlPrefix) {
   const rjcode = idNumberToCode(id);
-  const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${rjcode}`;
+  // const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${rjcode}`;
+  const url = `${dynamicUrlPrefix}${rjcode}`;
 
   try {
     const response = await axios.retryGet(url, { retry: {} });
+    response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
     let data = response.data[`${rjcode}`];
     if (data === undefined) {
       console.log(`[${rjcode}] 无法获取到动态元数据，尝试读取parent作品数据`);
       // 注意这里的jsonApiUrl是获取静态元数据的url，和上面的不一样
-      const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+      const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
       try {
         const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+        response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
         const parentWorkno = response.data[0].translation_info.parent_workno;
         console.log(`[${rjcode}] parent作品为${parentWorkno}`);
         if (parentWorkno) {
           console.log(`[${rjcode}] 读取parent作品动态元数据: ${parentWorkno}`);
-          const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${parentWorkno}`;
+          const url = `${dynamicUrlPrefix}${parentWorkno}`;
           const response = await axios.retryGet(url, { retry: {} });
+          response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
           // 将数据替换到顶层的data中
           data = response.data[parentWorkno];
           if (data === undefined) {
@@ -298,8 +307,9 @@ async function scrapeDynamicWorkMetadataFromDLsite(id) {
     // 这个id+1的番号的动态信息没有rate_average_2dp信息，这里尝试从父作品获取
     if (data && !data.rate_average_2dp && data.translation_info && data.translation_info.parent_workno) {
       const parentWorkno = data.translation_info.parent_workno;
-      const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${parentWorkno}`;
+      const url = `${dynamicUrlPrefix}${parentWorkno}`;
       const response = await axios.retryGet(url, { retry: {} });
+      response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
       data.rate_average_2dp = response.data[parentWorkno].rate_average_2dp || 0.0;
     }
 
@@ -363,19 +373,22 @@ async function scrapeTranslationInfoFromDLsite(id) {
  * @param {number} id Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  * @param {String} scrapeType 抓取方式，‘html', 'json'
+ * @param {String} dynamicUrlPrefix 抓取方式为'json'时，发送json请求获取动态meta信息的url prefix
+ * @param {String} staticUrlPrefix 抓取方式'json'时，发送json请求获取京台meta信息的url prefix
  */
-async function scrapeWorkMetadataFromDLsite(id, language, scrapeType) {
-  const dynamicData = await scrapeDynamicWorkMetadataFromDLsite(id);
+async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrlPrefix, staticUrlPrefix) {
+
+  const dynamicData = await scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticUrlPrefix);
 
   // 解决翻译作品标题名字与language不符的问题：https://github.com/Number178/kikoeru-express/pull/26
   const betterLocaleLangForTitle = translationLangToLocaleLang(dynamicData.translation_lang, language);
-  const staticData = await scrapeStaticWorkMetadataFromDLsite(id, betterLocaleLangForTitle, scrapeType);
+  const staticData = await scrapeStaticWorkMetadataFromDLsite(id, betterLocaleLangForTitle, scrapeType, staticUrlPrefix);
 
   // 检查work id和original_work_id是否一致
   // 如果不一致，需要调整circle id/name，因为 翻译作品的circle是翻译人员的，
   // 需要修改成原始社团的
   if (staticData.id != dynamicData.original_work_id) {
-    const originalStaticData = await scrapeStaticWorkMetadataFromDLsite(dynamicData.original_work_id, betterLocaleLangForTitle, scrapeType);
+    const originalStaticData = await scrapeStaticWorkMetadataFromDLsite(dynamicData.original_work_id, betterLocaleLangForTitle, scrapeType, staticUrlPrefix);
     staticData.circle = originalStaticData.circle;
   }
 

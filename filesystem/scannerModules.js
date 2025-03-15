@@ -174,16 +174,28 @@ function uniqueFolderListSeparate(arr) {
 async function retryScrapeWorkMetadata(id, tagLanguage) {
   const rjcode = idConverter.idNumberToCode(id);
 
+  const dynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
+  const staticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
+
   try {
     // dlsite json api 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json")
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
   }
 
   try {
+    // kikoeru-meta api 抓取
+    const dynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
+    const staticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
+  } catch(error) {
+      LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`)
+  }
+
+  try {
     // dlsite html 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html")
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dynamicUrlPrefix, staticUrlPrefix) // html 形式下，还是有几个api要用到json，这里还是传入prefix url
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
   }
