@@ -185,10 +185,12 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
   }
 
   try {
-    // kikoeru-meta api 抓取
-    const dynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
-    const staticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
+    if (config.kikoeruMetaServerUrl) {
+      // kikoeru-meta api 抓取
+      const dynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
+      const staticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
+      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
+    }
   } catch(error) {
       LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`)
   }
