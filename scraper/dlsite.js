@@ -463,6 +463,7 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
   try {
     const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
     const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+
     const original_workno = response.data[0].translation_info.original_workno;
     if (original_workno !== null) {
       console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
@@ -474,6 +475,24 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
   } catch (err) {
     console.log("尝试获取作品的original＿workno失败", err);
   }
+
+  // 还是失败，回退到第三方meta信息
+  try {
+    const jsonApiUrl = `${config.kikoeruMetaServerUrl}/api/static/${rjcode}`;
+    const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+    response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
+    const original_workno = response.data[0].translation_info.original_workno;
+    if (original_workno !== null) {
+      console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
+      return {
+        coverFromCode: original_workno,
+        isNoImgMain: false,
+      };
+    }
+  } catch (err) {
+    console.log("尝试获取作品的original＿workno失败", err);
+  }
+
 
   console.log("尝试获取作品封面id失败，仍然以原始id尝试获取封面");
   return {
