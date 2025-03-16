@@ -80,8 +80,8 @@ const defaultConfig = {
   // 'count:(mp3|wav|mp4)$' 过滤显示对应文件
   importantWorkTreeOption: 'count:(mp3|wav|mp4)$', // 快速展示重要文件夹
   transcodeKeepCount: 200, // 允许最多数量的转码文件数量
-  kikoeruMetaServerUrl: "https://please.set.valid.kikoeru-meta.server.url.here",
-  metaCryptoKey: "", // 空串状态下，不会执行解密操作
+	kikoeruMetaServerUrl: "https://meta.number17.online",
+	metaCryptoKey: "7NdKov1enYIRiLURFnvcKBmseTTkFBBAdAEyDp4lbsyzhaX0wVP0MDvOUgQ78MB5", // 空串状态下，不会执行解密操作
 };
 defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics");
 defaultConfig.transcodeFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode"); // 转码结果文件夹
