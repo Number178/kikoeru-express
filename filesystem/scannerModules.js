@@ -3,7 +3,7 @@ const path = require('path');
 const LimitPromise = require('limit-promise'); // 限制并发数量
 
 const axios = require('../scraper/axios.js'); // 数据请求
-const { scrapeWorkMetadataFromDLsite, scrapeWorkMetadataFromDLsiteJson, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
+const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
 const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
 const db = require('../database/db');
 const { createSchema } = require('../database/schema');
@@ -15,6 +15,10 @@ const { config } = require('../config');
 const { updateLock } = require('../upgrade');
 const idConverter = require('./idConverter');
 const isCustomCode = idConverter.isCustomCode;
+
+// kikoeru-meta api 抓取
+const kikoeruMetaDynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
+const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
 
 // 只有在子进程中 process 对象才有 send() 方法
 process.send = process.send || function () {};
@@ -186,10 +190,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     if (config.kikoeruMetaServerUrl) {
-      // kikoeru-meta api 抓取
-      const dynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
-      const staticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
-      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
+      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix)
     }
   } catch(error) {
       LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`)
@@ -324,7 +325,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
   try {
     // 抓取一次网页，检查当前作品封面到底使用的哪一个id
     // 因为有些翻译作品id自身没有封面文件，而是使用原版日文作品id对应的封面
-    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode);
+    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, kikoeruMetaDynamicUrlPrefix);
     coverFromCode = tryScrapResult.coverFromCode;
     isNoImgMain = tryScrapResult.isNoImgMain;
     if (coverFromCode != rjcode) {
@@ -736,7 +737,7 @@ async function performScan() {
  * @param {options = {}} options includeVA, includeTags
  */
 async function updateMetadata(id, options = {}) {
-  let scrapeProcessor = () => scrapeDynamicWorkMetadataFromDLsite(id);
+  let scrapeProcessor = () => scrapeDynamicWorkMetadataFromDLsite(id, kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
     // static + dynamic
     scrapeProcessor = () => retryScrapeWorkMetadata(id, config.tagLanguage);

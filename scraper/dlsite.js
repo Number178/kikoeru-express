@@ -322,7 +322,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
     work.price = data.price; // 价格
 
     // 尝试获取翻译关联作品信息
-    const translation_info = await scrapeTranslationInfoFromDLsite(id);
+    const translation_info = await scrapeTranslationInfoFromDLsite(id, staticUrlPrefix);
     Object.assign(work, translation_info);
 
     if (data.rank.length) {
@@ -344,12 +344,13 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
  * 获取作品对应的原始作品，适用于翻译类作品，查找指向原始作品的id，如果没有原始作品，则返回自身作为原始作品
  * @param {number} id 
  */
-async function scrapeTranslationInfoFromDLsite(id) {
+async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
   const rjcode = idNumberToCode(id);
   const work = { original_work_id: id, translation_lang: null };
 
   try {
-    const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
     const response = await axios.retryGet(jsonApiUrl, { retry: {}});
 
     const info = response.data[0];
@@ -403,7 +404,7 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrl
  * @param {number} rjcode Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  */
-async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
+async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynamicUrlPrefix) {
   const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
   try {
     const response = await axios.retryGet(url, {
@@ -461,8 +462,10 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language) {
 
   // 获取到404回应，尝试读取作品的original_workno
   try {
-    const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+    const jsonApiUrl = `${dynamicUrlPrefix}${rjcode}`;
     const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+    response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
     const original_workno = response.data[0].translation_info.original_workno;
     if (original_workno !== null) {
