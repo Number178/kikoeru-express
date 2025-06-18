@@ -352,6 +352,7 @@ async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
     // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
     const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
     const response = await axios.retryGet(jsonApiUrl, { retry: {}});
+    response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
     const info = response.data[0];
     if (info.translation_info.is_original) {
@@ -405,60 +406,60 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrl
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  */
 async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynamicUrlPrefix) {
-  const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
-  try {
-    const response = await axios.retryGet(url, {
-      retry: {},
-      headers: { "cookie": `locale=${language}` } // 自定义请求头
-    });
-    const data = response.data;
-    // 转换成 jQuery 对象
-    const $ = cheerio.load(data);
+  // const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
+  // try {
+  //   const response = await axios.retryGet(url, {
+  //     retry: {},
+  //     headers: { "cookie": `locale=${language}` } // 自定义请求头
+  //   });
+  //   const data = response.data;
+  //   // 转换成 jQuery 对象
+  //   const $ = cheerio.load(data);
 
-    // 所有关联的作品id，包括日文、各种语种翻译的作品id
-    const linked_id_list = $('.work_edition_linklist.type_trans a.work_edition_linklist_item').get()
-      .map(l => l.attribs['href'])
-      .filter(h => typeof h === 'string')
-      .map(h => /((RJ|BJ|VJ)\d{6,8})/.exec(h))
-      .filter(r => r != null && r.length >= 2)
-      .map(r =>r[1]);
+  //   // 所有关联的作品id，包括日文、各种语种翻译的作品id
+  //   const linked_id_list = $('.work_edition_linklist.type_trans a.work_edition_linklist_item').get()
+  //     .map(l => l.attribs['href'])
+  //     .filter(h => typeof h === 'string')
+  //     .map(h => /((RJ|BJ|VJ)\d{6,8})/.exec(h))
+  //     .filter(r => r != null && r.length >= 2)
+  //     .map(r =>r[1]);
     
-    let isNoImgMain = false;
+  //   let isNoImgMain = false;
 
-    // 当前页面中使用到的一些图像链接id，用来判断当前作品的cover究竟来自哪一个作品
-    const possible_image_id_list = $('img').get()
-      .map(e => e.attribs['srcset'])
-      .filter(h => typeof h === 'string')
-      .map(h => {
-        // 检查一下有没有 不包含图像的链接，一般srcset都是作品封面图，
-        // 但是dlsite有些作品没有图片，比如RJ166657
-        if (h.includes('no_img_main')) {
-          isNoImgMain = true;
-        }
-        return /((RJ|BJ|VJ)\d{6,8})[_\w\.]+$/.exec(h);
-      })
-      .filter(r => r != null && r.length >= 2)
-      .map(r => r[1])
+  //   // 当前页面中使用到的一些图像链接id，用来判断当前作品的cover究竟来自哪一个作品
+  //   const possible_image_id_list = $('img').get()
+  //     .map(e => e.attribs['srcset'])
+  //     .filter(h => typeof h === 'string')
+  //     .map(h => {
+  //       // 检查一下有没有 不包含图像的链接，一般srcset都是作品封面图，
+  //       // 但是dlsite有些作品没有图片，比如RJ166657
+  //       if (h.includes('no_img_main')) {
+  //         isNoImgMain = true;
+  //       }
+  //       return /((RJ|BJ|VJ)\d{6,8})[_\w\.]+$/.exec(h);
+  //     })
+  //     .filter(r => r != null && r.length >= 2)
+  //     .map(r => r[1])
 
-    console.log("linked:", linked_id_list)
-    console.log("possible:", possible_image_id_list)
+  //   console.log("linked:", linked_id_list)
+  //   console.log("possible:", possible_image_id_list)
 
-    const hit_id_list = linked_id_list.filter(id => possible_image_id_list.includes(id));
+  //   const hit_id_list = linked_id_list.filter(id => possible_image_id_list.includes(id));
 
-    const result = {
-      coverFromCode: hit_id_list.length > 0 ? hit_id_list[0] : rjcode,
-      isNoImgMain,
-    }
-    return result;
-  } catch(error) {
-    if (error.response && error.response.status === 404) {
-      console.log("尝试获取作品封面id失败，可能作品已经下架")
-      // 后面尝试重新获取original_workno
-    } else {
-      // 请求已发出，但服务器响应的状态码不在 2xx 范围内
-      console.error(`Couldn't request work page HTML (${url}), received: ${error}.`);
-    }
-  }
+  //   const result = {
+  //     coverFromCode: hit_id_list.length > 0 ? hit_id_list[0] : rjcode,
+  //     isNoImgMain,
+  //   }
+  //   return result;
+  // } catch(error) {
+  //   if (error.response && error.response.status === 404) {
+  //     console.log("尝试获取作品封面id失败，可能作品已经下架")
+  //     // 后面尝试重新获取original_workno
+  //   } else {
+  //     // 请求已发出，但服务器响应的状态码不在 2xx 范围内
+  //     console.error(`Couldn't request work page HTML (${url}), received: ${error}.`);
+  //   }
+  // }
 
   // 获取到404回应，尝试读取作品的original_workno
   try {
