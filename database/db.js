@@ -630,7 +630,7 @@ function advanceSearch(conditions, username) {
       // 番号搜索
       const searchCode = data;
       let workIdQuery = knex('t_work').select('id as work_id');
-      if (/^(RJ|BJ|VJ)\d+/i.test(searchCode)) { // search with RJ.../BJ.../VJ...
+      if (/^(RJ|BJ|VJ|CC)\d+/i.test(searchCode)) { // search with RJ.../BJ.../VJ...
         const idNumber = codeToIdNumber(searchCode);
         workIdQuery = workIdQuery.where('id', '=', idNumber);
       } else if (/^\d+/.test(searchCode)) { // search only with numbers
