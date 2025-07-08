@@ -14,9 +14,12 @@ const iconv = require('iconv-lite');
 const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
 const { AILyricTaskStatus } = require('../common');
 const audioProcessor = require('../filesystem/audioProcessor');
+const { PersistentCache } = require('../utils/PersistentCache');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
+const lufsPersistentCache = new PersistentCache(config.persistentLUFSCachePath, 500);
+
 
 // GET (stream) a specific track from work folder
 router.get('/stream/:id/:index',
@@ -672,5 +675,54 @@ router.post('/pre-transcode/:id/:index',
       console.error('pre-transcode failed: ', err);
     }
 });
+
+// 计算音频文件的响度loudnorm，其中loudnorm.input_i是LUFS，如果有缓存，则直接取缓存数据
+router.get('/calculate/loudnorm/:id/:hash',
+  param('id').isInt(),
+  param('hash').isInt(),
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const hash = req.params.hash; // hash可以表示歌词文件的hash，也可以是ai翻译歌词任务的id
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+      if (!rootFolder) {
+        res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+        return;
+      }
+
+      let fileName = "";
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+      const track = tracks[hash];
+      // 本地文件歌词
+      fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+
+
+      let loudnorm = null;
+      if (lufsPersistentCache.has(fileName)) {
+        loudnorm = lufsPersistentCache.get(fileName).loudnorm;
+      } else {
+        const result = await audioProcessor.calculateLUFS(fileName)
+        lufsPersistentCache.set(fileName, {
+          loudnorm: result,
+          fileSize: 0, // not impl yet
+        });
+        loudnorm = result;
+      }
+
+      res.send({
+        loudnorm,
+      }); 
+    } catch(e) {
+      next(e);
+    }
+  }
+)
 
 module.exports = router;

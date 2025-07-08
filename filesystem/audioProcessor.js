@@ -92,10 +92,68 @@ function deleteOldFiles(folder, maxFiles) {
   }
 }
 
+/**
+ * 计算音频LUFS值
+ * @param {string} inputPath 输入文件路径
+ * @returns {Promise<Object>} 包含响度数据的JSON对象
+ * {
+      "input_i": "-8.11", // lufs
+      "input_tp": "1.24",
+      "input_lra": "14.50",
+      "input_thresh": "-18.95",
+      "output_i": "-22.65",
+      "output_tp": "-10.21",
+      "output_lra": "10.60",
+      "output_thresh": "-33.14",
+      "normalization_type": "dynamic",
+      "target_offset": "-1.35"
+    }
+ */
+async function calculateLUFS(inputPath) {
+  return new Promise((resolve, reject) => {
+    // 构建基础命令
+    const command = ffmpeg(inputPath)
+      .audioFilters('loudnorm=print_format=json')
+      .format("null")
+      .output('-');
+
+    // 捕获FFmpeg输出
+    let stderr = '';
+    command.on('stderr', (line) => {
+      console.log(line);
+      stderr += line
+    });
+
+    command.on('end', () => {
+      try {
+        // 从stderr中提取JSON数据
+        const jsonStart = stderr.indexOf('{');
+        const jsonEnd = stderr.lastIndexOf('}') + 1;
+        const jsonString = stderr.slice(jsonStart, jsonEnd);
+        const result = JSON.parse(jsonString);
+        
+        resolve(result);
+        // resolve({
+        //   integrated: parseFloat(result.input_i), // lufs
+        //   truePeak: parseFloat(result.input_tp),
+        //   lra: parseFloat(result.input_lra),
+        //   threshold: parseFloat(result.input_thresh)
+        // });
+      } catch (e) {
+        reject(new Error(`解析失败: ${e.message}\n原始输出: ${stderr}`));
+      }
+    });
+
+    command.on('error', reject);
+    command.run();
+  });
+}
+
 module.exports = {
   genTranscodeTaskIdentifier,
   genTranscodeOutputPath,
   genTranscodeTempOutputPath,
   convertAudioToM4a,
   deleteOldFiles,
+  calculateLUFS,
 }

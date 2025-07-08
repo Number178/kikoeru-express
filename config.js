@@ -85,6 +85,7 @@ const defaultConfig = {
 };
 defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics");
 defaultConfig.transcodeFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode"); // 转码结果文件夹
+defaultConfig.persistentLUFSCachePath = path.join(defaultConfig.databaseFolderDir, "LUFSCache.json"); // 转码结果文件夹
 defaultConfig.transcodeTempFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode", "temp"); // 临时转码文件夹
 
 const initConfig = (writeConfigToFile = !process.env.FREEZE_CONFIG_FILE) => {
@@ -144,6 +145,7 @@ const readConfig = () => {
   config.lyricFolderDir = path.join(config.databaseFolderDir, "lyrics");
   config.transcodeFolderDir = path.join(config.databaseFolderDir, "transcode");
   config.transcodeTempFolderDir = path.join(config.databaseFolderDir, "transcode", "temp");
+  config.persistentLUFSCachePath = path.join(config.databaseFolderDir, "LUFSCache.json"); // LUFS 缓存文件路径
 
   if (process.env.NODE_ENV === 'production' || config.production) {
     config.auth = true;
