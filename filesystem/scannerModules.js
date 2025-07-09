@@ -20,6 +20,9 @@ const isCustomCode = idConverter.isCustomCode;
 const kikoeruMetaDynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
 const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
 
+const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
+const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
+
 // 只有在子进程中 process 对象才有 send() 方法
 process.send = process.send || function () {};
 
@@ -178,12 +181,9 @@ function uniqueFolderListSeparate(arr) {
 async function retryScrapeWorkMetadata(id, tagLanguage) {
   const rjcode = idConverter.idNumberToCode(id);
 
-  const dynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
-  const staticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
-
   try {
     // dlsite json api 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dynamicUrlPrefix, staticUrlPrefix)
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix)
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
   }
@@ -198,7 +198,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     // dlsite html 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dynamicUrlPrefix, staticUrlPrefix) // html 形式下，还是有几个api要用到json，这里还是传入prefix url
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix) // html 形式下，还是有几个api要用到json，这里还是传入prefix url
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
   }
@@ -325,7 +325,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
   try {
     // 抓取一次网页，检查当前作品封面到底使用的哪一个id
     // 因为有些翻译作品id自身没有封面文件，而是使用原版日文作品id对应的封面
-    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, kikoeruMetaDynamicUrlPrefix);
+    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, [dlsiteDynamicUrlPrefix, kikoeruMetaDynamicUrlPrefix]);
     coverFromCode = tryScrapResult.coverFromCode;
     isNoImgMain = tryScrapResult.isNoImgMain;
     if (coverFromCode != rjcode) {
@@ -737,7 +737,18 @@ async function performScan() {
  * @param {options = {}} options includeVA, includeTags
  */
 async function updateMetadata(id, options = {}) {
-  let scrapeProcessor = () => scrapeDynamicWorkMetadataFromDLsite(id, kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
+  let scrapeProcessor = () => {
+    try {
+      return scrapeDynamicWorkMetadataFromDLsite(id, dlsiteStaticUrlPrefix, dlsiteStaticUrlPrefix);
+    } catch(error) {
+      LOG.task.warn(rjcode, `DLSite json api获取动态元数据失败: ${error.message}`)
+    }
+    try {
+      return scrapeDynamicWorkMetadataFromDLsite(id, kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
+    } catch(error) {
+      LOG.task.warn(rjcode, `kikoeru-meta json api获取动态元数据失败: ${error.message}`)
+    }
+  };
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
     // static + dynamic
     scrapeProcessor = () => retryScrapeWorkMetadata(id, config.tagLanguage);

@@ -405,7 +405,7 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrl
  * @param {number} rjcode Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  */
-async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynamicUrlPrefix) {
+async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynamicUrlPrefixList) {
   // const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
   // try {
   //   const response = await axios.retryGet(url, {
@@ -463,18 +463,20 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynami
 
   // 获取到404回应，尝试读取作品的original_workno
   try {
-    // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
-    const jsonApiUrl = `${dynamicUrlPrefix}${rjcode}`;
-    const response = await axios.retryGet(jsonApiUrl, { retry: {}});
-    response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
+    for (const dynamicUrlPrefix of dynamicUrlPrefixList) {
+      // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+      const jsonApiUrl = `${dynamicUrlPrefix}${rjcode}`;
+      const response = await axios.retryGet(jsonApiUrl, { retry: {} });
+      response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
-    const original_workno = response.data[0].translation_info.original_workno;
-    if (original_workno !== null) {
-      console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
-      return {
-        coverFromCode: original_workno,
-        isNoImgMain: false,
-      };
+      const original_workno = response.data[0].translation_info.original_workno;
+      if (original_workno !== null) {
+        console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
+        return {
+          coverFromCode: original_workno,
+          isNoImgMain: false,
+        };
+      }
     }
   } catch (err) {
     console.log("尝试获取作品的original＿workno失败", err);
