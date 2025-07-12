@@ -18,6 +18,8 @@ const { PersistentCache } = require('../utils/PersistentCache');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
+
+const lufsCalculateTaskStatus = new Map(); // 记录lufs响度数据计算任务，避免对同一个任务反复计算浪费算力
 const lufsPersistentCache = new PersistentCache(config.persistentLUFSCachePath, 500);
 
 
@@ -700,15 +702,26 @@ router.get('/calculate/loudnorm/:id/:hash',
       let fileName = "";
       const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
       const track = tracks[hash];
-      // 本地文件歌词
+      // 本地输入文件路径
       fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
 
+      // 检查是否有已有计算任务，尝试等待，直到没有重复任务
+      const loopWaitMs = 1000;
+      let waitCount = 0;
+      while (lufsCalculateTaskStatus.has(fileName)) {
+        console.log('wait for same calculating loudnorm task...', ++waitCount);
+        await asleep(loopWaitMs);
+      }
 
       let loudnorm = null;
       if (lufsPersistentCache.has(fileName)) {
+        // 获取缓存，直接返回
         loudnorm = lufsPersistentCache.get(fileName).loudnorm;
       } else {
+        // 文件没有被计算过loudnorm，开始计算
+        lufsCalculateTaskStatus.set(fileName, true);
         const result = await audioProcessor.calculateLUFS(fileName)
+        lufsCalculateTaskStatus.delete(fileName); // 计算完成，关闭计算任务记录，以后可以直接从cache缓存读取
         lufsPersistentCache.set(fileName, {
           loudnorm: result,
           fileSize: 0, // not impl yet
