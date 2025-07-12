@@ -36,7 +36,13 @@ class PersistentCache {
       
       // 加载时根据配置大小截取最近的数据
       const entries = Array.from(Object.entries(cachedEntries))
-        .slice(0, this.maxSize);
+        .slice(0, this.maxSize)
+        .filter(([filePath, data]) => {
+          // 检查数据完整性，可以用于后续往这里面添加新数据字段
+          if (!data.loudnorm) return false;
+          if (!data.peakLevels) return false;
+          return true;
+        });
       
       this.cache = new Map(entries);
       console.log(`Loaded ${this.cache.size} items from cache`);

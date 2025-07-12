@@ -705,33 +705,34 @@ router.get('/calculate/loudnorm/:id/:hash',
       // 本地输入文件路径
       fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
 
-      // 检查是否有已有计算任务，尝试等待，直到没有重复任务
-      const loopWaitMs = 1000;
-      let waitCount = 0;
-      while (lufsCalculateTaskStatus.has(fileName)) {
-        console.log('wait for same calculating loudnorm task...', ++waitCount);
-        await asleep(loopWaitMs);
-      }
-
-      let loudnorm = null;
+      let audioInfo = {};
       if (lufsPersistentCache.has(fileName)) {
         // 获取缓存，直接返回
-        loudnorm = lufsPersistentCache.get(fileName).loudnorm;
+        audioInfo = lufsPersistentCache.get(fileName);
       } else {
+        // 检查是否有已有计算任务，尝试等待，直到没有重复任务
+        const loopWaitMs = 1000;
+        let waitCount = 0;
+        while (lufsCalculateTaskStatus.has(fileName)) {
+          console.log('wait for same calculating loudnorm task...', ++waitCount);
+          await asleep(loopWaitMs);
+        }
+
         // 文件没有被计算过loudnorm，开始计算
         lufsCalculateTaskStatus.set(fileName, true);
-        const result = await audioProcessor.calculateLUFS(fileName)
-        lufsCalculateTaskStatus.delete(fileName); // 计算完成，关闭计算任务记录，以后可以直接从cache缓存读取
-        lufsPersistentCache.set(fileName, {
-          loudnorm: result,
+
+        const loudnorm = await audioProcessor.calculateLUFS(fileName);
+        const peakLevels = await audioProcessor.getAudioPeaks(fileName);
+        audioInfo = {
+          loudnorm,
+          peakLevels,
           fileSize: 0, // not impl yet
-        });
-        loudnorm = result;
+        };
+        lufsPersistentCache.set(fileName, audioInfo);
+        lufsCalculateTaskStatus.delete(fileName); // 计算完成，关闭计算任务记录，以后可以直接从cache缓存读取
       }
 
-      res.send({
-        loudnorm,
-      }); 
+      res.send(audioInfo); 
     } catch(e) {
       next(e);
     }

@@ -149,6 +149,111 @@ async function calculateLUFS(inputPath) {
   });
 }
 
+function uniformSample(arr, m) {
+  if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
+  const step = (arr.length - 1) / (m - 1); // 计算理论间隔
+  return Array.from({ length: m }, (_, i) => {
+    // const start = Math.round(i * step);
+    // const end = Math.min(Math.round(i * (step + 1)), arr.lengty)
+
+    // let maxTuple = 
+    const index = Math.round(i * step); // 四舍五入到最近索引
+    return arr[index];
+  });
+}
+
+function maxSample(arr, m) {
+  if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
+  const step = (arr.length - 1) / (m - 1); // 计算理论间隔
+  return Array.from({ length: m }, (_, i) => {
+    const start = Math.round(i * step);
+    const end = Math.min(Math.round(i * (step + 1)), arr.lengty)
+
+    let maxTuple = arr[start];
+    for (let i = start; i < end; ++i) {
+      if (arr[i].peakLevel > maxTuple.peakLevel) {
+        maxTuple = arr[i];
+      }
+    }
+    return maxTuple;
+    // const index = Math.round(i * step); // 四舍五入到最近索引
+    // return arr[index];
+  });
+}
+
+// return [{pts_time: 10.0, Peak_level: -37.3}, ...]
+async function getAudioPeaks(inputPath, frameInterval = 20) {
+  return new Promise((resolve, reject) => {
+    const ptsTimeRegex = /frame:\d+\s*pts:\d+\s*pts_time:([\d.]+)/;
+    const peakLeveRegex = /lavfi.astats.Overall.Peak_level=([-\d.inf]+)/;
+    
+    const command = ffmpeg(inputPath)
+      .complexFilter([
+        {
+          filter: 'astats',
+          options: { metadata: 1, reset: 1 },
+          outputs: 'astats'
+        },
+        {
+          filter: 'aselect',
+          options: { expr: `not(mod(n,${frameInterval}))` },
+          inputs: 'astats',
+          outputs: 'aselect'
+        },
+        {
+          filter: 'ametadata',
+          options: { mode: 'print', key: 'lavfi.astats.Overall.Peak_level' },
+          inputs: 'aselect'
+        }
+      ])
+      .outputOptions('-f', 'null')
+      .output('-');
+
+      const datas = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
+      command.on('stderr', (line) => {
+        console.log(line);
+        if (!line.includes("Parsed_ametadata")) {
+          return;
+        }
+
+        let match = null;
+        if ((match = ptsTimeRegex.exec(line)) !== null) {
+          datas.push({
+            ptsTime: parseFloat(match[1]),
+            peakLevel: null,
+          });
+        }
+        if ((match = peakLeveRegex.exec(line)) !== null && datas.length > 0) {
+          const last = datas[datas.length - 1];
+          const level = parseFloat(match[1]);
+          if (isFinite(level)) {
+            last.peakLevel = level;
+          } else {
+            datas.pop();
+          }
+        }
+      });
+
+      command.on('end', () => {
+        if (datas.length <= 0) {
+          reject(new Error('解析电平水平失败'))
+          return;
+        }
+
+        let retDatas = datas.filter(e => (isFinite(e.ptsTime) && isFinite(e.peakLevel)))
+        // 只保留最终有限个数据
+        const maxSamples = 200;
+        if (retDatas.length > maxSamples) {
+          // retDatas = maxSample(retDatas, maxSamples);
+          retDatas = uniformSample(retDatas, maxSamples);
+        }
+        resolve(retDatas);
+      });
+      command.on('error', reject);
+      command.run();
+  });
+}
+
 module.exports = {
   genTranscodeTaskIdentifier,
   genTranscodeOutputPath,
@@ -156,4 +261,5 @@ module.exports = {
   convertAudioToM4a,
   deleteOldFiles,
   calculateLUFS,
+  getAudioPeaks,
 }
