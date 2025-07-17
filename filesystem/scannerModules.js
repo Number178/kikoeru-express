@@ -325,7 +325,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
   try {
     // 抓取一次网页，检查当前作品封面到底使用的哪一个id
     // 因为有些翻译作品id自身没有封面文件，而是使用原版日文作品id对应的封面
-    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, [dlsiteDynamicUrlPrefix, kikoeruMetaDynamicUrlPrefix]);
+    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, [dlsiteStaticUrlPrefix, kikoeruMetaStaticUrlPrefix]);
     coverFromCode = tryScrapResult.coverFromCode;
     isNoImgMain = tryScrapResult.isNoImgMain;
     if (coverFromCode != rjcode) {
@@ -383,6 +383,8 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
   LOG.task.info(coverForCode, `从 DLsite 下载封面...`)
   const results = await Promise.all(types.map(async (type) => {
     let url = buildCoverUrl(coverFromCode, type, id2Padding);
+
+    LOG.task.info(coverForCode, `从 DLsite 下载封面${type}, url: ${url}`)
 
     try {
       const imageRes = await axios.retryGet(url, { responseType: "stream", retry: {} });

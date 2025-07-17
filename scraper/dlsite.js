@@ -405,7 +405,7 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrl
  * @param {number} rjcode Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  */
-async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynamicUrlPrefixList) {
+async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, staticUrlPrefixList) {
   // const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
   // try {
   //   const response = await axios.retryGet(url, {
@@ -463,9 +463,10 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, dynami
 
   // 获取到404回应，尝试读取作品的original_workno
   try {
-    for (const dynamicUrlPrefix of dynamicUrlPrefixList) {
+
+    for (const staticUrlPrefix of staticUrlPrefixList) {
       // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
-      const jsonApiUrl = `${dynamicUrlPrefix}${rjcode}`;
+      const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
       const response = await axios.retryGet(jsonApiUrl, { retry: {} });
       response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
