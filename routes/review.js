@@ -58,6 +58,8 @@ router.put('/',
     if(!isValidRequest(req, res)) return;
 
     let username = config.auth ? req.user.name : 'admin';
+
+    // 真他妈坑爹，都body传了，干嘛query再读一次，你前面body的validator写着到底是几个意思？
     let starOnly = true;
     let progressOnly = false;
     if (req.query.starOnly === 'false') {
