@@ -49,7 +49,7 @@ if (config.enableGzip) {
 // parse application/x-www-form-urlencoded
 app.use(bodyParser.urlencoded({ extended: true }));
 // parse application/json
-app.use(bodyParser.json());
+app.use(bodyParser.json({ limit: "5mb" })); // 允许大内存请求
 
 // For dev purpose only
 if (process.env.NODE_ENV === 'development') {

@@ -712,6 +712,23 @@ async function asleep(ms) {
   });
 }
 
+/**
+ * 将字节数转换为易读的格式 (KB, MB, GB, TB, PB)
+ * @param {number} bytes - 字节数
+ * @param {number} decimals - 小数点后位数，默认2位
+ * @returns {string} 格式化后的字符串
+ */
+function formatBytes(bytes, decimals = 0) {
+  if (bytes === 0) return '0 Bytes';
+  
+  const k = 1024;
+  const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'];
+  
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + ' ' + sizes[i];
+}
+
 module.exports = {
   isContainLyric,
   getTrackList,
@@ -733,4 +750,5 @@ module.exports = {
   ensureDir,
   parseSafeInt,
   asleep,
+  formatBytes,
 };

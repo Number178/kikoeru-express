@@ -7,7 +7,7 @@ const { config } = require('../config');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
 const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag } = require('../filesystem/utils');
-const { idNumberToCode } = require('../filesystem/idConverter');
+const { idNumberToCode, codeToIdNumber } = require('../filesystem/idConverter');
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -49,6 +49,28 @@ router.get('/work/:id',
       })
       .catch(err => next(err));
   });
+
+router.get('/workInfo/:code',
+  param('code').isString(),
+  (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+
+    const code = req.params.code;
+    const id = codeToIdNumber(code);
+
+    let username = 'admin';
+    if (config.auth) {
+      username = req.user.name;
+    }
+    db.getWorkMetadata(id, username)
+      .then(work => {
+        // work is an Array of length 1
+        normalize(work);
+        res.send(work[0]);
+      })
+      .catch(err => next(err));
+  }
+)
 
 // GET track list in work folder
 router.get('/tracks/:id',

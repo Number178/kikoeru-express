@@ -21,6 +21,7 @@ router.use('/review', require('./review'));
 router.use('/histroy', require('./play_histroy'));
 router.use('/lyric', require('./translate'))
 router.use('/edit', require('./edit'));
+router.use('/syncer', require('./syncer'));
 // Other routes
 router.use('/', require('./metadata'));
 
