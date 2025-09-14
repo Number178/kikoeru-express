@@ -482,8 +482,8 @@ router.delete("/task",
 
     const taskInfo = onGoingTask.get(id);
 
-    if (!taskInfo.stop) {
-      res.status(500).send({ success: false, error: `task is not stopped yet, must stop first, then delete: ${id}` });
+    if (!(taskInfo.stop || taskInfo.finished)) {
+      res.status(500).send({ success: false, error: `task is not stopped or not finished yet, must stop first, then delete: ${id}` });
       return;
     }
     const code = taskInfo.code;
