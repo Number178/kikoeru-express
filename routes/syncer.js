@@ -11,6 +11,7 @@ const { randomUUID } = require('crypto');
 const { asleep, formatBytes } = require('../filesystem/utils');
 const { codeToIdNumber } = require('../filesystem/idConverter.js');
 const { config } = require('bluebird');
+const ResilientDownloader = require('./utils/downloader.js');
 
 // map task 
 const onGoingTask = new Map();
@@ -77,115 +78,49 @@ async function getWorkTracks(config, id) {
  * 限速下载文件
  * @param {string} url - 下载链接
  * @param {string} outputPath - 输出文件路径
- * @param {number} speedLimitKBs - 速度限制 (KB/s)
- * @param {function} onProgress - 进度回调 ({downloaded: bytes, total: bytes, percent: 98, speed: kbs}) => {}
+ * @param {string} tempDir - 断点续传临时文件的存放目录
+ * @param {function} onProgress - 进度回调 ({downloaded: bytes, total: bytes, percent: 98}) => {}
  * @returns {Promise<Object>} 包含下载信息的Promise对象
  */
-function downloadFileWithThrottle(url, outputPath, speedLimitKBs, taskInfo, onProgress) {
-  return new Promise((resolve, reject) => {
-    // 将速度限制转换为字节/毫秒，方便计算
-    const speedLimitBytesPerMs = (speedLimitKBs * 1024) / 1000;
-    let lastChunkTime = Date.now();
-    let downloadedBytes = 0;
-    let totalSize = null;
-
-    // 创建一个 CancelToken source，用于中断axios流
-    const cancelTokenSource = CancelToken.source();
-
-    axios({
-      method: 'get',
-      url: url,
-      responseType: 'stream',
-      cancelToken: cancelTokenSource.token // 关联取消令牌
-    })
-      .then((response) => {
-        totalSize = response.headers['content-length'] ? parseInt(response.headers['content-length']) : null;
-        const writer = fs.createWriteStream(outputPath);
-
-        // 监听数据流事件
-        response.data.on('data', (chunk) => {
-          const now = Date.now();
-          const timeElapsed = now - lastChunkTime;
-          const chunkSize = chunk.length;
-          downloadedBytes += chunkSize;
-
-          // 计算期望的下载时间与实际耗时
-          const expectedTime = chunkSize / speedLimitBytesPerMs;
-          const actualTime = timeElapsed;
-
-          if (taskInfo.stop) {
-            // 终止任务，并释放writer
-            cancelTokenSource.cancel('canceled by task stop event');
-            return;
-          }
-
-          // 如果实际下载比期望的快，则延迟
-          if (actualTime < expectedTime) {
-            response.data.pause();
-            setTimeout(() => {
-              response.data.resume();
-            }, expectedTime - actualTime);
-          }
-
-          lastChunkTime = Date.now();
-          writer.write(chunk);
-
-          // 调用进度回调
-          if (onProgress && typeof onProgress === 'function') {
-            onProgress({
-              downloaded: downloadedBytes,
-              total: totalSize,
-              percent: totalSize ? (downloadedBytes / totalSize * 100) : null,
-              speed: speedLimitKBs
-            });
-          }
-        });
-
-        response.data.on('end', () => {
-          writer.end(() => {
-            // 确保文件完全写入后再resolve
-            resolve({
-              success: true,
-              message: '下载完成',
-              filePath: outputPath,
-              totalSize: downloadedBytes,
-              downloadedBytes: downloadedBytes
-            });
-          });
-        });
-
-        response.data.on('error', (err) => {
-          writer.close();
-          reject({
-            success: false,
-            message: '下载流错误',
-            error: err,
-            downloadedBytes: downloadedBytes
-          });
-        });
-
-        writer.on('error', (err) => {
-          reject({
-            success: false,
-            message: '文件写入错误',
-            error: err,
-            downloadedBytes: downloadedBytes
-          });
-        });
-
-        writer.on('finish', () => {
-          // 文件写入完成
-          console.log('文件写入完成');
-        });
-      })
-      .catch((error) => {
-        reject({
-          success: false,
-          message: '请求失败',
-          error: error
-        });
-      });
+async function downloadFileWithThrottle(url, outputPath, tempDir, taskInfo, onProgress) {
+  const downloader = new ResilientDownloader({
+    tempDir: tempDir,
+    maxRetries: 6,
+    retryDelay: 60000, // 1 miniute
+    taskInfo,
   });
+
+    // 监听事件
+  downloader.on('progress', (data) => {
+    onProgress(data);
+    if (data.percentage) {
+      console.log(`进度: ${data.percentage.toFixed(1)}%`);
+    }
+  });
+
+  downloader.on('retry', (data) => {
+    console.log(`第 ${data.attempt} 次重试...`);
+  });
+
+  downloader.on('complete', (data) => {
+    console.log(`下载完成: ${data.outputPath}`);
+  });
+
+  downloader.on('error', (data) => {
+    console.error(`下载错误: ${data.error.message}`);
+  });
+
+  try {
+    await downloader.download(
+      url,
+      outputPath
+    );
+  } catch (error) {
+    console.error('最终下载失败:', error.message);
+  }
+
+  // 清理临时文件
+  downloader.cleanup();
 }
 
 // 异步处理树形结构
@@ -253,6 +188,9 @@ async function realDownloadTask(taskInfo) {
   const { writeFolderPath, treeTracks } = taskInfo;
   fs.mkdirSync(writeFolderPath, { recursive: true });
 
+  const tempWriteDir = path.join(writeFolderPath, "temp_downloading_kikoeru");
+  fs.mkdirSync(tempWriteDir, { recursive: true });
+
   const totalNodeCount = countAllNode(treeTracks);
   let processedNodeCount = 0;
 
@@ -269,7 +207,6 @@ async function realDownloadTask(taskInfo) {
       const fileCountProgress = `${node.title} [${processedNodeCount}/${totalNodeCount}files]`;
 
       const writeToPath = path.join(writeFolderPath, relativePath);
-      const writeToTempPath = path.join(writeFolderPath, "temp.bin");
 
       if (fs.existsSync(writeToPath)) {
         const msg = `already exists, skip file: ${writeToPath}`;
@@ -288,15 +225,11 @@ async function realDownloadTask(taskInfo) {
         }
         console.log("    downloadUrl: ", downloadUrl);
         const speedLimitKbPerSeconds = config.syncSpeedLimitKbPerSeconds || 200;
-        if (fs.existsSync(writeToTempPath)) {
-          fs.rmSync(writeToTempPath);
-        }
-        await downloadFileWithThrottle(downloadUrl, writeToTempPath, speedLimitKbPerSeconds, taskInfo, (progress) => {
+        await downloadFileWithThrottle(downloadUrl, writeToPath, tempWriteDir, taskInfo, (progress) => {
           taskInfo.status = `${fileCountProgress} [${formatBytes(progress.downloaded,1)}/${formatBytes(progress.total,1)}]`;
           // console.log(`      progress: ${progress.percent.toFixed(1)}%, ${progress.downloaded}/${progress.total}bytes`);
         });
 
-        fs.renameSync(writeToTempPath, writeToPath);
         taskInfo.status = `${fileCountProgress} finished one file`;
       }
     });
@@ -317,6 +250,9 @@ async function realDownloadTask(taskInfo) {
   // const tempJsonPath = path.join(writeFolderPath, "tracks.json");
   // fs.writeFileSync(tempJsonPath, JSON.stringify(treeTracks, null, 2));
   taskInfo.status = "finished";
+
+  // 完全下载成功后，就删除临时下载目录
+  fs.rmSync(tempWriteDir, { recursive: true, force: true });
 }
 
 router.get('/',
