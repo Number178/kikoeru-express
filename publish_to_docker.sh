@@ -19,3 +19,24 @@
 
 # 打包ai相关功能更新
 docker buildx build --platform linux/arm64,linux/amd64,linux/arm/v7 -t number17/kikoeru:ai-translater-ui . --push
+
+# alpha amd64
+sudo docker buildx build \
+    --platform linux/amd64 \
+    -t number17/kikoeru:alpha \
+    . \
+    --push
+
+sudo docker buildx build \
+    --platform linux/amd64 \
+    -t number17/kikoeru:alpha \
+    . \
+    --push
+
+sudo docker buildx build \
+    --platform linux/arm64,linux/amd64,linux/arm/v7 \
+    -t number17/kikoeru \
+    -t number17/kikoeru:v0.6.14-20251012 \
+    . \
+    --push
+
