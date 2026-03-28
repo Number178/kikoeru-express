@@ -22,6 +22,7 @@ router.use('/histroy', require('./play_histroy'));
 router.use('/lyric', require('./translate'))
 router.use('/edit', require('./edit'));
 router.use('/syncer', require('./syncer'));
+router.use('/filemanager', require('./filemanager'));
 // Other routes
 router.use('/', require('./metadata'));
 
