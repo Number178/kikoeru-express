@@ -15,6 +15,7 @@ const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
 const { AILyricTaskStatus } = require('../common');
 const audioProcessor = require('../filesystem/audioProcessor');
 const { PersistentCache } = require('../utils/PersistentCache');
+const { heavyTaskQueue, lightTaskQueue } = require('../utils/TaskQueue');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
@@ -708,30 +709,35 @@ router.get('/calculate/loudnorm/:id/:hash',
       let audioInfo = {
         fileSize: 0, // not impl yet
       };
+
+      // 有计算任务，等待计算完成
+      if (lufsCalculateTaskStatus.has(fileName)) {
+        await lufsCalculateTaskStatus.get(fileName);
+      }
+
       if (lufsPersistentCache.has(fileName)) {
         // 获取缓存，直接返回
         audioInfo = lufsPersistentCache.get(fileName);
       } else {
-        // 检查是否有已有计算任务，尝试等待，直到没有重复任务
-        const loopWaitMs = 1000;
-        let waitCount = 0;
-        while (lufsCalculateTaskStatus.has(fileName)) {
-          console.log('wait for same calculating loudnorm task...', ++waitCount);
-          await asleep(loopWaitMs);
-        }
+        console.log("start computing loudnorm for: ", fileName);
+        const loudnormComputeTask = lightTaskQueue.add(async () => {
+          return await audioProcessor.calculateLUFSSplit(fileName);
+        });
+        lufsCalculateTaskStatus.set(fileName, loudnormComputeTask);
 
-        // 文件没有被计算过loudnorm，开始计算
-        lufsCalculateTaskStatus.set(fileName, true);
-
-        const loudnorm = await audioProcessor.calculateLUFSSplit(fileName);
+        const loudnorm = await loudnormComputeTask;
         audioInfo.loudnorm = loudnorm;
+        console.log("finished computing loudnorm for: ", fileName, loudnorm);
+ 
         lufsPersistentCache.set(fileName, audioInfo);
         lufsCalculateTaskStatus.delete(fileName); // 计算完成，关闭计算任务记录，以后可以直接从cache缓存读取
 
-        // 电平信息后台持续计算，不要阻塞主线程
-        void audioProcessor.getAudioPeaks(fileName).then((peakLevels) => {
+        // 电平信息后台持续计算，不要阻塞主线程，使用任务队列避免并发过多
+        void heavyTaskQueue.add(async () => {
+          const peakLevels = await audioProcessor.getAudioPeaks(fileName)
           audioInfo.peakLevels = peakLevels;
           lufsPersistentCache.set(fileName, audioInfo);
+          console.log("peakLevels compute finished for: ", fileName);
         });
       }
 

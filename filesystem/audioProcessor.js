@@ -376,7 +376,7 @@ async function getAudioPeaks(inputPath, frameInterval = 20) {
 
       const datas = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
       command.on('stderr', (line) => {
-        console.log(line);
+        // console.log(line); // 电平统计的这个日志太多了，给他关掉
         if (!line.includes("Parsed_ametadata")) {
           return;
         }
