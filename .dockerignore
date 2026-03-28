@@ -43,3 +43,12 @@ Release-Template.md
 
 # temp files
 temp
+
+# 测试文件
+test
+
+# 日志文件
+*.log
+
+# ai context
+.trae

@@ -109,6 +109,67 @@ function deleteOldFiles(folder, maxFiles) {
       "target_offset": "-1.35"
     }
  */
+// 获取音频文件时长
+function getAudioDuration(inputPath) {
+  return new Promise((resolve, reject) => {
+    ffmpeg.ffprobe(inputPath, (err, metadata) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve(metadata.format.duration);
+      }
+    });
+  });
+}
+
+// 生成临时文件路径
+function generateTempFilePath() {
+  const tempDir = require('os').tmpdir();
+  const fs = require('fs');
+  const path = require('path');
+  
+  let tempPath;
+  do {
+    tempPath = path.join(tempDir, `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.wav`);
+  } while (fs.existsSync(tempPath));
+  
+  return tempPath;
+}
+
+// 生成临时文件夹路径
+function generateTempDirPath() {
+  const tempDir = require('os').tmpdir();
+  const fs = require('fs');
+  const path = require('path');
+  
+  let tempPath;
+  do {
+    tempPath = path.join(tempDir, `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
+  } while (fs.existsSync(tempPath));
+  
+  return tempPath;
+}
+
+// 递归删除文件夹
+function deleteDirRecursive(dirPath) {
+  const fs = require('fs');
+  const path = require('path');
+  
+  if (fs.existsSync(dirPath)) {
+    const files = fs.readdirSync(dirPath);
+    files.forEach(file => {
+      const filePath = path.join(dirPath, file);
+      if (fs.statSync(filePath).isDirectory()) {
+        deleteDirRecursive(filePath);
+      } else {
+        fs.unlinkSync(filePath);
+      }
+    });
+    fs.rmdirSync(dirPath);
+  }
+}
+
+// 原始的 calculateLUFS 函数
 async function calculateLUFS(inputPath) {
   return new Promise((resolve, reject) => {
     // 构建基础命令
@@ -133,12 +194,6 @@ async function calculateLUFS(inputPath) {
         const result = JSON.parse(jsonString);
         
         resolve(result);
-        // resolve({
-        //   integrated: parseFloat(result.input_i), // lufs
-        //   truePeak: parseFloat(result.input_tp),
-        //   lra: parseFloat(result.input_lra),
-        //   threshold: parseFloat(result.input_thresh)
-        // });
       } catch (e) {
         reject(new Error(`解析失败: ${e.message}\n原始输出: ${stderr}`));
       }
@@ -147,6 +202,116 @@ async function calculateLUFS(inputPath) {
     command.on('error', reject);
     command.run();
   });
+}
+
+// 优化后的 calculateLUFSSplit 函数
+async function calculateLUFSSplit(inputPath) {
+  // 创建临时文件夹
+  const fs = require('fs');
+  const path = require('path');
+  const tempDir = generateTempDirPath();
+  fs.mkdirSync(tempDir);
+  
+  try {
+    // 获取音频时长
+    const duration = await getAudioDuration(inputPath);
+
+    const one_hour_audio_duration = 60 * 60;
+    const half_hour_audio_duration = 30 * 60;
+ 
+    // 对于超过5分钟的音频，采用切分方法计算
+    const splitInterval = duration < half_hour_audio_duration 
+    ? 30 
+    : (
+      duration < one_hour_audio_duration 
+      ? 60 
+      : 120
+    ); 
+    const splitCountThreshold = 4
+    const middlePickInterval = 10;
+    // 计算需要提取的区间数量
+    const intervalCount = Math.ceil(duration / splitInterval);
+
+    // 对于短于5分钟的音频，使用原始计算方法
+    if (intervalCount < splitCountThreshold) {
+      return calculateLUFS(inputPath);
+    } else {
+      const tempFiles = [];
+      
+      // 提取每个区间的10秒音频
+      for (let i = 0; i < intervalCount; i++) {
+        //       |<-----------splitInteval------------->|
+        //                     |<------>|
+        //                          ^
+        //                          |-------- middlePickInterval
+        const startSeconds = i * splitInterval;
+        const startSecond = startSeconds + (splitInterval - middlePickInterval) / 2;
+        const endSecond = startSeconds + (splitInterval + middlePickInterval) / 2;
+        
+        // 确保不超过音频总时长
+        const actualStart = Math.min(startSecond, duration - 10);
+        const actualEnd = Math.min(endSecond, duration);
+
+        console.log(`split segments ${i}: ${actualStart.toFixed(2)} - ${actualEnd.toFixed(2)}`);
+        
+        if (actualEnd > actualStart) {
+          const tempFile = path.join(tempDir, `segment_${i}.wav`);
+          tempFiles.push(tempFile);
+          
+          // 提取音频片段
+          await new Promise((resolve, reject) => {
+            ffmpeg(inputPath)
+              .inputOptions('-ss', actualStart.toString())
+              .inputOptions('-t', (actualEnd - actualStart).toString())
+              .output(tempFile)
+              .on('end', resolve)
+              .on('error', reject)
+              .run();
+          });
+        }
+      }
+      
+      // 如果没有提取到任何片段，使用原始方法
+      if (tempFiles.length === 0) {
+        return calculateLUFS(inputPath);
+      }
+      
+      // 创建文件列表文件，用于ffmpeg拼接
+      const fileListPath = path.join(tempDir, 'filelist.txt');
+      const fileListContent = tempFiles.map(file => `file '${file}'`).join('\n');
+      fs.writeFileSync(fileListPath, fileListContent);
+      
+      // 拼接音频片段
+      const concatenatedFile = path.join(tempDir, 'concatenated.wav');
+      
+      await new Promise((resolve, reject) => {
+        ffmpeg()
+          .input(fileListPath)
+          .inputOptions('-f', 'concat')
+          .inputOptions('-safe', '0')
+          .output(concatenatedFile)
+          .on('end', resolve)
+          .on('error', reject)
+          .run();
+      });
+      
+      // 对拼接后的音频计算loudnorm
+      const result = await calculateLUFS(concatenatedFile);
+      
+      return result;
+    }
+  } catch (error) {
+    // 如果获取时长失败，使用原始方法
+    console.error('获取音频时长失败，使用原始计算方法:', error);
+    return calculateLUFS(inputPath);
+  } finally {
+    // 清理临时文件夹
+    try {
+      deleteDirRecursive(tempDir);
+    } catch (cleanupError) {
+      console.error('清理临时文件失败:', cleanupError);
+    }
+  }
 }
 
 function uniformSample(arr, m) {
@@ -261,5 +426,6 @@ module.exports = {
   convertAudioToM4a,
   deleteOldFiles,
   calculateLUFS,
+  calculateLUFSSplit,
   getAudioPeaks,
 }
