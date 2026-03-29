@@ -12,6 +12,7 @@ const { asleep, formatBytes } = require('../filesystem/utils');
 const { codeToIdNumber } = require('../filesystem/idConverter.js');
 const { config } = require('bluebird');
 const ResilientDownloader = require('./utils/downloader.js');
+const { sanitizeFileNameForWindows } = require('./utils/url.js');
 
 // map task 
 const onGoingTask = new Map();
@@ -186,15 +187,14 @@ function countAllNode(tracks) {
 async function realDownloadTask(taskInfo) {
   console.log("real file operations, start");
   const { writeFolderPath, treeTracks } = taskInfo;
-  fs.mkdirSync(writeFolderPath, { recursive: true });
-
   const tempWriteDir = path.join(writeFolderPath, "temp_downloading_kikoeru");
-  fs.mkdirSync(tempWriteDir, { recursive: true });
-
-  const totalNodeCount = countAllNode(treeTracks);
-  let processedNodeCount = 0;
 
   try {
+    fs.mkdirSync(writeFolderPath, { recursive: true });
+    fs.mkdirSync(tempWriteDir, { recursive: true });
+
+    const totalNodeCount = countAllNode(treeTracks);
+    let processedNodeCount = 0;
     await traverseTree(treeTracks, "", async (node, relativePath) => {
       if (taskInfo.stop) {
         // 如果任务已经被stop，则跳过处理
@@ -206,7 +206,7 @@ async function realDownloadTask(taskInfo) {
       processedNodeCount++;
       const fileCountProgress = `${node.title} [${processedNodeCount}/${totalNodeCount}files]`;
 
-      const writeToPath = path.join(writeFolderPath, relativePath);
+      const writeToPath = sanitizeFileNameForWindows(path.join(writeFolderPath, relativePath));
 
       if (fs.existsSync(writeToPath)) {
         const msg = `already exists, skip file: ${writeToPath}`;
@@ -239,6 +239,13 @@ async function realDownloadTask(taskInfo) {
     console.error("sync task throw: ", e);
     taskInfo.status = "sync task throw: " + e.message;
     taskInfo.error = true;
+  } finally {
+    try {
+      // 完全下载成功后，就删除临时下载目录
+      fs.rmSync(tempWriteDir, { recursive: true, force: true });
+    } catch (e) {
+      console.error("delete temp write dir failed: ", e);
+    }
   }
   
   taskInfo.finished = true;
@@ -250,9 +257,6 @@ async function realDownloadTask(taskInfo) {
   // const tempJsonPath = path.join(writeFolderPath, "tracks.json");
   // fs.writeFileSync(tempJsonPath, JSON.stringify(treeTracks, null, 2));
   taskInfo.status = "finished";
-
-  // 完全下载成功后，就删除临时下载目录
-  fs.rmSync(tempWriteDir, { recursive: true, force: true });
 }
 
 router.get('/',

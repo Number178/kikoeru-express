@@ -22,4 +22,32 @@ const joinFragments = (baseUrl, ...fragments) => {
   }
 }
 
-module.exports = { joinFragments }
+/**
+ * 处理 Windows 平台特殊字符
+ * Windows 不允许在文件名中使用以下字符: ? # " < > |
+ * 只修改最后的文件名，不改动文件夹路径
+ * @param {string} filePath 原始文件路径
+ * @returns {string} 处理后的安全文件路径
+ */
+function sanitizeFileNameForWindows(filePath) {
+  // 只有在 Windows 平台上才处理
+  if (process.platform !== 'win32') {
+    return filePath;
+  }
+  
+  const dir = path.dirname(filePath);
+  const fileName = path.basename(filePath);
+  
+  // 替换 Windows 不允许的特殊字符
+  const sanitizedFileName = fileName
+    .replaceAll('?', '？')
+    .replaceAll('"', '“')
+    .replaceAll('<', '＜')
+    .replaceAll('>', '＞')
+    .replaceAll('|', '｜')
+    .replace(/[?#"<>|]/g, '');
+  
+  return path.join(dir, sanitizedFileName);
+}
+
+module.exports = { joinFragments, sanitizeFileNameForWindows }
