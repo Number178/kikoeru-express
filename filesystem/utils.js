@@ -448,6 +448,16 @@ function matchWorkCode(folderName) {
   const match = folderName.match(codeRegex);
   return match ? match[1].toUpperCase() : null;
 }
+// 结合 isWorkFolderName和matchWorkCode对一个连续的路径进行匹配，返回第一个匹配到的RJ号或CC号
+function tryMatchWorkCodeFromTopPath(relativePath) {
+  const parts = relativePath.split(path.sep);
+  for (const part of parts) {
+    if (isWorkFolderName(part)) {
+      return matchWorkCode(part);
+    }
+  }
+  return null;
+}
 async function* getFolderList(rootFolder, current = '', depth = 0, logger = console ) { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
@@ -760,4 +770,5 @@ module.exports = {
   formatBytes,
   isWorkFolderName,
   matchWorkCode,
+  tryMatchWorkCodeFromTopPath,
 };

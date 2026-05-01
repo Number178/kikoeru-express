@@ -1,7 +1,7 @@
 const watcher = require('@parcel/watcher');
 const path = require('path');
 const { config } = require('../config');
-const { isWorkFolderName, matchWorkCode } = require('./utils');
+const { isWorkFolderName, matchWorkCode, tryMatchWorkCodeFromTopPath } = require('./utils');
 
 async function getDepth(rootPath, targetPath) {
   const relative = path.relative(rootPath, targetPath);
@@ -11,14 +11,13 @@ async function getDepth(rootPath, targetPath) {
 
 // eventType: update | create
 async function handleFolderAdd(rootFolder, absolutePath, relativePath, eventType) {
-  const folderName = path.basename(absolutePath);
+  const code = tryMatchWorkCodeFromTopPath(relativePath);
   
-  if (!isWorkFolderName(folderName)) {
+  if (!code) {
     console.log(`[FileWatcher] 忽略非作品文件夹: ${relativePath}`);
     return;
   }
   
-  const code = matchWorkCode(folderName);
   console.log(`[FileWatcher][eventType:${eventType}] 发现新作品文件夹: ${relativePath}, Code: ${code}`);
   
   return {
