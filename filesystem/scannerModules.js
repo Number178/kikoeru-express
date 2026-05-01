@@ -889,4 +889,4 @@ async function performWorkFileScan() {
   process.exit(0);
 }
 
-module.exports = { performScan, performUpdate, performWorkFileScan };
+module.exports = { performScan, performUpdate, performWorkFileScan, processFolder };

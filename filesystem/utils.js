@@ -453,10 +453,22 @@ function tryMatchWorkCodeFromTopPath(relativePath) {
   const parts = relativePath.split(path.sep);
   for (const part of parts) {
     if (isWorkFolderName(part)) {
-      return matchWorkCode(part);
+      const code = matchWorkCode(part);
+      const codeIndex = parts.indexOf(part);
+      const codeFolderPath = parts.slice(0, codeIndex + 1).join(path.sep);
+      return { code, codeFolderPath };
     }
   }
   return null;
+}
+
+// 根据 root_folder name 获取作品的绝对路径
+function getWorkActualPath(rootFolderName, relativePath) {
+  const rootFolder = config.rootFolders.find(rf => rf.name === rootFolderName);
+  if (!rootFolder) {
+    throw new Error(`找不到对应的 rootFolder: ${rootFolderName}`);
+  }
+  return path.join(rootFolder.path, relativePath);
 }
 async function* getFolderList(rootFolder, current = '', depth = 0, logger = console ) { // 异步生成器函数 async function*() {}
   // 浅层遍历
@@ -771,4 +783,5 @@ module.exports = {
   isWorkFolderName,
   matchWorkCode,
   tryMatchWorkCodeFromTopPath,
+  getWorkActualPath,
 };
