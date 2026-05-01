@@ -24,6 +24,7 @@ const { initApp }= require('./database/init');
 const initSocket = require('./socket');
 const { config } = require('./config');
 const api = require('./api');
+const { startWatcher } = require('./filesystem/fileWatcher');
 const app = express();
 
 // Initialize database if not exists 
@@ -136,6 +137,7 @@ if (config.httpsEnabled && httpsSuccess) {
 
 server.on('listening', () => {
   console.log('Express server started on port %s at %s', server.address().port, server.address().address);
+  startWatcher();
 });
 
 if (config.httpsEnabled && httpsSuccess) {
