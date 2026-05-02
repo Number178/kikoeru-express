@@ -51,6 +51,8 @@ const defaultConfig = {
   jwtsecret: crypto.randomBytes(32).toString('hex'),
   expiresIn: 2592000,
   scannerMaxRecursionDepth: 2,
+
+  enableFileWatcher: false, // 是否启用文件监听功能
   pageSize: 12,
   tagLanguage: 'zh-cn',
   retry: 5,

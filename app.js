@@ -137,7 +137,11 @@ if (config.httpsEnabled && httpsSuccess) {
 
 server.on('listening', () => {
   console.log('Express server started on port %s at %s', server.address().port, server.address().address);
-  startWatcher();
+  if (config.enableFileWatcher) {
+    startWatcher();
+  } else {
+    console.log('[FileWatcher] 文件监听功能已禁用，如需启用请在设置中开启 enableFileWatcher');
+  }
 });
 
 if (config.httpsEnabled && httpsSuccess) {
