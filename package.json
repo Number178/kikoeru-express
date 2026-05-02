@@ -54,6 +54,7 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@parcel/watcher": "^2.5.6",
+    "@parcel/watcher-win32-x64": "^2.5.6",
     "@playwright/test": "^1.58.2",
     "@umonaca/umzug": "^2.3.1",
     "axios": "^0.21.1",
