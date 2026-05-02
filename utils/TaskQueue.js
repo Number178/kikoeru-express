@@ -82,4 +82,5 @@ class TaskQueue {
 module.exports = {
   heavyTaskQueue: new TaskQueue(), // 给一些非常耗时的任务
   lightTaskQueue: new TaskQueue(), // 较轻量级的任务，有些任务虽然不那么耗时，但是也不想让他们堆在一起立即执行，也不要放到heavyTaskQueue里等待太长时间
+  scanTaskQueue: new TaskQueue(), // 给一些扫描相关的任务，比如扫描文件夹，扫描文件等
 };
