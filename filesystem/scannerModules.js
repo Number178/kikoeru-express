@@ -387,7 +387,11 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
     LOG.task.info(coverForCode, `从 DLsite 下载封面${type}, url: ${url}`)
 
     try {
-      const imageRes = await axios.retryGet(url, { responseType: "stream", retry: {} });
+      // 不要用streaming下载，外网服务器不稳定，pipe容易出问题，会导致网络异常漏到retryGet外面，
+      // 网络下载要么成功要么失败，不要把异常状态漏到外面，屏蔽责任。
+      // 几百K的图像搞什么流式下载呀？？？徒增复杂性
+      const imageRes = await axios.retryGet(url, { retry: {}, responseType: 'arraybuffer' });
+      LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg network response got`);
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg 下载成功.`);
       return `added_${type}`;

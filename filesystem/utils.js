@@ -530,13 +530,22 @@ const deleteCoverImageFromDisk = rjcode => new Promise((resolve, reject) => {
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  * @param {String} types img type: ('main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360').
  */
-const saveCoverImageToDisk = (stream, rjcode, type) => new Promise((resolve, reject) => {
+const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise((resolve, reject) => {
   // TODO: don't assume image is a jpg?
   try {
-    stream.pipe(
-      fs.createWriteStream(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`))
-        .on('close', () => resolve()),
-    );
+    // 确保目录存在
+    if (!fs.existsSync(config.coverFolderDir)) {
+      fs.mkdirSync(config.coverFolderDir, { recursive: true });
+    }
+    
+    const filePath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
+    fs.writeFile(filePath, buffer, (err) => {
+      if (err) {
+        reject(err);
+      } else {
+        resolve();
+      }
+    });
   } catch (err) {
     reject(err);
   }
