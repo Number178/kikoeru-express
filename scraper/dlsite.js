@@ -284,7 +284,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
       try {
         const response = await axios.retryGet(jsonApiUrl, { retry: {}});
         response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
-        const parentWorkno = response.data[0].translation_info.parent_workno;
+        const parentWorkno = response.data[0]?.translation_info?.parent_workno;
         console.log(`[${rjcode}] parent作品为${parentWorkno}`);
         if (parentWorkno) {
           console.log(`[${rjcode}] 读取parent作品动态元数据: ${parentWorkno}`);
@@ -470,8 +470,8 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, static
       const response = await axios.retryGet(jsonApiUrl, { retry: {} });
       response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
-      const original_workno = response.data[0].translation_info.original_workno;
-      if (original_workno !== null) {
+      const original_workno = response.data[0]?.translation_info?.original_workno;
+      if (original_workno) {
         console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
         return {
           coverFromCode: original_workno,
@@ -482,26 +482,6 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, static
   } catch (err) {
     console.log("尝试获取作品的original＿workno失败", err);
   }
-
-  // 还是失败，回退到第三方meta信息
-  try {
-    if (config.kikoeruMetaServerUrl) {
-      const jsonApiUrl = `${config.kikoeruMetaServerUrl}/api/static/${rjcode}`;
-      const response = await axios.retryGet(jsonApiUrl, { retry: {}});
-      response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
-      const original_workno = response.data[0].translation_info.original_workno;
-      if (original_workno !== null) {
-        console.log(`[${rjcode}] original_workno作品为${original_workno}, 尝试从该作品获取封面`);
-        return {
-          coverFromCode: original_workno,
-          isNoImgMain: false,
-        };
-      }
-    }
-  } catch (err) {
-    console.log("尝试获取作品的original＿workno失败", err);
-  }
-
 
   console.log("尝试获取作品封面id失败，仍然以原始id尝试获取封面");
   return {

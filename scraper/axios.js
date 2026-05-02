@@ -74,9 +74,9 @@ const retryGet = async (url, config) => {
   let defaultTimeout = 10000;
 
   if (url.indexOf('dlsite') !== -1) {
-    defaultTimeout = Config.dlsiteTimeout || defaultLimit;
+    defaultTimeout = Config.dlsiteTimeout || defaultTimeout;
   } else if (url.indexOf('hvdb') !== -1) {
-    defaultTimeout = Config.hvdbTimeout || defaultLimit;
+    defaultTimeout = Config.hvdbTimeout || defaultTimeout;
   }
 
   config.retry = {
