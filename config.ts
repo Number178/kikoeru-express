@@ -1,9 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+import { cloneDeep } from "lodash";
+
+type NodeEnv = 'development' | 'production' | 'test';
 
 const isUsePkg: boolean = Boolean(process.pkg);
 const isFreezeConfigFile: boolean = Boolean(process.env.FREEZE_CONFIG_FILE);
+const isDocker: boolean = Boolean(process.env.IS_DOCKER);
+const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
 export const configFolderDir: string = isUsePkg ? path.join(process.execPath, '..', 'config') : path.join(__dirname, 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
 const pjson = require('./package.json');
@@ -70,13 +75,10 @@ interface Config {
   transcodeKeepCount: number;
   kikoeruMetaServerUrl: string;
   metaCryptoKey: string;
-  [key: string]: any;
 }
 
-export let config: Config = {} as Config;
-
 function voiceWorkDefaultPath(): string {
-  if (process.env.IS_DOCKER) {
+  if (isDocker) {
     return '/usr/src/kikoeru/VoiceWork';
   } else if (isUsePkg) {
     return path.join(process.execPath, '..', 'VoiceWork');
@@ -87,7 +89,7 @@ function voiceWorkDefaultPath(): string {
 
 const defaultConfig: Config = {
   version: pjson.version,
-  production: process.env.NODE_ENV === 'production' ? true : false,
+  production: nodeEnv === 'production' ? true : false,
   dbBusyTimeout: 1000,
   checkUpdate: true,
   checkBetaUpdate: false,
@@ -96,13 +98,16 @@ const defaultConfig: Config = {
   excludeFolderGlobs: [
     "**/@eaDir/**",
   ],
-  coverFolderDir: isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers'),
-  databaseFolderDir: isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite'),
-  lyricFolderDir: "", // lyric folder reuse databaseFolderDir relative path, for instance: ./sqlite/lyrics
+  coverFolderDir: './covers',
+  databaseFolderDir: './sqlite',
+  lyricFolderDir: './sqlite/lyrics', // lyric folder reuse databaseFolderDir relative path, for instance: ./sqlite/lyrics
+  transcodeFolderDir: "./sqlite/transcode",
+  transcodeTempFolderDir: "./sqlite/transcode/temp",
+  persistentLUFSCachePath: "./sqlite/LUFSCache.json",
   coverUseDefaultPath: false, // Ignores coverFolderDir if set to true
   dbUseDefaultPath: true, // Ignores databaseFolderDir if set to true
   voiceWorkDefaultPath: voiceWorkDefaultPath(),
-  auth: process.env.NODE_ENV === 'production' ? true : false,
+  auth: nodeEnv === 'production' ? true : false,
   md5secret: crypto.randomBytes(32).toString('hex'),
   jwtsecret: crypto.randomBytes(32).toString('hex'),
   expiresIn: 2592000,
@@ -139,26 +144,22 @@ const defaultConfig: Config = {
   transcodeKeepCount: 200, // 允许最多数量的转码文件数量
   kikoeruMetaServerUrl: "https://meta.number17.online",
   metaCryptoKey: "",
-  transcodeFolderDir: "",
-  transcodeTempFolderDir: "",
-  persistentLUFSCachePath: "",
 };
-defaultConfig.lyricFolderDir = path.join(defaultConfig.databaseFolderDir, "lyrics");
-defaultConfig.transcodeFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode");
-defaultConfig.persistentLUFSCachePath = path.join(defaultConfig.databaseFolderDir, "LUFSCache.json");
-defaultConfig.transcodeTempFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode", "temp");
 
-function initConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
-  config = Object.assign(config, defaultConfig);
+export let config: Config = cloneDeep(defaultConfig);
+
+function initConfig(writeConfigToFile: boolean = !isFreezeConfigFile): Config {
+  const makeConfig = computeConfigPath(cloneDeep(defaultConfig));
   if (writeConfigToFile) {
-    fs.writeFileSync(configPath, JSON.stringify(defaultConfig, null, "\t"));
+    fs.writeFileSync(configPath, JSON.stringify(makeConfig, null, "\t"));
   }
+  return makeConfig;
 }
 
 export function setConfig(newConfig: Partial<Config>, writeConfigToFile: boolean = !isFreezeConfigFile) {
   // Prevent changing some values, overwrite with old ones
   newConfig.production = config.production;
-  if (process.env.NODE_ENV === 'production' || config.production) {
+  if (nodeEnv === 'production' || config.production) {
     newConfig.auth = true;
   }
   newConfig.md5secret = config.md5secret;
@@ -172,46 +173,51 @@ export function setConfig(newConfig: Partial<Config>, writeConfigToFile: boolean
 }
 
 // Get or use default value
-function readConfig() {
-  config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+function readConfig(): Config {
+  const localConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
   for (let key in defaultConfig) {
-    if (!config.hasOwnProperty(key)) {
+    if (!localConfig.hasOwnProperty(key)) {
       if (key === 'version') {
-        config['version'] = versionWithoutVerTracking;
+        localConfig['version'] = versionWithoutVerTracking;
       } else {
-        config[key] = (defaultConfig as any)[key];
+        localConfig[key] = defaultConfig[key];
       }
     }
   }
+  return computeConfigPath(localConfig);
+};
 
+function computeConfigPath(inputConfig: Config): Config {
+  const outputConfig = cloneDeep(inputConfig);
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 
-  if (!path.isAbsolute(config.coverFolderDir)) {
-    config.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', config.coverFolderDir) : path.join(__dirname, config.coverFolderDir);
+  if (!path.isAbsolute(outputConfig.coverFolderDir)) {
+    outputConfig.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', outputConfig.coverFolderDir) : path.join(__dirname, outputConfig.coverFolderDir);
   }
-  if (!path.isAbsolute(config.databaseFolderDir)) {
-    config.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', config.databaseFolderDir) : path.join(__dirname, config.databaseFolderDir);
-  }
-
-  // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
-  if (config.coverUseDefaultPath) {
-    config.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers');
-  }
-  if (config.dbUseDefaultPath) {
-    config.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
+  if (!path.isAbsolute(outputConfig.databaseFolderDir)) {
+    outputConfig.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', outputConfig.databaseFolderDir) : path.join(__dirname, outputConfig.databaseFolderDir);
   }
 
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
-  config.lyricFolderDir = path.join(config.databaseFolderDir, "lyrics");
-  config.transcodeFolderDir = path.join(config.databaseFolderDir, "transcode");
-  config.transcodeTempFolderDir = path.join(config.databaseFolderDir, "transcode", "temp");
-  config.persistentLUFSCachePath = path.join(config.databaseFolderDir, "LUFSCache.json");
-
-  if (process.env.NODE_ENV === 'production' || config.production) {
-    config.auth = true;
-    config.production = true;
+  if (outputConfig.coverUseDefaultPath) {
+    outputConfig.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers');
   }
-};
+  if (outputConfig.dbUseDefaultPath) {
+    outputConfig.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
+  }
+
+  // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
+  outputConfig.lyricFolderDir = path.join(outputConfig.databaseFolderDir, "lyrics");
+  outputConfig.transcodeFolderDir = path.join(outputConfig.databaseFolderDir, "transcode");
+  outputConfig.transcodeTempFolderDir = path.join(outputConfig.databaseFolderDir, "transcode", "temp");
+  outputConfig.persistentLUFSCachePath = path.join(outputConfig.databaseFolderDir, "LUFSCache.json");
+
+  if (nodeEnv === 'production' || outputConfig.production) {
+    outputConfig.auth = true;
+    outputConfig.production = true;
+  }
+  return outputConfig;
+}
 
 // Migrate config
 export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
@@ -220,7 +226,7 @@ export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
   for (let key in defaultConfig) {
     if (!cfg.hasOwnProperty(key)) {
       console.log('写入设置', key);
-      cfg[key] = (defaultConfig as any)[key];
+      cfg[key] = defaultConfig[key];
       countChanged += 1;
     }
   }
@@ -236,22 +242,12 @@ export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
   }
 }
 
-class publicConfig {
-  get rewindSeekTime(): number {
-    return config.rewindSeekTime;
-  }
-  get forwardSeekTime(): number {
-    return config.forwardSeekTime;
-  }
-  export() {
-    return {
-      rewindSeekTime: this.rewindSeekTime,
-      forwardSeekTime: this.forwardSeekTime,
-    }
-  }
+export function getSharedConfig() {
+  return {
+    rewindSeekTime: config.rewindSeekTime,
+    forwardSeekTime: config.forwardSeekTime,
+  };
 }
-
-export const sharedConfigHandle = new publicConfig();
 
 // This part runs when the module is initialized
 // TODO: refactor global side effect
@@ -259,12 +255,12 @@ if (!fs.existsSync(configPath)) {
   if (!fs.existsSync(configFolderDir)) {
     try {
       fs.mkdirSync(configFolderDir, { recursive: true });
-    } catch(err: any) {
+    } catch(err) {
       console.error(` ! 在创建存放配置文件的文件夹时出错: ${err.message}`);
     }
   }
   const writeConfigToFile = !isFreezeConfigFile;
-  initConfig(writeConfigToFile);
+  config = initConfig(writeConfigToFile);
 } else {
-  readConfig();
+  config = readConfig();
 }

@@ -1,7 +1,7 @@
 const _ = require('lodash'); 
 const express = require('express');
 const router = express.Router();
-const { config, setConfig, sharedConfigHandle } = require('../config');
+const { config, setConfig, getSharedConfig } = require('../config');
 
 const filterConfig = (_config, option = 'read') => {
   const currentConfig = config;
@@ -47,7 +47,7 @@ router.get('/admin', (req, res, next) => {
 
 router.get('/shared', (req, res, next) => {
   try {
-    res.send({ sharedConfig: sharedConfigHandle.export() });
+    res.send({ sharedConfig: getSharedConfig() });
   } catch(err) {
     next(err);
   }
