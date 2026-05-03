@@ -2,8 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const pkg = (process as any).pkg;
-export const configFolderDir: string = pkg ? path.join(process.execPath, '..', 'config') : path.join(__dirname, 'config');
+const isUsePkg: boolean = !!process.pkg;
+export const configFolderDir: string = isUsePkg ? path.join(process.execPath, '..', 'config') : path.join(__dirname, 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
 const pjson = require('./package.json');
 const compareVersions = require('compare-versions');
@@ -72,7 +72,7 @@ export let config: Config = {} as Config;
 const voiceWorkDefaultPath = (): string => {
   if (process.env.IS_DOCKER) {
     return '/usr/src/kikoeru/VoiceWork';
-  } else if (pkg) {
+  } else if (isUsePkg) {
     return path.join(process.execPath, '..', 'VoiceWork');
   } else {
     return path.join(__dirname, 'VoiceWork');
@@ -90,8 +90,8 @@ const defaultConfig: Config = {
   excludeFolderGlobs: [
     "**/@eaDir/**",
   ],
-  coverFolderDir: pkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers'),
-  databaseFolderDir: pkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite'),
+  coverFolderDir: isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers'),
+  databaseFolderDir: isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite'),
   lyricFolderDir: "", // lyric folder reuse databaseFolderDir relative path, for instance: ./sqlite/lyrics
   coverUseDefaultPath: false, // Ignores coverFolderDir if set to true
   dbUseDefaultPath: true, // Ignores databaseFolderDir if set to true
@@ -181,18 +181,18 @@ const readConfig = (): void => {
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 
   if (!path.isAbsolute(config.coverFolderDir)) {
-    config.coverFolderDir = pkg ? path.join(process.execPath, '..', config.coverFolderDir) : path.join(__dirname, config.coverFolderDir);
+    config.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', config.coverFolderDir) : path.join(__dirname, config.coverFolderDir);
   }
   if (!path.isAbsolute(config.databaseFolderDir)) {
-    config.databaseFolderDir = pkg ? path.join(process.execPath, '..', config.databaseFolderDir) : path.join(__dirname, config.databaseFolderDir);
+    config.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', config.databaseFolderDir) : path.join(__dirname, config.databaseFolderDir);
   }
 
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
   if (config.coverUseDefaultPath) {
-    config.coverFolderDir = pkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers');
+    config.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers');
   }
   if (config.dbUseDefaultPath) {
-    config.databaseFolderDir = pkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
+    config.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
   }
 
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config

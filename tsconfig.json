@@ -23,6 +23,7 @@
   "include": [
     "app.ts",
     "*.js",
+    "types/**/*",
     "filesystem/**/*",
     "routes/**/*",
     "database/**/*",
