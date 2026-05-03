@@ -21,7 +21,7 @@
     "moduleResolution": "node"
   },
   "include": [
-    "app.ts",
+    "*.ts",
     "*.js",
     "types/**/*",
     "filesystem/**/*",

@@ -1,17 +1,27 @@
 #!/usr/bin/env node
 
-require('dotenv').config();
-const path = require('path');
-const express = require('express');
+import dotenv from 'dotenv'
+import path from 'path';
+import express from 'express';
 
-const compression = require('compression');
-const bodyParser = require('body-parser');
-const history = require('connect-history-api-fallback');
-const http = require('http');
-const https = require('https');
-const fs = require('fs');
+import compression from 'compression';
+import bodyParser from 'body-parser';
+import history from 'connect-history-api-fallback';
+import https from 'https';
+import fs from 'fs';
 
+import * as http from 'http';
 import { config } from './config';
+import { initSocket } from './socket';
+
+import { initApp } from './database/init';
+import api from './api';
+import { startWatcher } from './filesystem/fileWatcher';
+import { AddressInfo } from 'net';
+
+dotenv.config();
+
+const app = express();
 
 if (process.env.NODE_ENV === 'test' || process.env.CRASH_ON_UNHANDLED) {
   process.on('unhandledRejection', (reason, promise) => {
@@ -20,12 +30,6 @@ if (process.env.NODE_ENV === 'test' || process.env.CRASH_ON_UNHANDLED) {
     process.exit(1);
   });
 }
-
-const { initApp } = require('./database/init');
-const initSocket = require('./socket');
-const api = require('./api');
-const { startWatcher } = require('./filesystem/fileWatcher');
-const app = express();
 
 initApp().catch(err => {
   console.error(err);
@@ -114,7 +118,7 @@ if (config.httpsEnabled && httpsSuccess) {
 }
 
 server.on('listening', () => {
-  console.log('Express server started on port %s at %s', server.address().port, server.address().address);
+  console.log('Express server started on port %s at %s', (server.address() as AddressInfo).port, (server.address() as AddressInfo).address);
   if (config.enableFileWatcher) {
     startWatcher();
   } else {

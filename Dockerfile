@@ -36,4 +36,4 @@ ENTRYPOINT ["/sbin/tini", "--"]
 VOLUME [ "/usr/src/kikoeru/sqlite", "/usr/src/kikoeru/config", "/usr/src/kikoeru/covers"]
 
 EXPOSE 8888
-CMD [ "node", "app.js" ]
+CMD [ "node", "./dist/app.js" ]

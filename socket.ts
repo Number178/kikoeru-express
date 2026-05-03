@@ -1,10 +1,11 @@
-const path = require('path');
-const socket = require('socket.io');
-const jwtAuth = require('socketio-jwt-auth'); // 用于 JWT 验证的 socket.io 中间件
-const child_process = require('child_process'); // 子进程
-const { config } = require('./config');
+import { config } from './config';
+import path from 'path';
+import socket from 'socket.io';
+import jwtAuth from 'socketio-jwt-auth'; // 用于 JWT 验证的 socket.io 中间件
+import child_process from 'child_process'; // 子进程
+import { Server } from 'http';
 
-const initSocket = (server) => {
+export function initSocket(server: Server) {
   const io = socket(server);
   if (config.auth) {
     io.use(jwtAuth.authenticate({
@@ -113,5 +114,3 @@ const initSocket = (server) => {
     });
   });
 }
-
-module.exports = initSocket;
