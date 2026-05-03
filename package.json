@@ -36,8 +36,7 @@
   "nodemonConfig": {
     "ignore": [
       "config/*",
-      "sqlite/*",
-      "dist/*"
+      "sqlite/*"
     ],
     "delay": "2500",
     "watch": [
