@@ -11,6 +11,8 @@ const http = require('http');
 const https = require('https');
 const fs = require('fs');
 
+import { config } from './config';
+
 if (process.env.NODE_ENV === 'test' || process.env.CRASH_ON_UNHANDLED) {
   process.on('unhandledRejection', (reason, promise) => {
     console.error(new Date().toJSON(), 'Kikoeru log: Unhandled rejection at ', promise, `reason: ${reason}`);
@@ -21,7 +23,6 @@ if (process.env.NODE_ENV === 'test' || process.env.CRASH_ON_UNHANDLED) {
 
 const { initApp } = require('./database/init');
 const initSocket = require('./socket');
-const { config } = require('./config');
 const api = require('./api');
 const { startWatcher } = require('./filesystem/fileWatcher');
 const app = express();
@@ -99,7 +100,8 @@ if (config.httpsEnabled) {
   initSocket(httpsServer);
 }
 
-const listenPort: number = process.env.PORT || config.listenPort || 6789;
+
+const listenPort: number = parseInt(process.env.PORT) || config.listenPort || 6789;
 const localOnly: boolean = config.blockRemoteConnection;
 
 if (localOnly) {
