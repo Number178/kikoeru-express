@@ -2,7 +2,8 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const isUsePkg: boolean = !!process.pkg;
+const isUsePkg: boolean = Boolean(process.pkg);
+const isFreezeConfigFile: boolean = Boolean(process.env.FREEZE_CONFIG_FILE);
 export const configFolderDir: string = isUsePkg ? path.join(process.execPath, '..', 'config') : path.join(__dirname, 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
 const pjson = require('./package.json');
@@ -13,6 +14,11 @@ const versionWithoutVerTracking = '0.4.1';
 // Before the following version, db path is using the absolute path in databaseFolderDir of config.json
 const versionDbRelativePath = '0.5.8';
 
+interface RootFolder {
+  name: string;
+  path: string;
+}
+
 interface Config {
   version: string;
   production: boolean;
@@ -20,7 +26,7 @@ interface Config {
   checkUpdate: boolean;
   checkBetaUpdate: boolean;
   maxParallelism: number;
-  rootFolders: Array<{ name: string; path: string }>;
+  rootFolders: RootFolder[];
   excludeFolderGlobs: string[];
   coverFolderDir: string;
   databaseFolderDir: string;
@@ -69,7 +75,7 @@ interface Config {
 
 export let config: Config = {} as Config;
 
-const voiceWorkDefaultPath = (): string => {
+function voiceWorkDefaultPath(): string {
   if (process.env.IS_DOCKER) {
     return '/usr/src/kikoeru/VoiceWork';
   } else if (isUsePkg) {
@@ -142,21 +148,21 @@ defaultConfig.transcodeFolderDir = path.join(defaultConfig.databaseFolderDir, "t
 defaultConfig.persistentLUFSCachePath = path.join(defaultConfig.databaseFolderDir, "LUFSCache.json");
 defaultConfig.transcodeTempFolderDir = path.join(defaultConfig.databaseFolderDir, "transcode", "temp");
 
-const initConfig = (writeConfigToFile: boolean = !process.env.FREEZE_CONFIG_FILE): void => {
+function initConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
   config = Object.assign(config, defaultConfig);
   if (writeConfigToFile) {
     fs.writeFileSync(configPath, JSON.stringify(defaultConfig, null, "\t"));
   }
 }
 
-export const setConfig = (newConfig: Partial<Config>, writeConfigToFile: boolean = !process.env.FREEZE_CONFIG_FILE): void => {
+export function setConfig(newConfig: Partial<Config>, writeConfigToFile: boolean = !isFreezeConfigFile) {
   // Prevent changing some values, overwrite with old ones
-  (newConfig as any).production = config.production;
+  newConfig.production = config.production;
   if (process.env.NODE_ENV === 'production' || config.production) {
-    (newConfig as any).auth = true;
+    newConfig.auth = true;
   }
-  (newConfig as any).md5secret = config.md5secret;
-  (newConfig as any).jwtsecret = config.jwtsecret;
+  newConfig.md5secret = config.md5secret;
+  newConfig.jwtsecret = config.jwtsecret;
 
   // Merge config
   config = Object.assign(config, newConfig);
@@ -166,7 +172,7 @@ export const setConfig = (newConfig: Partial<Config>, writeConfigToFile: boolean
 }
 
 // Get or use default value
-const readConfig = (): void => {
+function readConfig() {
   config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
   for (let key in defaultConfig) {
     if (!config.hasOwnProperty(key)) {
@@ -208,7 +214,7 @@ const readConfig = (): void => {
 };
 
 // Migrate config
-export const updateConfig = (writeConfigToFile: boolean = !process.env.FREEZE_CONFIG_FILE): void => {
+export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
   let cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
   let countChanged = 0;
   for (let key in defaultConfig) {
@@ -257,7 +263,7 @@ if (!fs.existsSync(configPath)) {
       console.error(` ! 在创建存放配置文件的文件夹时出错: ${err.message}`);
     }
   }
-  const writeConfigToFile = !process.env.FREEZE_CONFIG_FILE;
+  const writeConfigToFile = !isFreezeConfigFile;
   initConfig(writeConfigToFile);
 } else {
   readConfig();
