@@ -18,7 +18,6 @@ const idSplitter: number = 1e12;
 
 
 function getIdType(id: number | string): string | number {
-  console.log("call getIdType", id);
   const t: string = typeof id;
   switch (t) {
     case "string":

@@ -47,8 +47,9 @@
     "start": "node --trace-warnings dist/app.js",
     "dev": "nodemon --trace-warnings dist/app.js",
     "scan": "node --trace-warnings dist/filesystem/scanner.js",
-    "build": "tsc",
-    "build:watch": "tsc --watch",
+    "build": "tsc && npm run copy-assets",
+    "build:watch": "npm run copy-assets && tsc --watch",
+    "copy-assets": "cp -r static dist/",
     "test": "cross-env eslint . && cross-env NODE_ENV=test mocha test/"
   },
   "author": "Watanuki-Kimihiro",
