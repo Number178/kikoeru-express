@@ -2,7 +2,7 @@ const cheerio = require('cheerio'); // 解析器
 
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
-const { idNumberToCode } = require('../../filesystem/idConverter');
+const { idNumberToCode } = require('../filesystem/idConverter');
 
 // 修复之前抓取hvdb数据的bug，之前声优名字只能抓到最后一个单字而不是完整的名字，这里修复
 function scrapeHvdbHtml(data) {

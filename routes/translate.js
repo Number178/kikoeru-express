@@ -6,7 +6,7 @@ const router = express.Router();
 const { query, param, body } = require('express-validator');
 const db = require('../database/db');
 const { config } = require('../src/config');
-const { getTrackList } = require('../filesystem/utils');
+const { getTrackList } = require('../src/filesystem/utils');
 const { isValidRequest } = require('./utils/validate');
 const { AILyricTaskStatus } = require('../src/common.js');
 

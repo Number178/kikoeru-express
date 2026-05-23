@@ -6,7 +6,7 @@ const { param, body } = require('express-validator');
 const db = require('../database/db');
 const { config } = require('../src/config');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, ensureIsJsonObject } = require('../filesystem/utils');
+const { scrapeWorkMemo, ensureIsJsonObject } = require('../src/filesystem/utils');
 
 // 获取作品的绝对路径
 async function getWorkPath(workId) {

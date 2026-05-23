@@ -6,14 +6,14 @@ const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');
 const jschardet = require('jschardet');
-const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } = require('../filesystem/utils');
+const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } = require('../src/filesystem/utils');
 const { joinFragments } = require('./utils/url')
 const { isValidRequest } = require('./utils/validate')
 const jimp = require("jimp")
 const iconv = require('iconv-lite');
-const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
+const { parseLrc, parseSrtOrVtt } = require('../src/filesystem/lyricParser');
 const { AILyricTaskStatus } = require('../src/common');
-const audioProcessor = require('../filesystem/audioProcessor');
+const audioProcessor = require('../src/filesystem/audioProcessor');
 const { PersistentCache } = require('../utils/PersistentCache');
 const { heavyTaskQueue, lightTaskQueue } = require('../utils/TaskQueue');
 

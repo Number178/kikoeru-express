@@ -2,7 +2,7 @@ const cheerio = require('cheerio'); // 解析器
 
 const axios = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
-const { idNumberToCode, getIdDigit, getIDTypeString } = require('../../filesystem/idConverter');
+const { idNumberToCode, getIdDigit, getIDTypeString } = require('../filesystem/idConverter');
 
 let asmrOneApiUrl = '';
 

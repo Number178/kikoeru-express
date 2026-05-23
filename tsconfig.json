@@ -24,7 +24,6 @@
     "*.ts",
     "*.js",
     "types/**/*",
-    "filesystem/**/*",
     "routes/**/*",
     "database/**/*",
     "auth/**/*",

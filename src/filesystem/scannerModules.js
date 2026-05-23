@@ -2,18 +2,18 @@ const fs = require('fs');
 const path = require('path');
 const LimitPromise = require('limit-promise'); // 限制并发数量
 
-const axios = require('../src/scraper/axios.js'); // 数据请求
-const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../src/scraper/dlsite.js');
-const { scrapeWorkMetadataFromAsmrOne } = require('../src/scraper/asmrOne.js');
-const db = require('../database/db');
-const { createSchema } = require('../database/schema');
-const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils');
-const { md5 } = require('../auth/utils');
-const { nameToUUID } = require('../src/scraper/utils.js');
+const axios = require('../scraper/axios.js'); // 数据请求
+const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite.js');
+const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne.js');
+const db = require('../../database/db.js');
+const { createSchema } = require('../../database/schema.js');
+const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils.js');
+const { md5 } = require('../../auth/utils.js');
+const { nameToUUID } = require('../scraper/utils.js');
 
-const { config } = require('../src/config.js');
-const { updateLock } = require('../src/upgrade.js');
-const idConverter = require('./idConverter');
+const { config } = require('../config.js');
+const { updateLock } = require('../upgrade.js');
+const idConverter = require('./idConverter.js');
 const isCustomCode = idConverter.isCustomCode;
 
 // kikoeru-meta api 抓取

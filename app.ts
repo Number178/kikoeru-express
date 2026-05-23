@@ -16,7 +16,7 @@ import { initSocket } from './src/socket';
 
 import { initApp } from './database/init';
 import api from './src/api';
-import { startWatcher } from './filesystem/fileWatcher';
+import { startWatcher } from './src/filesystem/fileWatcher';
 import { AddressInfo } from 'net';
 
 dotenv.config();
