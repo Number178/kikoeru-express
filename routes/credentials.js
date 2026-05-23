@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { check, validationResult } = require('express-validator'); // 后端校验
-const { md5 } = require('../auth/utils');
+const { md5 } = require('../src/auth/utils');
 const { config} = require('../src/config');
 const db = require('../database/db');
 

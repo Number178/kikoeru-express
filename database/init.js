@@ -1,5 +1,5 @@
 const fs = require('fs');
-const { md5 } = require('../auth/utils');
+const { md5 } = require('../src/auth/utils');
 const knexMigrate = require('./knex-migrate');
 const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
 const pjson = require('../package.json');

@@ -8,7 +8,7 @@ const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne.js');
 const db = require('../../database/db.js');
 const { createSchema } = require('../../database/schema.js');
 const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils.js');
-const { md5 } = require('../../auth/utils.js');
+const { md5 } = require('../auth/utils.js');
 const { nameToUUID } = require('../scraper/utils.js');
 
 const { config } = require('../config.js');

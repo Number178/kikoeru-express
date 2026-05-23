@@ -1,7 +1,7 @@
 const jwt = require('jsonwebtoken');
 const md5 = require('md5');
 
-const { config } = require('../src/config');
+const { config } = require('../config');
 
 const issuer = 'http://kikoeru'
 const audience = 'http://kikoeru/api'

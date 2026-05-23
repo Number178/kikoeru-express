@@ -23,10 +23,8 @@
   "include": [
     "*.ts",
     "*.js",
-    "types/**/*",
     "routes/**/*",
     "database/**/*",
-    "auth/**/*",
     "src/**/*"
   ],
   "exclude": [
