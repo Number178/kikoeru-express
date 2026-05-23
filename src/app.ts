@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import dotenv from 'dotenv'
+import dotenv from 'dotenv';
 import path from 'path';
+import { Url } from 'url';
 import express from 'express';
 
 import compression from 'compression';
@@ -18,6 +19,8 @@ import { initApp } from './database/init';
 import api from './api';
 import { startWatcher } from './filesystem/fileWatcher';
 import { AddressInfo } from 'net';
+
+import serveIndex from 'serve-index';
 
 dotenv.config();
 
@@ -48,15 +51,15 @@ app.use(bodyParser.urlencoded({ extended: true }));
 app.use(bodyParser.json({ limit: "5mb" }));
 
 if (process.env.NODE_ENV === 'development') {
-  app.use('/media/stream/VoiceWork', express.static('VoiceWork'), require('serve-index')('VoiceWork', { 'icons': true }));
-  app.use('/media/download/VoiceWork', express.static('VoiceWork'), require('serve-index')('VoiceWork', { 'icons': true }));
+  app.use('/media/stream/VoiceWork', express.static('VoiceWork'), serveIndex('VoiceWork', { 'icons': true }));
+  app.use('/media/download/VoiceWork', express.static('VoiceWork'), serveIndex('VoiceWork', { 'icons': true }));
 }
 
 app.use(history({
   rewrites: [
     {
       from: /^\/api\/.*$/,
-      to: (context: any) => context.parsedUrl.path
+      to: (context: { parsedUrl: Url }) => context.parsedUrl.path
     }
   ]
 }));
@@ -65,7 +68,7 @@ api(app);
 
 app.use(express.static(path.join(__dirname, './public')));
 
-app.use((err: any, req: any, res: any, next: any) => {
+app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response) => {
   if (err.name === 'UnauthorizedError') {
     res.set("WWW-Authenticate", "Bearer realm=\"Authorization Required\"");
     res.status(401).send({ error: err.message });

@@ -1,3 +1,4 @@
+import globals from "globals"; // 需要安装: npm install globals -D
 import eslint from '@eslint/js';
 import tseslint from '@typescript-eslint/eslint-plugin';
 import tsparser from '@typescript-eslint/parser';
@@ -19,6 +20,9 @@ export default [
       parserOptions: {
         ecmaVersion: 2021,
         sourceType: 'module',
+      },
+      globals: {
+        ...globals.node,
       },
     },
     plugins: {
