@@ -13,10 +13,10 @@ chai.use(require('chai-string'));
 const { unlink } = require('fs');
 const { join } = require('path');
 
-const db = require('../database/db').knex;
+const db = require('../../database/db').knex;
 
-const knexMigrate = require('../database/knex-migrate');
-const { dbVersion } = require('../database/schema');
+const knexMigrate = require('../../database/knex-migrate');
+const { dbVersion } = require('../../database/schema');
 
 describe('Database', function() {
   before('Spin up v0.3.0 database schema', async function() {

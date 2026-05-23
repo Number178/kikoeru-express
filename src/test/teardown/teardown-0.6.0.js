@@ -1,4 +1,4 @@
-const { knex } = require('../../database/db');
+const { knex } = require('../../../database/db');
 
 const dropDatabase = async () => {
  await knex.schema.raw('DROP TABLE IF EXISTS knex_migrations');

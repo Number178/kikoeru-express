@@ -3,7 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const axios = require('../../scraper/axios.js'); // 数据请求
+const axios = require('../../src/scraper/axios.js'); // 数据请求
 const { EventEmitter } = require('events');
 const { CancelToken } = require('axios');
 

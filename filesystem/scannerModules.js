@@ -2,14 +2,14 @@ const fs = require('fs');
 const path = require('path');
 const LimitPromise = require('limit-promise'); // 限制并发数量
 
-const axios = require('../scraper/axios.js'); // 数据请求
-const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
-const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
+const axios = require('../src/scraper/axios.js'); // 数据请求
+const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../src/scraper/dlsite.js');
+const { scrapeWorkMetadataFromAsmrOne } = require('../src/scraper/asmrOne.js');
 const db = require('../database/db');
 const { createSchema } = require('../database/schema');
 const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils');
 const { md5 } = require('../auth/utils');
-const { nameToUUID } = require('../scraper/utils');
+const { nameToUUID } = require('../src/scraper/utils.js');
 
 const { config } = require('../src/config.js');
 const { updateLock } = require('../src/upgrade.js');

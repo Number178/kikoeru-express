@@ -3,10 +3,10 @@ const path = require('path');
 const { config } = require('../src/config');
 const { AILyricTaskStatus } = require('../src/common');
 const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } = require('../filesystem/idConverter');
-const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
+const { dlsite_tag_uncensored_lut } = require('../src/scraper/dlsite_tag_uncensored_lut');
 const { ensureIsJsonObject } = require('../filesystem/utils');
 const { dbSqlImpl } = require('../database/knexfile');
-const { nameToUUID } = require('../scraper/utils');
+const { nameToUUID } = require('../src/scraper/utils');
 
 
 function mysqlCheckTableExists(connection, tableName) {

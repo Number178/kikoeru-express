@@ -1,5 +1,5 @@
 // 用于测试音频处理函数耗时的工具脚本，大部分为ai生成，目前只用于测试lufs计算函数，后期可用于测试其他功能
-const audioProcessor = require('../filesystem/audioProcessor');
+const audioProcessor = require('../../filesystem/audioProcessor');
 
 // 测试结果存储
 const testResults = [];

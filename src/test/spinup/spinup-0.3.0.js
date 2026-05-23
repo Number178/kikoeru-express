@@ -1,4 +1,4 @@
-const { knex } = require('../../database/db');
+const { knex } = require('../../../database/db');
 
 const createOldSchema = () => knex.schema
   .createTable('t_circle', (table) => {
@@ -30,9 +30,8 @@ const createOldSchema = () => knex.schema
     table.string('name').notNullable(); // VARCHAR 类型 [标签名称]
   })
   .createTable('t_va', (table) => {
-    table.string('id'); // UUID v5, 基于name生成的固定值
+    table.increments(); // id自增列(INTEGER 类型)，会被用作主键 [声优id]
     table.string('name').notNullable(); // VARCHAR 类型 [声优名称]
-    table.primary('id');
   })
   .createTable('r_tag_work', (table) => {
     table.integer('tag_id');
@@ -42,28 +41,25 @@ const createOldSchema = () => knex.schema
     table.primary(['tag_id', 'work_id']); // PRIMARY KEYprimary 主键
   })
   .createTable('r_va_work', (table) => {
-    table.string('va_id');
+    table.integer('va_id');
     table.integer('work_id');
-    table.foreign('va_id').references('id').inTable('t_va').onUpdate('CASCADE').onDelete('CASCADE'); // FOREIGN KEY 外键
-    table.foreign('work_id').references('id').inTable('t_work').onUpdate('CASCADE').onDelete('CASCADE'); // FOREIGN KEY 外键
+    table.foreign('va_id').references('id').inTable('t_va'); // FOREIGN KEY 外键
+    table.foreign('work_id').references('id').inTable('t_work'); // FOREIGN KEY 外键
     table.primary(['va_id', 'work_id']); // PRIMARY KEYprimary 主键
   })
   .createTable('t_user', (table) => {
     table.string('name').notNullable();
     table.string('password').notNullable();
-    table.string('group').notNullable(); // USER ADMIN guest
+    table.string('group').notNullable(); // USER ADMIN GAUST
     table.primary(['name']); // PRIMARY KEYprimary 主键
   })
-  .createTable('t_review', (table) => {
+  .createTable('t_favorite', (table) => {
     table.string('user_name').notNullable();
-    table.string('work_id').notNullable();
-    table.integer('rating'); // 用户评分1-5
-    table.string('review_text'); // 用户评价文字
-    table.timestamps(true, true); // 时间戳created_at, updated_at
-    table.string('progress'); // ['marked', 'listening', 'listened', 'postponed', null]
-    table.foreign('user_name').references('name').inTable('t_user').onDelete('CASCADE'); // FOREIGN KEY 
-    table.foreign('work_id').references('id').inTable('t_work').onDelete('CASCADE'); // FOREIGN KEY 
-    table.primary(['user_name', 'work_id']); // PRIMARY KEY
+    table.string('name').notNullable();
+    table.text('works').notNullable(); // TEXT 类型 [评价分布明细]
+    table.foreign('user_name').references('name').inTable('t_user'); // FOREIGN KEY 外键
+    table.primary(['user_name', 'name']); // PRIMARY KEYprimary 主键
   })
 
   module.exports = { createOldSchema };
+  

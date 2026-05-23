@@ -27,7 +27,6 @@
     "filesystem/**/*",
     "routes/**/*",
     "database/**/*",
-    "scraper/**/*",
     "auth/**/*",
     "utils/**/*",
     "src/**/*"
@@ -35,7 +34,7 @@
   "exclude": [
     "node_modules",
     "dist",
-    "test",
+    "src/test",
     "scripts/**/*",
     "**/*.test.js"
   ]
