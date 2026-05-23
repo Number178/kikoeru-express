@@ -1,4 +1,14 @@
+interface TaskEntry<T> {
+  task: () => Promise<T>;
+  resolve: (value: T) => void;
+  reject: (error?: Error) => void;
+}
+
 class TaskQueue {
+  queue: TaskEntry<unknown>[];
+  running: boolean;
+  addedTaskCount: number;
+
   constructor() {
     this.queue = [];
     this.running = false;
@@ -10,10 +20,10 @@ class TaskQueue {
    * @param {Function} task 一个返回Promise的函数
    * @returns {Promise} 返回任务执行的结果
    */
-  async add(task) {
+  async add<T>(task: () => Promise<T>) {
     this.addedTaskCount++;
     console.log("add task to queue, count: ", this.addedTaskCount);
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       // 将任务和其resolve/reject函数一起加入队列
       this.queue.push({ task, resolve, reject });
       
@@ -79,8 +89,6 @@ class TaskQueue {
 }
 
 // 导出一个单例实例
-module.exports = {
-  heavyTaskQueue: new TaskQueue(), // 给一些非常耗时的任务
-  lightTaskQueue: new TaskQueue(), // 较轻量级的任务，有些任务虽然不那么耗时，但是也不想让他们堆在一起立即执行，也不要放到heavyTaskQueue里等待太长时间
-  scanTaskQueue: new TaskQueue(), // 给一些扫描相关的任务，比如扫描文件夹，扫描文件等
-};
+export const heavyTaskQueue = new TaskQueue(); // 给一些非常耗时的任务
+export const lightTaskQueue = new TaskQueue(); // 较轻量级的任务，有些任务虽然不那么耗时，但是也不想让他们堆在一起立即执行，也不要放到heavyTaskQueue里等待太长时间
+export const scanTaskQueue = new TaskQueue(); // 给一些扫描相关的任务，比如扫描文件夹，扫描文件等
