@@ -65,6 +65,7 @@
     "@parcel/watcher-win32-x64": "^2.5.6"
   },
   "dependencies": {
+    "@eslint/js": "^10.0.1",
     "@parcel/watcher": "^2.5.6",
     "@playwright/test": "^1.58.2",
     "@types/lodash-es": "^4.17.12",
@@ -112,6 +113,7 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^20.11.0",
+    "@typescript-eslint/eslint-plugin": "^8.59.4",
     "chai": "^4.3.4",
     "chai-string": "^1.5.0",
     "cross-env": "^7.0.3",
