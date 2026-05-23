@@ -1,5 +1,5 @@
 const strftime  = require('./strftime')
-const { ensureIsJsonObject } = require('../../src/filesystem/utils');
+const { ensureIsJsonObject } = require('../../filesystem/utils');
 
 // 数据库查询的 va/tag/related_work数据，并没有使用数据库sql的json_object聚合函数聚合id和name，
 // 因为sql的json_object效率太差，因此将这部分实现放到js代码中实现，

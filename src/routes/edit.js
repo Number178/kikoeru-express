@@ -2,13 +2,13 @@ const express = require('express');
 const { param } = require('express-validator');
 const router = express.Router();
 const { isValidRequest } = require('./utils/validate');
-const { customWorkMetadata } = require('../database/db');
+const { customWorkMetadata } = require('../../database/db');
 const os = require('os');
 const fs = require('fs');
 
 const multer  = require('multer');
-const { idNumberToCode } = require('../src/filesystem/idConverter');
-const { getCoverPath } = require('../src/filesystem/utils');
+const { idNumberToCode } = require('../filesystem/idConverter');
+const { getCoverPath } = require('../filesystem/utils');
 const upload = multer({ dest: os.tmpdir() });
 
 router.post('/work/:id',

@@ -4,11 +4,11 @@ const crypto = require('crypto')
 const express = require('express');
 const router = express.Router();
 const { query, param, body } = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../src/config');
-const { getTrackList } = require('../src/filesystem/utils');
+const db = require('../../database/db');
+const { config } = require('../config');
+const { getTrackList } = require('../filesystem/utils');
 const { isValidRequest } = require('./utils/validate');
-const { AILyricTaskStatus } = require('../src/common.js');
+const { AILyricTaskStatus } = require('../common.js');
 
 const PAGE_SIZE = config.pageSize || 12;
 

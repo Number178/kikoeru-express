@@ -1,9 +1,9 @@
 const express = require('express');
 const router = express.Router();
-const { config } = require('../src/config');
-const { updateLock } = require('../src/upgrade');
+const { config } = require('../config');
+const { updateLock } = require('../upgrade');
 const axios = require('axios');
-const pjson = require('../package.json');
+const pjson = require('../../package.json');
 const compareVersions = require('compare-versions');
 
 // Last connection time to GitHub

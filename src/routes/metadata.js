@@ -2,12 +2,12 @@ const path = require('path');
 const express = require('express');
 const router = express.Router();
 const { param, query} = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../src/config');
+const db = require('../../database/db');
+const { config } = require('../config');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag } = require('../src/filesystem/utils');
-const { idNumberToCode, codeToIdNumber } = require('../src/filesystem/idConverter');
+const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag } = require('../filesystem/utils');
+const { idNumberToCode, codeToIdNumber } = require('../filesystem/idConverter');
 
 const PAGE_SIZE = config.pageSize || 12;
 

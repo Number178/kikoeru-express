@@ -2,10 +2,10 @@ const express = require('express');
 const { check, validationResult } = require('express-validator'); // 后端校验
 const expressJwt = require('express-jwt'); // 把 JWT 的 payload 部分赋值于 req.user
 
-const { signToken, md5 } = require('../src/auth/utils');
-const db = require('../database/db');
+const { signToken, md5 } = require('../auth/utils');
+const db = require('../../database/db');
 
-const { config } = require('../src/config');
+const { config } = require('../config');
 
 const router = express.Router();
 

@@ -3,10 +3,10 @@ const fs = require('fs').promises;
 const express = require('express');
 const router = express.Router();
 const { param, body } = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../src/config');
+const db = require('../../database/db');
+const { config } = require('../config');
 const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, ensureIsJsonObject } = require('../src/filesystem/utils');
+const { scrapeWorkMemo, ensureIsJsonObject } = require('../filesystem/utils');
 
 // 获取作品的绝对路径
 async function getWorkPath(workId) {
