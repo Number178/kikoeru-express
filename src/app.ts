@@ -11,12 +11,12 @@ import https from 'https';
 import fs from 'fs';
 
 import * as http from 'http';
-import { config } from './src/config';
-import { initSocket } from './src/socket';
+import { config } from './config';
+import { initSocket } from './socket';
 
-import { initApp } from './src/database/init';
-import api from './src/api';
-import { startWatcher } from './src/filesystem/fileWatcher';
+import { initApp } from './database/init';
+import api from './api';
+import { startWatcher } from './filesystem/fileWatcher';
 import { AddressInfo } from 'net';
 
 dotenv.config();

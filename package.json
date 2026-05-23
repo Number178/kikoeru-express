@@ -14,7 +14,7 @@
     "node": ">=18.0.0"
   },
   "bin": {
-    "kikoeru-express": "dist/app.js"
+    "kikoeru-express": "dist/src/app.js"
   },
   "pkg": {
     "scripts": [
@@ -44,8 +44,8 @@
     ]
   },
   "scripts": {
-    "start": "node --trace-warnings dist/app.js",
-    "dev": "nodemon --trace-warnings dist/app.js",
+    "start": "node --trace-warnings dist/src/app.js",
+    "dev": "nodemon --trace-warnings dist/src/app.js",
     "scan": "node --trace-warnings dist/filesystem/scanner.js",
     "build": "tsc && npm run copy-assets",
     "build:watch": "npm run copy-assets && tsc --watch",
