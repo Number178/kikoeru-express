@@ -22,8 +22,6 @@
   },
   "include": [
     "*.ts",
-    "*.js",
-    "database/**/*",
     "src/**/*"
   ],
   "exclude": [

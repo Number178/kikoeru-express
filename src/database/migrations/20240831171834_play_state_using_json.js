@@ -1,4 +1,4 @@
-const { dbSqlImpl } = require('../../database/knexfile');
+const { dbSqlImpl } = require('../knexfile');
 
 // this migration will only affect on sqlite,
 // the migrations in the future will affect both mysql and sqlite

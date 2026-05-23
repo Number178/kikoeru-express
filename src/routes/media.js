@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { config } = require('../config');
-const db = require('../../database/db');
+const db = require('../database/db');
 const { param } = require('express-validator');
 const fs = require('fs');
 const path = require('path');

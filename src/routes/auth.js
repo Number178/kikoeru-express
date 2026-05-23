@@ -3,7 +3,7 @@ const { check, validationResult } = require('express-validator'); // 后端校�
 const expressJwt = require('express-jwt'); // 把 JWT 的 payload 部分赋值于 req.user
 
 const { signToken, md5 } = require('../auth/utils');
-const db = require('../../database/db');
+const db = require('../database/db');
 
 const { config } = require('../config');
 

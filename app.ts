@@ -14,7 +14,7 @@ import * as http from 'http';
 import { config } from './src/config';
 import { initSocket } from './src/socket';
 
-import { initApp } from './database/init';
+import { initApp } from './src/database/init';
 import api from './src/api';
 import { startWatcher } from './src/filesystem/fileWatcher';
 import { AddressInfo } from 'net';

@@ -3,7 +3,7 @@ const router = express.Router();
 const { check, validationResult } = require('express-validator'); // 后端校验
 const { md5 } = require('../auth/utils');
 const { config} = require('../config');
-const db = require('../../database/db');
+const db = require('../database/db');
 
 
 // 创建一个新用户 (只有 admin 账号拥有权限)

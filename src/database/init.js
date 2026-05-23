@@ -1,11 +1,11 @@
 const fs = require('fs');
-const { md5 } = require('../src/auth/utils');
+const { md5 } = require('../auth/utils');
 const knexMigrate = require('./knex-migrate');
 const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
-const pjson = require('../package.json');
+const pjson = require('../../package.json');
 const compareVersions = require('compare-versions');
-const { config, updateConfig } = require('../src/config');
-const { applyFix } = require('../src/upgrade');
+const { config, updateConfig } = require('../config');
+const { applyFix } = require('../upgrade');
 const { createSchema } = require('./schema');
 
 // return false if mkdir failed

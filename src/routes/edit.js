@@ -2,7 +2,7 @@ const express = require('express');
 const { param } = require('express-validator');
 const router = express.Router();
 const { isValidRequest } = require('./utils/validate');
-const { customWorkMetadata } = require('../../database/db');
+const { customWorkMetadata } = require('../database/db');
 const os = require('os');
 const fs = require('fs');
 
