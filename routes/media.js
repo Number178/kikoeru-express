@@ -14,8 +14,8 @@ const iconv = require('iconv-lite');
 const { parseLrc, parseSrtOrVtt } = require('../src/filesystem/lyricParser');
 const { AILyricTaskStatus } = require('../src/common');
 const audioProcessor = require('../src/filesystem/audioProcessor');
-const { PersistentCache } = require('../utils/PersistentCache');
-const { heavyTaskQueue, lightTaskQueue } = require('../utils/TaskQueue');
+const { PersistentCache } = require('../src/utils/PersistentCache');
+const { heavyTaskQueue, lightTaskQueue } = require('../src/utils/TaskQueue');
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码

@@ -27,7 +27,6 @@
     "routes/**/*",
     "database/**/*",
     "auth/**/*",
-    "utils/**/*",
     "src/**/*"
   ],
   "exclude": [

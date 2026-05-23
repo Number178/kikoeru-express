@@ -5,7 +5,7 @@ const { config } = require('../config');
 const db = require('../../database/db');
 const idConverter = require('./idConverter');
 const { processFolder } = require('./scannerModules');
-const { scanTaskQueue } = require('../../utils/TaskQueue');
+const { scanTaskQueue } = require('../utils/TaskQueue');
 const { tryMatchWorkCodeFromTopPath, getWorkActualPath } = require('./utils');
 
 const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
