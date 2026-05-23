@@ -8,7 +8,7 @@ const db = require('../database/db');
 const { config } = require('../config');
 const { getTrackList } = require('../filesystem/utils');
 const { isValidRequest } = require('./utils/validate');
-const { AILyricTaskStatus } = require('../common.js');
+const { AILyricTaskStatus } = require('../src/common.js');
 
 const PAGE_SIZE = config.pageSize || 12;
 

@@ -12,10 +12,10 @@ import fs from 'fs';
 
 import * as http from 'http';
 import { config } from './config';
-import { initSocket } from './socket';
+import { initSocket } from './src/socket';
 
 import { initApp } from './database/init';
-import api from './api';
+import api from './src/api';
 import { startWatcher } from './filesystem/fileWatcher';
 import { AddressInfo } from 'net';
 

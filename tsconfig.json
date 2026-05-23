@@ -29,7 +29,8 @@
     "database/**/*",
     "scraper/**/*",
     "auth/**/*",
-    "utils/**/*"
+    "utils/**/*",
+    "src/**/*"
   ],
   "exclude": [
     "node_modules",
