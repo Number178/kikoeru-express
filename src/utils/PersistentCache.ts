@@ -1,8 +1,15 @@
-const fs = require('fs');
-const path = require('path');
+import fs from 'fs';
+import path from 'path';
 
-class PersistentCache {
-  constructor(cacheFile, maxSize = 100) {
+export class PersistentCache {
+  maxSize: number;
+  cacheFile: string;
+  persistScheduled: boolean;
+  lastPersistTime: number;
+  debounceInterval: number;
+  cache: Map<string, object>;
+
+  constructor(cacheFile: string, maxSize = 100) {
     // 配置
     this.maxSize = maxSize;
     this.cacheFile = cacheFile;
@@ -32,12 +39,12 @@ class PersistentCache {
   load() {
     try {
       const data = fs.readFileSync(this.cacheFile, 'utf8');
-      const cachedEntries = JSON.parse(data);
+      const cachedEntries = JSON.parse(data) as Record<string, { loudnorm?: number, peakLevels?: number[] }>;
       
       // 加载时根据配置大小截取最近的数据
       const entries = Array.from(Object.entries(cachedEntries))
         .slice(0, this.maxSize)
-        .filter(([filePath, data]) => {
+        .filter(([_filePath, data]) => {
           // 检查数据完整性，可以用于后续往这里面添加新数据字段
           if (!data.loudnorm) return false;
           if (!data.peakLevels) return false;
@@ -147,8 +154,4 @@ class PersistentCache {
   size() {
     return this.cache.size;
   }
-}
-
-module.exports = {
-    PersistentCache,
 }

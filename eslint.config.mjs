@@ -36,6 +36,13 @@ export default [
       '@typescript-eslint/no-var-requires': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
       '@typescript-eslint/no-explicit-any': 'error',
+
+      // 忽略以下划线开头的未使用变量
+      "@typescript-eslint/no-unused-vars": ["error", {
+        "argsIgnorePattern": "^_",      // 函数参数以下划线开头不报错
+        "varsIgnorePattern": "^_",      // 变量声明以下划线开头不报错
+        "caughtErrorsIgnorePattern": "^_" // catch 的错误参数不报错
+      }]
     },
   },
 
