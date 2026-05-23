@@ -7,6 +7,7 @@
     "type": "git",
     "url": "git@github.com:kikoeru-project/kikoeru-express.git"
   },
+  "type": "module",
   "keywords": [
     "kikoeru"
   ],
@@ -50,7 +51,10 @@
     "build": "tsc && npm run copy-assets",
     "build:watch": "npm run copy-assets && tsc --watch",
     "copy-assets": "cp -r static dist/",
-    "test": "cross-env eslint . && cross-env NODE_ENV=test mocha test/"
+    "lint": "eslint src --ext .js,.ts",
+    "lint:fix": "eslint src --ext .js,.ts --fix",
+    "type-check": "tsc --noEmit",
+    "test": "npm run lint && cross-env NODE_ENV=test mocha test/"
   },
   "author": "Watanuki-Kimihiro",
   "contributors": [
@@ -113,7 +117,7 @@
     "chai": "^4.3.4",
     "chai-string": "^1.5.0",
     "cross-env": "^7.0.3",
-    "eslint": "^7.25.0",
+    "eslint": "^10.4.0",
     "eslint-plugin-node": "^11.1.0",
     "mocha": "^8.3.2",
     "nodemon": "^2.0.20",
