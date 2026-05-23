@@ -1,7 +1,7 @@
 import routes from '../routes';
 import expressJwt from 'express-jwt'; // 把 JWT 的 payload 部分赋值于 req.user
 
-import { config } from '../config';
+import { config } from './config';
 import { issuer, audience } from '../auth/utils';
 
 /**

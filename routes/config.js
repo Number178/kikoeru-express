@@ -1,7 +1,7 @@
 const _ = require('lodash'); 
 const express = require('express');
 const router = express.Router();
-const { config, setConfig, getSharedConfig } = require('../config');
+const { config, setConfig, getSharedConfig } = require('../src/config');
 
 const filterConfig = (_config, option = 'read') => {
   const currentConfig = config;

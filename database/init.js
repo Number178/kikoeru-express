@@ -4,8 +4,8 @@ const knexMigrate = require('./knex-migrate');
 const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
 const pjson = require('../package.json');
 const compareVersions = require('compare-versions');
-const { config, updateConfig } = require('../config');
-const { applyFix } = require('../upgrade');
+const { config, updateConfig } = require('../src/config');
+const { applyFix } = require('../src/upgrade');
 const { createSchema } = require('./schema');
 
 // return false if mkdir failed
@@ -92,7 +92,7 @@ const initApp = async () => {
     try {
       await skipMigrations()
     } catch (err) {
-      console.error(` ! 在构建数据库结构过程中出错: ${err.message}`);
+      console.error(` ! 在构建数据库结构过程中出错: ${err.message}`, err.stack);
       process.exit(1);
     }
     if (compareVersions.compare(currentVersion, configVersion, '>')) {

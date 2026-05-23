@@ -1,7 +1,7 @@
 const watcher = require('@parcel/watcher');
 const path = require('path');
 const fs = require('fs');
-const { config } = require('../config');
+const { config } = require('../src/config');
 const db = require('../database/db');
 const idConverter = require('./idConverter');
 const { processFolder } = require('./scannerModules');

@@ -4,7 +4,7 @@ const express = require('express');
 const router = express.Router();
 const { param, body } = require('express-validator');
 const db = require('../database/db');
-const { config } = require('../config');
+const { config } = require('../src/config');
 const { isValidRequest } = require('./utils/validate');
 const { scrapeWorkMemo, ensureIsJsonObject } = require('../filesystem/utils');
 

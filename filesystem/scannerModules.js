@@ -11,8 +11,8 @@ const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageT
 const { md5 } = require('../auth/utils');
 const { nameToUUID } = require('../scraper/utils');
 
-const { config } = require('../config');
-const { updateLock } = require('../upgrade');
+const { config } = require('../src/config.js');
+const { updateLock } = require('../src/upgrade.js');
 const idConverter = require('./idConverter');
 const isCustomCode = idConverter.isCustomCode;
 

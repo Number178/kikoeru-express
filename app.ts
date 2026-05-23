@@ -11,7 +11,7 @@ import https from 'https';
 import fs from 'fs';
 
 import * as http from 'http';
-import { config } from './config';
+import { config } from './src/config';
 import { initSocket } from './src/socket';
 
 import { initApp } from './database/init';

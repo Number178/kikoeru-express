@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { config } = require('../config');
-const { updateLock } = require('../upgrade');
+const { config } = require('../src/config');
+const { updateLock } = require('../src/upgrade');
 const axios = require('axios');
 const pjson = require('../package.json');
 const compareVersions = require('compare-versions');

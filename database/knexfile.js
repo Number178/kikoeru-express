@@ -1,5 +1,5 @@
 const path = require('path')
-const { config } = require('../config')
+const { config } = require('../src/config')
 
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)

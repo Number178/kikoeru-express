@@ -1,4 +1,4 @@
-import { config } from '../config';
+import { config } from './config';
 import path from 'path';
 import socket from 'socket.io';
 import jwtAuth from 'socketio-jwt-auth'; // 用于 JWT 验证的 socket.io 中间件

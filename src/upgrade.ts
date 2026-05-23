@@ -3,8 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import compareVersions from 'compare-versions';
 import { configFolderDir } from './config';
-import knexMigrate from './database/knex-migrate';
-import { knex } from './database/db';
+import knexMigrate from '../database/knex-migrate';
+import { knex } from '../database/db';
 
 // Before the following version, there is a hash collision issue in the VA table
 const versionVAHashCollisionFixed = '0.6.0-rc.2'

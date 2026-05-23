@@ -1,7 +1,7 @@
 const originAxios = require('axios');
 const { httpsOverHttp, httpOverHttp } = require('tunnel-agent');
 
-const { config } = require('../config');
+const { config } = require('../src/config');
 const Config = config;
 
 const axios = originAxios.create();

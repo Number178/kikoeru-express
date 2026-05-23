@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { config } = require('../config');
+const { config } = require('../src/config');
 const { AILyricTaskStatus } = require('../src/common');
 const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } = require('../filesystem/idConverter');
 const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');

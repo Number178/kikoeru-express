@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { query, body } = require('express-validator');
-const { config } = require('../config');
+const { config } = require('../src/config');
 const db = require('../database/db');
 const normalize = require('./utils/normalize');
 const { isValidRequest } = require('./utils/validate');

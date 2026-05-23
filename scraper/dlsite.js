@@ -4,7 +4,7 @@ const axios = require('./axios'); // 数据请求
 const { nameToUUID, decryptDataIfNeed, getKeyAndIV } = require('./utils');
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
 const { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } = require('../filesystem/idConverter');
-const { config } = require('../config');
+const { config } = require('../src/config');
 
 const globalKeyAndIv = getKeyAndIV(config.metaCryptoKey);
 
