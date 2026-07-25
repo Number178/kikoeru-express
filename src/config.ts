@@ -22,7 +22,7 @@ const versionWithoutVerTracking = '0.4.1';
 const versionDbRelativePath = '0.5.8';
 
 function genDefaultDataPath(): string {
-  return isUsePkg ? path.join(process.execPath, '..', '..') : path.join(__dirname, '..', '..');
+  return isUsePkg ? path.join(process.execPath, '..') : path.join(__dirname, '..', '..');
 }
 
 interface RootFolder {
