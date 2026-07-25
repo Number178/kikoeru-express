@@ -399,4 +399,5 @@ router.post('/upload/:id',
   }
 );
 
-module.exports = router;
+export default router;
+export {};

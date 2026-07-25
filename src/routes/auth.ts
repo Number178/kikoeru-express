@@ -63,4 +63,5 @@ router.get('/me', (req, res, next) => {
   res.send({ user, auth });
 });
 
-module.exports = router;
+export default router;
+export {};

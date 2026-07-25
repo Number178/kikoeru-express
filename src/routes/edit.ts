@@ -85,4 +85,5 @@ router.post('/recover/img/:id',
   }
 )
 
-module.exports = router;
+export default router;
+export {};
