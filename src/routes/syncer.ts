@@ -128,13 +128,13 @@ async function downloadFileWithThrottle(url, outputPath, tempDir, taskInfo, onPr
 // operator也是一个async函数
 // operator(node, path), path is the path of the node, starts with /, like "/somefolder", "/some/path/to/file.txt"
 // root, path of the array, like traverseTree([n1, n2], "", ()=>{})
-async function traverseTree(treeArr, root, operator) {
+async function traverseFolderTree(treeArr, root, operator) {
   for (const node of treeArr) {
     const pathToNode = path.join(root, node.title);
     await operator(node, pathToNode);
 
     if (node.type === "folder") {
-      await traverseTree(node.children, pathToNode, operator);
+      await traverseFolderTree(node.children, pathToNode, operator);
     }
   }
 }
@@ -475,4 +475,6 @@ router.post("/task/restart",
   }
 )
 
-module.exports = router;
+export default router;
+
+export {};

@@ -8,7 +8,8 @@ const db = require('../database/db');
 const { config } = require('../config');
 const { getTrackList } = require('../filesystem/utils');
 const { isValidRequest } = require('./utils/validate');
-const { AILyricTaskStatus } = require('../common.js');
+const { AILyricTaskStatus } = require('../common');
+const { joinFragments } = require('./utils/url');
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -91,9 +92,11 @@ router.put('/translate/:id/:index',
       work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first()
     } catch (err) { next(err); return; }
 
-    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+    // @ts-ignore
+        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
     if (!rootFolder) {
-      res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器`});
+      // @ts-ignore
+        res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器`});
       return;
     }
 
@@ -300,6 +303,7 @@ router.get('/translate/download',
 
     try {
       const task = await db.knex('t_translate_task')
+        // @ts-ignore
         .select('t_translate_task.audio_path', 't_work.root_folder', 't_work.dir')
         .leftJoin('t_work', 't_translate_task.work_id', 't_work.id')
         .where('t_translate_task.id', '=', task_id)
@@ -328,6 +332,7 @@ router.get('/translate/download',
           res.download(path.join(rootFolder.path, task.dir, task.audio_path));
         }
       } else {
+        // @ts-ignore
         res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
       }
     } catch (err) {
@@ -423,4 +428,6 @@ router.get('/translate/lrc',
     }
 });
 
-module.exports = router;
+export default router;
+
+export {};
