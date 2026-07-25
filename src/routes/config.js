@@ -1,7 +1,7 @@
 const _ = require('lodash'); 
 const express = require('express');
 const router = express.Router();
-const { config, setConfig, getSharedConfig } = require('../config');
+const { config, setNewConfigValue, getSharedConfig } = require('../config');
 
 const filterConfig = (_config, option = 'read') => {
   const currentConfig = config;
@@ -21,8 +21,8 @@ const filterConfig = (_config, option = 'read') => {
 router.put('/admin', (req, res, next) => {
   if (!config.auth || req.user.name === 'admin') {
     try {
-      // Note: setConfig uses Object.assign to merge new configs
-      setConfig(filterConfig(req.body.config, 'write'));
+      // Note: setNewConfigValue uses Object.assign to merge new configs
+      setNewConfigValue(filterConfig(req.body.config, 'write'));
       res.send({ message: '保存成功.' })
     } catch(err) {
       next(err);

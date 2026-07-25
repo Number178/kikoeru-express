@@ -20,7 +20,7 @@ router.get('/',
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * PAGE_SIZE;
     const username = config.auth ? req.user.name : 'admin';
-    
+
     try {
       const {works, totalCount} = await db.getPlayHistroy({
         username: username,

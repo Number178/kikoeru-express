@@ -6,8 +6,6 @@ import { cloneDeep } from "lodash";
 type NodeEnv = 'development' | 'production' | 'test';
 
 const isUsePkg: boolean = Boolean(process.pkg);
-
-
 const isFreezeConfigFile: boolean = Boolean(process.env.FREEZE_CONFIG_FILE);
 const isDocker: boolean = Boolean(process.env.IS_DOCKER);
 const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
@@ -21,6 +19,7 @@ const versionWithoutVerTracking = '0.4.1';
 // Before the following version, db path is using the absolute path in databaseFolderDir of config.json
 const versionDbRelativePath = '0.5.8';
 
+// 默认情况下 cover/sqlite/config目录在哪个文件夹
 function genDefaultDataPath(): string {
   return isUsePkg ? path.join(process.execPath, '..') : path.join(__dirname, '..', '..');
 }
@@ -150,49 +149,67 @@ const defaultConfig: Config = {
   metaCryptoKey: "",
 };
 
-export let config: Config = cloneDeep(defaultConfig);
+export let config: Config = readOrMakeConfig();
 
-function initConfig(writeConfigToFile: boolean = !isFreezeConfigFile): Config {
-  const makeConfig = computeConfigPath(cloneDeep(defaultConfig));
-  if (writeConfigToFile) {
-    fs.writeFileSync(configPath, JSON.stringify(makeConfig, null, "\t"));
+// 从本地读取config，或者创建一个默认config
+function readOrMakeConfig(): Config {
+  console.log(`readOrMakeConfig called, configPath: ${configPath}, configFolderDir: ${configFolderDir}`)
+  // TODO: refactor global side effect
+  if (!fs.existsSync(configPath)) {
+    if (!fs.existsSync(configFolderDir)) {
+      try {
+        fs.mkdirSync(configFolderDir, { recursive: true });
+      } catch(err) {
+        console.error(` ! 在创建存放配置文件的文件夹时出错: ${err.message}`);
+      }
+    }
+    return makeInitialConfig();
+  } else {
+    return readConfig();
   }
+}
+
+function makeInitialConfig(): Config {
+  const makeConfig = fixSomeConfigParameter(defaultConfig);
+  writeConfig(makeConfig);
   return makeConfig;
 }
 
-export function setConfig(newConfig: Partial<Config>, writeConfigToFile: boolean = !isFreezeConfigFile) {
-  // Prevent changing some values, overwrite with old ones
-  newConfig.production = config.production;
-  if (nodeEnv === 'production' || config.production) {
-    newConfig.auth = true;
-  }
-  newConfig.md5secret = config.md5secret;
-  newConfig.jwtsecret = config.jwtsecret;
-
-  // Merge config
-  config = Object.assign(config, newConfig);
-  if (writeConfigToFile) {
-    fs.writeFileSync(configPath, JSON.stringify(config, null, "\t"));
-  }
-}
-
-// Get or use default value
+// 读取本地已有配置
 function readConfig(): Config {
   const localConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  for (let key in defaultConfig) {
-    if (!localConfig.hasOwnProperty(key)) {
-      if (key === 'version') {
-        localConfig['version'] = versionWithoutVerTracking;
-      } else {
-        localConfig[key] = defaultConfig[key];
-      }
-    }
-  }
-  return computeConfigPath(localConfig);
+  return fixSomeConfigParameter(localConfig);
 };
 
-function computeConfigPath(inputConfig: Config): Config {
-  const outputConfig = cloneDeep(inputConfig);
+// 把当前配置写入本地磁盘
+function writeConfig(config: Config) {
+  if (isFreezeConfigFile) {
+    console.log("config is freezed, cannot write into it now");
+    return;
+  }
+  fs.writeFileSync(configPath, JSON.stringify(config, null, "\t"));
+}
+
+// 更新内存中的配置信息，更新后会写入本地磁盘
+export function setNewConfigValue(newConfigValues: Partial<Config>) {
+  // 有的值不允许更新
+  delete newConfigValues.production;
+  delete newConfigValues.md5secret;
+  delete newConfigValues.jwtsecret;
+  if (nodeEnv === 'production' || config.production) {
+    delete newConfigValues.auth;
+  }
+
+  // Merge config
+  Object.assign(config, newConfigValues);
+  writeConfig(config);
+}
+
+// 实时处理某些配置参数
+// 有些值需要特殊处理，例如相对路径需要被处理成绝对路径
+function fixSomeConfigParameter(inputConfig: Config): Config {
+  const outputConfig = Object.assign({}, cloneDeep(defaultConfig), cloneDeep(inputConfig))
+
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 
   if (!path.isAbsolute(outputConfig.coverFolderDir)) {
@@ -234,27 +251,10 @@ function computeConfigPath(inputConfig: Config): Config {
   return outputConfig;
 }
 
-// Migrate config
-export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
-  let cfg = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-  let countChanged = 0;
-  for (let key in defaultConfig) {
-    if (!cfg.hasOwnProperty(key)) {
-      console.log('写入设置', key);
-      cfg[key] = defaultConfig[key];
-      countChanged += 1;
-    }
-  }
-
-  if (compareVersions.compare(cfg.version, versionDbRelativePath, '<')) {
-    console.log('数据库位置已设置为程序目录下的sqlite文件夹');
-    console.log('如需指定其它位置，请阅读0.6.0-rc.0更新说明');
-  }
-
-  if (countChanged || cfg.version !== pjson.version) {
-    cfg.version = pjson.version;
-    setConfig(cfg, writeConfigToFile);
-  }
+// 数据库文件迁移完成后，更新config的version信息
+export function migrateConfigVersion() {
+  if (config.version === pjson.version) return;
+  setNewConfigValue({ version: pjson.version });
 }
 
 export function getSharedConfig() {
@@ -262,20 +262,4 @@ export function getSharedConfig() {
     rewindSeekTime: config.rewindSeekTime,
     forwardSeekTime: config.forwardSeekTime,
   };
-}
-
-// This part runs when the module is initialized
-// TODO: refactor global side effect
-if (!fs.existsSync(configPath)) {
-  if (!fs.existsSync(configFolderDir)) {
-    try {
-      fs.mkdirSync(configFolderDir, { recursive: true });
-    } catch(err) {
-      console.error(` ! 在创建存放配置文件的文件夹时出错: ${err.message}`);
-    }
-  }
-  const writeConfigToFile = !isFreezeConfigFile;
-  config = initConfig(writeConfigToFile);
-} else {
-  config = readConfig();
 }

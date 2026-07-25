@@ -4,7 +4,7 @@ const knexMigrate = require('./knex-migrate');
 const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
 const pjson = require('../../package.json');
 const compareVersions = require('compare-versions');
-const { config, updateConfig } = require('../config');
+const { config, migrateConfigVersion } = require('../config');
 const { applyFix } = require('../upgrade');
 const { createSchema } = require('./schema');
 
@@ -23,7 +23,7 @@ function ensureDir(dirPath) {
   return true;
 }
 
-const initApp = async () => {
+const initDatabase = async () => {
   let configVersion = config.version;
   let currentVersion = pjson.version;
 
@@ -70,7 +70,7 @@ const initApp = async () => {
       await applyFix(oldVersion);
       await fixMigrations();
       await runMigrations();
-      updateConfig();
+      migrateConfigVersion();
     } catch (error) {
       console.log('升级迁移过程中出错，请在GitHub issues中报告作者')
       console.error(error);
@@ -97,7 +97,7 @@ const initApp = async () => {
     }
     if (compareVersions.compare(currentVersion, configVersion, '>')) {
       // Update config only. Do not apply fix to database.
-      updateConfig();
+      migrateConfigVersion();
     }
   }
 
@@ -105,4 +105,4 @@ const initApp = async () => {
   await fixDatabase();
 }
 
-module.exports = { initApp };
+module.exports = { initDatabase };
