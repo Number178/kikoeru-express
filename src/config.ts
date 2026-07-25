@@ -5,11 +5,9 @@ import { cloneDeep } from "lodash";
 
 type NodeEnv = 'development' | 'production' | 'test';
 
-function genDefaultDataPath(): string {
-  return isUsePkg ? path.join(process.execPath, '..', '..') : path.join(__dirname, '..', '..');
-}
-
 const isUsePkg: boolean = Boolean(process.pkg);
+
+
 const isFreezeConfigFile: boolean = Boolean(process.env.FREEZE_CONFIG_FILE);
 const isDocker: boolean = Boolean(process.env.IS_DOCKER);
 const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
@@ -22,6 +20,10 @@ const compareVersions = require('compare-versions');
 const versionWithoutVerTracking = '0.4.1';
 // Before the following version, db path is using the absolute path in databaseFolderDir of config.json
 const versionDbRelativePath = '0.5.8';
+
+function genDefaultDataPath(): string {
+  return isUsePkg ? path.join(process.execPath, '..', '..') : path.join(__dirname, '..', '..');
+}
 
 interface RootFolder {
   name: string;
@@ -84,10 +86,8 @@ interface Config {
 function voiceWorkDefaultPath(): string {
   if (isDocker) {
     return '/usr/src/kikoeru/VoiceWork';
-  } else if (isUsePkg) {
-    return path.join(process.execPath, '..', 'VoiceWork');
   } else {
-    return path.join(__dirname, 'VoiceWork');
+    return path.join(genDefaultDataPath(), '..', 'VoiceWork');
   }
 }
 
@@ -196,7 +196,8 @@ function computeConfigPath(inputConfig: Config): Config {
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 
   if (!path.isAbsolute(outputConfig.coverFolderDir)) {
-    outputConfig.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', outputConfig.coverFolderDir) : path.join(__dirname, outputConfig.coverFolderDir);
+    outputConfig.coverFolderDir = path.join(genDefaultDataPath(), outputConfig.coverFolderDir);
+    console.log(' coverFolderDir is changed to absolute: ', outputConfig.coverFolderDir);
   }
 
   console.log("input databaseFolderDir: ", outputConfig.databaseFolderDir);
@@ -209,6 +210,7 @@ function computeConfigPath(inputConfig: Config): Config {
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
   if (outputConfig.coverUseDefaultPath) {
     outputConfig.coverFolderDir = path.join(genDefaultDataPath(), 'covers');
+    console.log(' coverFolderDir is changed to default: ', outputConfig.coverFolderDir);
   }
   console.log(' dbUseDefaultPath: ', outputConfig.dbUseDefaultPath);
   if (outputConfig.dbUseDefaultPath) {
@@ -223,6 +225,7 @@ function computeConfigPath(inputConfig: Config): Config {
   outputConfig.persistentLUFSCachePath = path.join(outputConfig.databaseFolderDir, "LUFSCache.json");
 
   console.log('Config: databaseFolderDir =', outputConfig.databaseFolderDir);
+  console.log('Config: coverFolderDir =', outputConfig.coverFolderDir);
 
   if (nodeEnv === 'production' || outputConfig.production) {
     outputConfig.auth = true;
