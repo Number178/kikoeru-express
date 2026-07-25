@@ -74,7 +74,7 @@ function umzugKnex (flags, connection) {
     migrations: {
       params: [connection, Promise],
       path: flags.migrations,
-      pattern: /^\d+_.+\.[j|t]s$/,
+      pattern: /^\d+_.+\.js$/,
       wrap: fn => (knex, Promise) => {
         if (flags.skip) {
           // Non standard. Mark as executed without actually executing the migration
