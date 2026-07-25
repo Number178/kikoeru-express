@@ -1,6 +1,8 @@
-const yargs = require('yargs/yargs')
-const { hideBin } = require('yargs/helpers')
-const { performUpdate } = require('./scannerModules')
+// @ts-ignore
+const yargs = require('yargs/yargs');
+// @ts-ignore
+const { hideBin } = require('yargs/helpers');
+import { performUpdate } from './scannerModules';
 
 const argv = yargs(hideBin(process.argv))
     .option('refreshAll', {
@@ -25,22 +27,14 @@ const argv = yargs(hideBin(process.argv))
     })
     .argv;
 
-const updateOptions = {};
-
-if (argv.refreshAll) {
-  updateOptions.refreshAll = true
-} else if (argv.includeNSFW) {
-  updateOptions.includeNSFW = true
-} else if (argv.includeTags) {
-  updateOptions.includeTags = true
-} else if (argv.includeVA) {
-  updateOptions.includeVA = true
-}
+const updateOptions: any = {};
+if (argv.refreshAll) updateOptions.refreshAll = true;
+else if (argv.includeNSFW) updateOptions.includeNSFW = true;
+else if (argv.includeTags) updateOptions.includeTags = true;
+else if (argv.includeVA) updateOptions.includeVA = true;
 
 performUpdate(updateOptions)
-  .then(() => {
-    process.exit(0);
-  })
-  .catch(err => {
-    throw err
-  });
+  .then(() => process.exit(0))
+  .catch((err: any) => { throw err; });
+
+export {};

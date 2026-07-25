@@ -5,15 +5,15 @@ const LimitPromise = require('limit-promise'); // 限制并发数量
 const axios = require('../scraper/axios'); // 数据请求
 const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
 const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
-const db = require('../database/db.js');
-const { createSchema } = require('../database/schema.js');
-const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils.js');
+const db = require('../database/db');
+const { createSchema } = require('../database/schema');
+const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils');
 const { md5 } = require('../auth/utils');
 const { nameToUUID } = require('../scraper/utils');
 
-const { config } = require('../config.js');
-const { updateLock } = require('../upgrade.js');
-const idConverter = require('./idConverter.js');
+const { config } = require('../config');
+const { updateLock } = require('../upgrade');
+const idConverter = require('./idConverter');
 const isCustomCode = idConverter.isCustomCode;
 
 // kikoeru-meta api 抓取
@@ -24,7 +24,7 @@ const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info
 const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
 
 // 只有在子进程中 process 对象才有 send() 方法
-process.send = process.send || function () {};
+(process as any).send = (process as any).send || function () {};
 
 const tasks = [];
 const failedTasks = [];
@@ -135,7 +135,7 @@ const LOG = {
   },
 };
 
-process.on('message', (m) => {
+process.on('message', (m: any) => {
   if (m.emit === 'SCAN_INIT_STATE') {
     process.send({
       event: 'SCAN_INIT_STATE',
@@ -288,9 +288,9 @@ async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName,
   console.log("insert custom metadata: ", initMeta)
 
   const rjcode = idConverter.idNumberToCode(initMeta.id);
-  initMeta.code = rjcode;
+  (initMeta as any).code = rjcode;
   LOG.task.add(rjcode);
-  LOG.task.info(`新增自定义作品，配置code为：${rjcode}`);
+  LOG.task.info(rjcode, `新增自定义作品，配置code为：${rjcode}`);
 
   const dirname = path.dirname(productAbsoluteFolder);
   const basename = path.basename(productAbsoluteFolder);
@@ -299,7 +299,7 @@ async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName,
   const newDirInRootFolder = dir.replace(basename, newBasename);
   fs.renameSync(productAbsoluteFolder, newAbsolutePath);
   initMeta.dir = newDirInRootFolder;
-  LOG.task.info(`修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
+  LOG.task.info(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
 
   try {
     await db.insertWorkMetadata(initMeta);
@@ -444,7 +444,7 @@ async function processFolder(folder) {
       if (!insertedMetaOrNull) {
         return 'failed';
       }
-      folder.code = insertedMetaOrNull.code;
+      (folder as any).code = (insertedMetaOrNull as any).code;
       await db.setWorkMemo(insertedMetaOrNull.id, memo);
 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
@@ -585,6 +585,7 @@ async function fixVADatabase() {
   // Scan to repopulate the Voice Actor data for those problematic works
   // かの仔 and こっこ
   let success = true;
+  let counts: any = { updated: 0 };
   if (updateLock.isLockFilePresent && updateLock.lockFileConfig.fixVA) {
     LOG.main.log('开始进行声优元数据修复，需要联网');
     try {
@@ -742,7 +743,7 @@ async function performScan() {
  * @param {number} id work id
  * @param {options = {}} options includeVA, includeTags
  */
-async function updateMetadata(id, options = {}) {
+async function updateMetadata(id: any, options: any = {}) {
   let scrapeProcessor = () => {
     try {
       return scrapeDynamicWorkMetadataFromDLsite(id, dlsiteStaticUrlPrefix, dlsiteStaticUrlPrefix);
@@ -789,7 +790,7 @@ const updateMetadataLimited = (id, options = null) => limitP.call(updateMetadata
 const updateVoiceActorLimited = (id) => limitP.call(updateMetadata, id, { includeVA: true });
 
 // eslint-disable-next-line no-unused-vars
-async function performUpdate(options = null) {
+async function performUpdate(options: any) {
   const baseQuery = db.knex('t_work').select('id');
   const processor = (id) => updateMetadataLimited(id, options);
 
@@ -893,4 +894,5 @@ async function performWorkFileScan() {
   process.exit(0);
 }
 
-module.exports = { performScan, performUpdate, performWorkFileScan, processFolder };
+export { performScan, performUpdate, performWorkFileScan, processFolder };
+export {};
