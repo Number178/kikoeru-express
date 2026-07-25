@@ -227,4 +227,6 @@ const createSchema = () => knex.schema
     }
   });
 
-module.exports = { createSchema, dbVersion };
+export { createSchema, dbVersion };
+
+export {};

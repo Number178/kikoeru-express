@@ -12,8 +12,12 @@ function tableDoesNotExist (err, table) {
   )
 }
 
-module.exports = class KnexStorage {
-  constructor (options) {
+export default class KnexStorage {
+  knex: any;
+  tableName: string;
+  currentBatch: number;
+
+  constructor (options: any) {
     this.knex = options.connection
     this.tableName = get(
       this.knex,
@@ -88,3 +92,4 @@ module.exports = class KnexStorage {
       .then(obj => obj[0].max_batch || 0)
   }
 }
+export {};
