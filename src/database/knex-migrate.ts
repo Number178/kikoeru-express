@@ -193,5 +193,5 @@ async function knexMigrate (command, flags, progress) {
   }
 }
 
-module.exports = knexMigrate
-module.exports.default = knexMigrate
+export default knexMigrate;
+export {};

@@ -105,4 +105,6 @@ const initDatabase = async () => {
   await fixDatabase();
 }
 
-module.exports = { initDatabase };
+export { initDatabase };
+
+export {};

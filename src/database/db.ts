@@ -148,7 +148,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
  * 更新音声的动态元数据
  * @param {Object} work Work object.
  */
-const updateWorkMetadata = (work, options = {}) => knex.transaction(async (trx) => {
+const updateWorkMetadata = (work, options: any = {}) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', work.id)
     .update({
@@ -414,7 +414,7 @@ const getWorkMetadata = async (id, username) => {
  */
 const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
   const trx = await trxProvider();
-  const getCount = (tableName, colName, colValue) => new Promise((resolveCount, rejectCount) => {
+  const getCount = (tableName: any, colName: any, colValue: any) => new Promise<number>((resolveCount, rejectCount) => {
     trx(tableName)
       .select(colName)
       .where(colName, '=', colValue)
@@ -426,7 +426,7 @@ const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
   });
 
   const promises = [];
-  promises.push(new Promise((resolveCircle, rejectCircle) => {
+  promises.push(new Promise<void>((resolveCircle, rejectCircle) => {
     getCount('t_work', 'circle_id', circle)
       .then((count) => {
         if (count === 0) {
@@ -554,7 +554,7 @@ function lyricFilter(lyricFilter, knexQuery) {
  * @param {Number} id Which id to filter by.
  * @param {String} field Which field to filter by.
  */
-const getWorksBy = ({id, field, username = ''} = {}) => {
+const getWorksBy = ({id, field, username = ''}: any = {}) => {
   let workIdQuery;
   const ratingSubQuery = knex('t_review')
     .select(['t_review.work_id', 't_review.rating'])
@@ -677,7 +677,7 @@ function advanceSearch(conditions, username) {
  * 根据关键字查询音声
  * @param {String} keyword
  */
-const getWorksByKeyWord = ({keyword, username = 'admin'} = {}) => {
+const getWorksByKeyWord = ({keyword, username = 'admin'}: any = {}) => {
   const ratingSubQuery = knex('t_review')
   .select(['t_review.work_id', 't_review.rating'])
   .join('t_work', 't_work.id', 't_review.work_id')
@@ -823,7 +823,7 @@ const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_re
   .del());
 
 // 读取星标及评语 + 作品元数据
-const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter} = {}) => {
+const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter}: any = {}) => {
   let works = [];
   let totalCount = 0;
 
@@ -884,7 +884,7 @@ async function deletePlayHistroy(username, work_id) {
   await knex('t_play_histroy').select('*').where('work_id', '=', work_id).where('user_name', '=', username).first().del();
 }
 
-const getMetadata = ({field = 'circle', id} = {}) => {
+const getMetadata = ({field = 'circle', id}: any = {}) => {
   const validFields = ['circle', 'tag', 'va'];
   if (!validFields.includes(field)) throw new Error('无效的查询域');
   return knex(`t_${field}`)
@@ -997,6 +997,8 @@ async function countQuery(query, column) {
   return (await knex.from(query.as("temp")).count(column, {as: "count"}))[0].count;
 }
 
+export { knex };
+
 module.exports = {
   knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
   updateWorkLyricStatus,
@@ -1016,3 +1018,5 @@ module.exports = {
   fillNewCustomMetaInfo,
   fixDatabase
 };
+
+export {};
