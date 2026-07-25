@@ -608,7 +608,7 @@ router.get('/pre-transcode/:id/:index',
   }
 
   // 有转码任务，返回其进度
-  progress = transcodeTaskStatus.get(transcodeTaskIdentifier);
+  let progress: any = transcodeTaskStatus.get(transcodeTaskIdentifier);
   res.send({ ready: false, progress });
 });
 
@@ -693,7 +693,7 @@ router.get('/calculate/loudnorm/:id/:hash',
         lufsCalculateTaskStatus.set(fileName, loudnormComputeTask);
 
         const loudnorm = await loudnormComputeTask;
-        audioInfo.loudnorm = loudnorm;
+        (audioInfo as any).loudnorm = loudnorm;
         console.log("finished computing loudnorm for: ", fileName, loudnorm);
  
         lufsPersistentCache.set(fileName, audioInfo);
@@ -701,8 +701,10 @@ router.get('/calculate/loudnorm/:id/:hash',
 
         // 电平信息后台持续计算，不要阻塞主线程，使用任务队列避免并发过多
         void heavyTaskQueue.add(async () => {
-          const peakLevels = await audioProcessor.getAudioPeaks(fileName)
-          audioInfo.peakLevels = peakLevels;
+          // @ts-ignore
+          const peakLevels = await audioProcessor.getAudioPeaks(fileName);
+          // @ts-ignore
+          (audioInfo as any).peakLevels = peakLevels;
           lufsPersistentCache.set(fileName, audioInfo);
           console.log("peakLevels compute finished for: ", fileName);
         });
@@ -715,4 +717,5 @@ router.get('/calculate/loudnorm/:id/:hash',
   }
 )
 
-module.exports = router;
+export default router;
+export {};

@@ -374,4 +374,6 @@ router.post('/work/fix/gbk/:id',
     }
 });
 
-module.exports = router;
+export default router;
+
+export {};

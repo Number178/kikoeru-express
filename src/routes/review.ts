@@ -95,4 +95,5 @@ router.delete('/',
       }).catch((err) => next(err));
 });
 
-module.exports = router;
+export default router;
+export {};

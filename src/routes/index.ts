@@ -26,4 +26,5 @@ router.use('/filemanager', require('./filemanager'));
 // Other routes
 router.use('/', require('./metadata'));
 
-module.exports = router;
+export default router;
+export {};
