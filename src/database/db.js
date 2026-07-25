@@ -31,8 +31,12 @@ function mysqlCheckTableExists(connection, tableName) {
 }
 
 async function checkDatabaseExists() {
+  console.log('checkDatabaseExists: ', config.sqliteType);
   if (config.sqliteType.includes("sqlite")) {
-    return fs.existsSync(path.join(config.databaseFolderDir, 'db.sqlite3'));
+    const sqlitePath = path.join(config.databaseFolderDir, 'db.sqlite3');
+    const exists = fs.existsSync(sqlitePath);
+    console.log('checkDatabaseExists sqlite file path: : ', sqlitePath, ' exists: ', exists);
+    return exists;
   } else if (config.sqliteType.includes("mysql")) {
     const mysql = require('mysql2');
     const connection = mysql.createConnection(config.mysqlConnection);

@@ -5,11 +5,15 @@ import { cloneDeep } from "lodash";
 
 type NodeEnv = 'development' | 'production' | 'test';
 
+function genDefaultDataPath(): string {
+  return isUsePkg ? path.join(process.execPath, '..', '..') : path.join(__dirname, '..', '..');
+}
+
 const isUsePkg: boolean = Boolean(process.pkg);
 const isFreezeConfigFile: boolean = Boolean(process.env.FREEZE_CONFIG_FILE);
 const isDocker: boolean = Boolean(process.env.IS_DOCKER);
 const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
-export const configFolderDir: string = isUsePkg ? path.join(process.execPath, '..', '..', 'config') : path.join(__dirname, '..', '..', 'config');
+export const configFolderDir: string = path.join(genDefaultDataPath(), 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
 const pjson = require('../package.json');
 const compareVersions = require('compare-versions');
@@ -194,16 +198,22 @@ function computeConfigPath(inputConfig: Config): Config {
   if (!path.isAbsolute(outputConfig.coverFolderDir)) {
     outputConfig.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', outputConfig.coverFolderDir) : path.join(__dirname, outputConfig.coverFolderDir);
   }
+
+  console.log("input databaseFolderDir: ", outputConfig.databaseFolderDir);
   if (!path.isAbsolute(outputConfig.databaseFolderDir)) {
-    outputConfig.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', outputConfig.databaseFolderDir) : path.join(__dirname, outputConfig.databaseFolderDir);
+    console.log(' databaseFolderDir is not absolute');
+    outputConfig.databaseFolderDir = path.join(genDefaultDataPath(), outputConfig.databaseFolderDir);
+    console.log(' databaseFolderDir is changed to absolute: ', outputConfig.databaseFolderDir);
   }
 
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
   if (outputConfig.coverUseDefaultPath) {
-    outputConfig.coverFolderDir = isUsePkg ? path.join(process.execPath, '..', 'covers') : path.join(__dirname, 'covers');
+    outputConfig.coverFolderDir = path.join(genDefaultDataPath(), 'covers');
   }
+  console.log(' dbUseDefaultPath: ', outputConfig.dbUseDefaultPath);
   if (outputConfig.dbUseDefaultPath) {
-    outputConfig.databaseFolderDir = isUsePkg ? path.join(process.execPath, '..', 'sqlite') : path.join(__dirname, 'sqlite');
+    outputConfig.databaseFolderDir = path.join(genDefaultDataPath(), 'sqlite');
+    console.log(' databaseFolderDir is changed to default: ', outputConfig.databaseFolderDir);
   }
 
   // Use ./covers and ./sqlite to override settings, ignoring corresponding fields in config
@@ -211,6 +221,8 @@ function computeConfigPath(inputConfig: Config): Config {
   outputConfig.transcodeFolderDir = path.join(outputConfig.databaseFolderDir, "transcode");
   outputConfig.transcodeTempFolderDir = path.join(outputConfig.databaseFolderDir, "transcode", "temp");
   outputConfig.persistentLUFSCachePath = path.join(outputConfig.databaseFolderDir, "LUFSCache.json");
+
+  console.log('Config: databaseFolderDir =', outputConfig.databaseFolderDir);
 
   if (nodeEnv === 'production' || outputConfig.production) {
     outputConfig.auth = true;
@@ -238,7 +250,7 @@ export function updateConfig(writeConfigToFile: boolean = !isFreezeConfigFile) {
 
   if (countChanged || cfg.version !== pjson.version) {
     cfg.version = pjson.version;
-    setConfig(cfg, writeConfigToFile)
+    setConfig(cfg, writeConfigToFile);
   }
 }
 
