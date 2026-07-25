@@ -1,24 +1,24 @@
-const fs = require('fs');
+import fs from 'fs';
 const fsPromises = fs.promises;
-const path = require('path');
-const recursiveReaddir = require('recursive-readdir');
-const iconv = require('iconv-lite');
-const { orderBy } = require('natural-orderby');
-const { joinFragments } = require('../routes/utils/url');
-const { config } = require('../config');
-const minimatch = require('minimatch');
-const naturalCompare = require('natural-compare-lite');
-const crypto = require('crypto');
+import path from 'path';
+import recursiveReaddir from 'recursive-readdir';
+import iconv from 'iconv-lite';
+import { orderBy } from 'natural-orderby';
+import { joinFragments } from '../routes/utils/url';
+import { config } from '../config';
+import minimatch from 'minimatch';
+import naturalCompare from 'natural-compare-lite';
+import crypto from 'crypto';
 
 // 注意 aiff 文件仅能在支持的平台上播放，例如safari浏览器、iOS原生客户端等，即使是apple上的chrome浏览器也无法播放aiff文件
 const supportedMediaExtList = ['.mp3', '.ogg', '.opus', '.wav', '.aac', '.flac', '.webm', '.mp4', '.m4a', '.mka', '.aiff', '.avi'];
 const supportedSubtitleExtList = ['.lrc', '.srt', '.ass', ".vtt"]; // '.ass' only support show on file list, not for play lyric
 const supportedImageExtList = ['.jpg', '.jpeg', '.png', '.webp'];
 
-const LimitPromise = require('limit-promise'); // 限制并发数量
+import LimitPromise from 'limit-promise'; // 限制并发数量
 const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
-const util = require('util');
-const { idNumberToCode } = require('./idConverter');
+import util from 'util';
+import { idNumberToCode } from './idConverter';
 const execFile = util.promisify(require('child_process').execFile);
 
 
@@ -151,7 +151,7 @@ const getTrackList = async function (id, dir, readMemo) {
     });
 
     // Sort by folder and title
-    const sortedFiles = orderBy(filteredFiles.map((file) => {
+    const sortedFiles = orderBy(filteredFiles.map((file: any) => {
       const shortFilePath = file.replace(path.join(dir, '/'), ''); // 注意这里replace根本没起作用...
       const dirName = path.dirname(shortFilePath);
 
@@ -162,11 +162,11 @@ const getTrackList = async function (id, dir, readMemo) {
         fullPath: file, // 给后面获取音频时长提供文件的全路径
         shortFilePath,
       };
-    }), [v => v.subtitle, v => v.title, v => v.ext]);
+    }), [(v: any) => v.subtitle, (v: any) => v.title, (v: any) => v.ext]);
 
     // Add hash to each file
     const sortedHashedFiles = sortedFiles.map(
-      (file, index) => ({
+      (file: any, index: any) => ({
         title: file.title,
         subtitle: file.subtitle,
         hash: `${id}/${index}`,
@@ -178,9 +178,9 @@ const getTrackList = async function (id, dir, readMemo) {
 
     const durationMemo = readMemo.duration || { /* fallback */ };
     // add duration for each audio 
-    const filesAddAudioDuration = await Promise.all(sortedHashedFiles.map(async (file) => {
+    const filesAddAudioDuration = await Promise.all(sortedHashedFiles.map(async (file: any) => {
       if (supportedMediaExtList.includes(file.ext) && (undefined !== durationMemo[file.shortFilePath])) {
-        file.duration = durationMemo[file.shortFilePath];
+        (file as any).duration = durationMemo[file.shortFilePath];
       }
       // 移除fullPath信息
       delete file.fullPath;
@@ -366,7 +366,7 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
   }
   const keyMetric = (fileItem) => { // 计算文件权重
     // 路径匹配时，保证被测试路径统一用 /
-    if (fileRegex.test(path.join(fileItem.subtitle || "", fileItem.title).replaceAll('\\', '/'))) {
+    if (fileRegex.test(path.join(fileItem.subtitle || "", fileItem.title).replace(/\\/g, '/'))) {
       if (mode == 'count') return 1
       else if (mode == 'time') {
         return fileItem.duration || 1;
@@ -383,15 +383,15 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
 // 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
 // keyMetric，传入文件的路径，包含上层文件夹，到作品根目录
 // return newMaxPathArr, count
-function getMaxAudioFileFolder(tree, keyMetric) {
-  let returnPathArr = [];
+function getMaxAudioFileFolder(tree: any, keyMetric: any): [string[], number] {
+  let returnPathArr: string[] = [];
 
   let localMetric = 0;
-  for (const item of tree.filter(item => item.type != 'folder')) {
+  for (const item of tree.filter((item: any) => item.type != 'folder')) {
     localMetric += keyMetric(item);
   }
 
-  let maxCount = localMetric;
+  let maxCount: number = localMetric;
   for (const subFolderTree of tree.filter((item) => item.type == 'folder')) {
     if (!subFolderTree.children) break;
     const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, keyMetric);
@@ -511,7 +511,7 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger = cons
  * Deletes a work's cover image from disk.
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  */
-const deleteCoverImageFromDisk = rjcode => new Promise((resolve, reject) => {
+const deleteCoverImageFromDisk = (rjcode: any) => new Promise<void>((resolve: any, reject: any) => {
   const types = ['main', 'sam', '240x240', '360x360'];
   types.forEach(type => {
     try {
@@ -530,7 +530,7 @@ const deleteCoverImageFromDisk = rjcode => new Promise((resolve, reject) => {
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  * @param {String} types img type: ('main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360').
  */
-const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise((resolve, reject) => {
+const saveCoverImageToDisk = (buffer: any, rjcode: any, type: any) => new Promise<void>((resolve: any, reject: any) => {
   // TODO: don't assume image is a jpg?
   try {
     // 确保目录存在
@@ -599,7 +599,7 @@ function editDistance(s1, s2) {
 }
 
 // return [similarity in 0.0~1.0, editDistance]
-function similarity(s1, s2) {
+function similarity(s1: string, s2: string): [number, number] {
   let longer = s1;
   let shorter = s2;
   if (s1.length < s2.length) {
@@ -608,11 +608,11 @@ function similarity(s1, s2) {
   }
   const longerLength = longer.length;
   if (longerLength == 0) {
-    return 1.0;
+    return [1.0, 0];
   }
 
   const ed = editDistance(longer, shorter);
-  return [(longerLength - ed) / parseFloat(longerLength), ed];
+  return [(longerLength - ed) / parseFloat(longerLength as any), ed];
 }
 
 function bidirectionSimilarity(s1, s2) {
@@ -744,8 +744,8 @@ function parseSafeInt(strOrAnyThing, defaultValue=0) {
 }
 
 // async sleep ms
-async function asleep(ms) {
-  return new Promise((resolve) => {
+async function asleep(ms: any) {
+  return new Promise<void>((resolve: any) => {
     setTimeout(resolve, ms);
   });
 }
@@ -767,7 +767,7 @@ function formatBytes(bytes, decimals = 0) {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(decimals)) + ' ' + sizes[i];
 }
 
-module.exports = {
+export {
   isContainLyric,
   getTrackList,
   toTree,
@@ -794,3 +794,5 @@ module.exports = {
   tryMatchWorkCodeFromTopPath,
   getWorkActualPath,
 };
+
+export {};

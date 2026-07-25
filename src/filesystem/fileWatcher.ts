@@ -1,12 +1,12 @@
-const watcher = require('@parcel/watcher');
-const path = require('path');
-const fs = require('fs');
-const { config } = require('../config');
-const db = require('../database/db');
-const idConverter = require('./idConverter');
-const { processFolder } = require('./scannerModules');
-const { scanTaskQueue } = require('../utils/TaskQueue');
-const { tryMatchWorkCodeFromTopPath, getWorkActualPath } = require('./utils');
+import watcher from '@parcel/watcher';
+import path from 'path';
+import fs from 'fs';
+import { config } from '../config';
+import * as db from '../database/db';
+import * as idConverter from './idConverter';
+import { processFolder } from './scannerModules';
+import { scanTaskQueue } from '../utils/TaskQueue';
+import { tryMatchWorkCodeFromTopPath, getWorkActualPath } from './utils';
 
 const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
 
@@ -27,7 +27,7 @@ function buildIgnorePatterns(maxDepth) {
   ];
 }
 
-function isDirectory(filePath) {
+function isDirectory(filePath: any) {
   try {
     return fs.statSync(filePath).isDirectory();
   } catch {
@@ -35,7 +35,7 @@ function isDirectory(filePath) {
   }
 }
 
-function isWithinDepthLimit(rootPath, absolutePath, maxDepth) {
+function isWithinDepthLimit(rootPath: any, absolutePath: any, maxDepth: any) {
   const depth = getDepth(rootPath, absolutePath);
   return depth <= maxDepth;
 }
@@ -85,7 +85,7 @@ async function handleNewWork(rootFolderName, code, codeFolderPath) {
     rootFolderName: rootFolderName,
     code
   };
-  await processFolder(folder);
+  await (processFolder as any)(folder);
 }
 
 function collectFolderChange(rootFolderName, relativePath, eventType) {
@@ -217,7 +217,9 @@ async function stopWatcher() {
   console.log('[FileWatcher] 已停止文件监听');
 }
 
-module.exports = {
+export {
   startWatcher,
   stopWatcher
 };
+
+export {};

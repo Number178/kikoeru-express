@@ -1,8 +1,8 @@
 
-const path = require('path');
-const ffmpeg = require('fluent-ffmpeg');
-const fs = require('fs');
-const { genUniqueRandomName } = require('./utils');
+import path from 'path';
+import ffmpeg from 'fluent-ffmpeg';
+import fs from 'fs';
+import { genUniqueRandomName } from './utils';
 
 // 生成一个转码任务的标记字符串，所有
 function genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate) {
@@ -22,8 +22,8 @@ function genTranscodeTempOutputPath(transcodeTempOutputDirectory) {
 }
 
 // 封装转码为异步函数
-function convertAudioToM4a(inputFile, outputFile, bitRate=128, onProgress=null) {
-    return new Promise((resolve, reject) => {
+function convertAudioToM4a(inputFile: any, outputFile: any, bitRate=128, onProgress: any=null) {
+    return new Promise<void>((resolve: any, reject: any) => {
       console.log(`transcode(bitRate:${bitRate}kb/s) start`);
       console.log(` input: `, inputFile);
       console.log(` temp output: `, outputFile);
@@ -110,8 +110,8 @@ function deleteOldFiles(folder, maxFiles) {
     }
  */
 // 获取音频文件时长
-function getAudioDuration(inputPath) {
-  return new Promise((resolve, reject) => {
+function getAudioDuration(inputPath: any) {
+  return new Promise<any>((resolve: any, reject: any) => {
     ffmpeg.ffprobe(inputPath, (err, metadata) => {
       if (err) {
         reject(err);
@@ -170,8 +170,8 @@ function deleteDirRecursive(dirPath) {
 }
 
 // 原始的 calculateLUFS 函数
-async function calculateLUFS(inputPath) {
-  return new Promise((resolve, reject) => {
+async function calculateLUFS(inputPath: any) {
+  return new Promise<any>((resolve: any, reject: any) => {
     // 构建基础命令
     const command = ffmpeg(inputPath)
       .audioFilters('loudnorm=print_format=json')
@@ -259,7 +259,7 @@ async function calculateLUFSSplit(inputPath) {
           tempFiles.push(tempFile);
           
           // 提取音频片段
-          await new Promise((resolve, reject) => {
+          await new Promise<void>((resolve: any, reject: any) => {
             ffmpeg(inputPath)
               .inputOptions('-ss', actualStart.toString())
               .inputOptions('-t', (actualEnd - actualStart).toString())
@@ -284,7 +284,7 @@ async function calculateLUFSSplit(inputPath) {
       // 拼接音频片段
       const concatenatedFile = path.join(tempDir, 'concatenated.wav');
       
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve: any, reject: any) => {
         ffmpeg()
           .input(fileListPath)
           .inputOptions('-f', 'concat')
@@ -347,8 +347,8 @@ function maxSample(arr, m) {
 }
 
 // return [{pts_time: 10.0, Peak_level: -37.3}, ...]
-async function getAudioPeaks(inputPath, frameInterval = 20) {
-  return new Promise((resolve, reject) => {
+async function getAudioPeaks(inputPath: any, frameInterval = 20) {
+  return new Promise<any>((resolve: any, reject: any) => {
     const ptsTimeRegex = /frame:\d+\s*pts:\d+\s*pts_time:([\d.]+)/;
     const peakLeveRegex = /lavfi.astats.Overall.Peak_level=([-\d.inf]+)/;
     
@@ -419,7 +419,7 @@ async function getAudioPeaks(inputPath, frameInterval = 20) {
   });
 }
 
-module.exports = {
+export {
   genTranscodeTaskIdentifier,
   genTranscodeOutputPath,
   genTranscodeTempOutputPath,
@@ -428,4 +428,6 @@ module.exports = {
   calculateLUFS,
   calculateLUFSSplit,
   getAudioPeaks,
-}
+};
+
+export {};
