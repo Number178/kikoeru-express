@@ -1,15 +1,15 @@
-const cheerio = require('cheerio'); // 解析器
+import cheerio from 'cheerio'; // 解析器
 
-const axios = require('./axios'); // 数据请求
-const { nameToUUID, hasLetter } = require('./utils');
-const { idNumberToCode, getIdDigit, getIDTypeString } = require('../filesystem/idConverter');
+import axios from './axios'; // 数据请求
+import { nameToUUID, hasLetter } from './utils';
+import { idNumberToCode, getIdDigit, getIDTypeString } from '../filesystem/idConverter';
 
 let asmrOneApiUrl = '';
 
 async function updateAsmrOneApiUrl() {
   const url = `https://asmr.one/index.html`;
   try {
-    const response = await axios.retryGet(url, {
+    const response = await (axios as any).retryGet(url, {
       retry: {},
       headers: { "cookie": 'locale=zh-cn' },
     });
@@ -34,7 +34,7 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
 
   const digits = getIdDigit(rjcode);
   const url = `${asmrOneApiUrl}/api/workInfo/${digits}`;
-  const response = await axios.retryGet(url, {
+  const response = await (axios as any).retryGet(url, {
     retry: {},
     headers: { "cookie": 'locale=zh-cn' },
   });
@@ -51,6 +51,8 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
   return data;
 }
 
-module.exports = {
+export {
   scrapeWorkMetadataFromAsmrOne,
-}
+};
+
+export {};

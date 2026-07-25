@@ -1,14 +1,14 @@
-const cheerio = require('cheerio'); // 解析器
+import cheerio from 'cheerio'; // 解析器
 
-const axios = require('./axios'); // 数据请求
-const { nameToUUID, hasLetter } = require('./utils');
-const { idNumberToCode } = require('../filesystem/idConverter');
+import axios from './axios'; // 数据请求
+import { nameToUUID, hasLetter } from './utils';
+import { idNumberToCode } from '../filesystem/idConverter';
 
 // 修复之前抓取hvdb数据的bug，之前声优名字只能抓到最后一个单字而不是完整的名字，这里修复
 function scrapeHvdbHtml(data) {
   // 转换成 jQuery 对象
   const $ = cheerio.load(data);
-  const work = {tags: [], vas: []};
+  const work: any = {tags: [], vas: []};
   work.title = $('input#Name').attr('value');
 
   function getId(text) {
@@ -55,12 +55,12 @@ function scrapeHvdbHtml(data) {
  * Scrapes work metadata from public HVDB page HTML.
  * @param {number} id Work id.
  */
-const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
+const scrapeWorkMetadataFromHVDB = (id: any) => new Promise<any>((resolve: any, reject: any) => {
   const rjcode = idNumberToCode(id);
   const url = `https://hvdb.me/Dashboard/WorkDetails/${rjcode}`;
 
   console.log(`[${rjcode}] 从 HVDB 抓取元数据...`);
-  axios.retryGet(url, { retry: {} })
+  (axios as any).retryGet(url, { retry: {} })
     .then(response => {
       console.log('res HVDB');
       return response.data;
@@ -89,6 +89,8 @@ const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
     });
 });
 
-module.exports = {
+export {
   scrapeWorkMetadataFromHVDB,
 };
+
+export {};;
