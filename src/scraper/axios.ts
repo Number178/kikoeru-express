@@ -1,8 +1,8 @@
-const originAxios = require('axios');
-const { httpsOverHttp, httpOverHttp } = require('tunnel-agent');
+import originAxios from 'axios';
+import { httpsOverHttp, httpOverHttp } from 'tunnel-agent';
 
-const { config } = require('../config');
-const Config = config;
+import { config } from '../config';
+const Config: any = config;
 
 const axios = originAxios.create();
 // axios.defaults.timeout = Config.timeout || 2000; // 请求超时的毫秒数
@@ -14,7 +14,7 @@ const axios = originAxios.create();
 // });
 
 // 代理设置
-const TUNNEL_OPTIONS = {
+const TUNNEL_OPTIONS: any = {
   proxy: {
     port: Config.httpProxyPort
   }
@@ -98,7 +98,7 @@ const retryGet = async (url, config) => {
     clearTimeout(timeoutId);
     return response;
   } catch (error) {
-    const backoff = new Promise((resolve) => {
+    const backoff = new Promise<void>((resolve: any) => {
       setTimeout(() => resolve(), config.retry.retryDelay);
     });
 
@@ -112,7 +112,9 @@ const retryGet = async (url, config) => {
     }
   }
 };
-axios.retryGet = retryGet;
+(axios as any).retryGet = retryGet;
 
 
-module.exports = axios;
+export default axios;
+
+export {};

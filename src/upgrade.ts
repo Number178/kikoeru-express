@@ -27,7 +27,7 @@ export const applyFix = async (oldVersion) => {
   if (compareVersions.compare(oldVersion, versionKnexfilePathFixed, '<')) {
     if (process.platform === 'darwin') {
       // Skip to v0.6.0-rc.0
-      await knexMigrate('skipAll', { to: '20210206141840' });
+      await knexMigrate('skipAll', { to: '20210206141840' }, undefined as any);
       const results = await knex.raw('PRAGMA table_info(\'t_va\')');
       if (results[0]['type'] === 'integer') {
         // Fill VA ids, migrate to v0.6.0-rc.3
@@ -35,7 +35,7 @@ export const applyFix = async (oldVersion) => {
         await knexMigrate('up', { to: '20210213233544' }, log);
       } else {
         // Already fixed VA ids, skip to v0.6.0-rc.3
-        await knexMigrate('skipAll', { to: '20210213233544' });
+        await knexMigrate('skipAll', { to: '20210213233544' }, undefined as any);
       }
     }
   }

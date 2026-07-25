@@ -1,5 +1,5 @@
-const { v5: uuidv5 } = require('uuid');
-const crypto = require("crypto");
+import { v5 as uuidv5 } from 'uuid';
+import crypto from "crypto";
 
 const nameToUUID = (name) => {
   const namespace =  '699d9c07-b965-4399-bafd-18a3cacf073c';
@@ -73,8 +73,10 @@ function decryptDataIfNeed(encryptedObj, keyAndIv) {
   }
 }
 
-module.exports = {
+export {
   nameToUUID, hasLetter,
   getKeyAndIV,
   decryptDataIfNeed,
 };
+
+export {};
