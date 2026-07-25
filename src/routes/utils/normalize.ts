@@ -1,4 +1,4 @@
-const strftime  = require('./strftime')
+const { default: strftime } = require('./strftime')
 const { ensureIsJsonObject } = require('../../filesystem/utils');
 
 // 数据库查询的 va/tag/related_work数据，并没有使用数据库sql的json_object聚合函数聚合id和name，
@@ -16,7 +16,7 @@ function joinNameAndId(names, ids) {
 }
 
 // Normalize API endpoints
-const normalize = (works, options = {}) => {
+const normalize = (works, options: any = {}) => {
   return works.map(record => {
     record.nsfw = Boolean(record.nsfw);
     record.circle = ensureIsJsonObject(record.circleObj);
@@ -45,7 +45,7 @@ const normalize = (works, options = {}) => {
     // memo中存储了音频时长信息
     const parsedMemo = record.memo ? ensureIsJsonObject(record.memo) : {};
     const durationMap = parsedMemo.duration || {};
-    const totalDuration = Object.values(durationMap).reduce((acc, x) => acc + x, 0)
+    const totalDuration = Object.values(durationMap).reduce((acc: number, x: any) => acc + (x as number), 0)
     record.memo = {
       duration: durationMap,
       totalDuration: totalDuration,

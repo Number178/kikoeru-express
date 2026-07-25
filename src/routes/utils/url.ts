@@ -50,4 +50,5 @@ function sanitizeFileNameForWindows(filePath) {
   return path.join(dir, sanitizedFileName);
 }
 
-module.exports = { joinFragments, sanitizeFileNameForWindows }
+export { joinFragments, sanitizeFileNameForWindows };
+export {};

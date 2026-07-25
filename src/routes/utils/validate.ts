@@ -12,4 +12,5 @@ const isValidRequest = (req, res, sendMessage = true) => {
   }
 }
 
-module.exports = { isValidRequest };
+export { isValidRequest };
+export {};

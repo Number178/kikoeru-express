@@ -8,7 +8,7 @@ const { EventEmitter } = require('events');
 const { CancelToken } = require('axios');
 
 class ResilientDownloader extends EventEmitter {
-  constructor(options = {}) {
+  constructor(options: any = {}) {
     super();
     this.tempDir = options.tempDir || './downloads/temp';
     this.maxRetries = options.maxRetries || 10; // 最大重试次数
@@ -129,8 +129,8 @@ class ResilientDownloader extends EventEmitter {
         headers: headers,
         timeout: this.timeout,
         // 优化TCP连接
-        httpAgent: new require('http').Agent({ keepAlive: true }),
-        httpsAgent: new require('https').Agent({ keepAlive: true }),
+        httpAgent: new (require('http') as any).Agent({ keepAlive: true }),
+        httpsAgent: new (require('https') as any).Agent({ keepAlive: true }),
         cancelToken: cancelTokenSource.token, // 关联取消令牌
       });
 
@@ -145,7 +145,7 @@ class ResilientDownloader extends EventEmitter {
       console.log(`文件总大小: ${totalSize ? this._formatBytes(totalSize) : '未知'}`);
       this.emit('progress', { downloaded: downloadedBytes, total: totalSize });
 
-      return new Promise((resolve, reject) => {
+      return new Promise<void>((resolve, reject) => {
         let lastProgressUpdate = Date.now();
         
         response.data.on('data', (chunk) => {
@@ -312,4 +312,5 @@ async function example() {
 }
 
 // 导出类
-module.exports = ResilientDownloader;
+export default ResilientDownloader;
+export {};
