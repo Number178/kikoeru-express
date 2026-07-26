@@ -29,6 +29,8 @@ function getIdType(id: number | string): string | number {
   }
 }
 
+function getIdDigit(id: string): string;
+function getIdDigit(id: number): number;
 function getIdDigit(id: number | string): number | string {
   const t: string = typeof id;
   switch (t) {
@@ -127,7 +129,7 @@ function getMaxCustomNumber(): number {
   return idSplitter * (ID_TYPE_TO_NUMBER["CC"] + 1) - 1;
 }
 
-function isValidWorkId(id: number | string): boolean {
+function isValidWorkId(id: number): boolean {
   return getIdDigit(id) != 0;
 }
 

@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import compareVersions from 'compare-versions';
 import { configFolderDir } from './config';
-import knexMigrate from './database/knex-migrate';
+import { knexMigrate } from './database/knex-migrate';
 import { knex } from './database/db';
 
 // Before the following version, there is a hash collision issue in the VA table
@@ -45,7 +45,9 @@ export const applyFix = async (oldVersion) => {
 // TODO: refactor to split upgrade lock from upgrade lock file
 class upgradeLock {
   lockFilePath: string;
-  lockFileConfig: object;
+  lockFileConfig: {
+    fixVA?: boolean
+  };
   constructor(fileName = 'update.lock') {
     this.lockFileConfig = {}
     this.lockFilePath = path.join(configFolderDir, fileName);

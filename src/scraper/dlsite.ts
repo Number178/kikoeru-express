@@ -1,6 +1,6 @@
 import cheerio from 'cheerio'; // 解析器
 
-import axios from './axios';
+import { retryGet } from './axios';
 import { nameToUUID, decryptDataIfNeed, getKeyAndIV } from './utils';
 const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
 import { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } from '../filesystem/idConverter';
@@ -207,7 +207,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
   try {
     if (scrapeType === 'html') {
       url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
-      const response = await (axios as any).retryGet(url, {
+      const response = await retryGet(url, {
         retry: {},
         headers: { "cookie": localeKeyTexts.COOKIE_LOCALE } // 自定义请求头
       });
@@ -215,7 +215,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
       work = scrapeDlsiteHtml(data, localeKeyTexts);
     } else if (scrapeType === 'json') {
       url = `${staticUrlPrefix}${rjcode}`;
-      const response = await (axios as any).retryGet(url, {
+      const response = await retryGet(url, {
         retry: {},
         headers: { "cookie": `locale=${language}` } // 自定义请求头
       })
@@ -274,7 +274,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
   const url = `${dynamicUrlPrefix}${rjcode}`;
 
   try {
-    const response = await (axios as any).retryGet(url, { retry: {} });
+    const response = await retryGet(url, { retry: {} });
     response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
     let data = response.data[`${rjcode}`];
     if (data === undefined) {
@@ -282,14 +282,14 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
       // 注意这里的jsonApiUrl是获取静态元数据的url，和上面的不一样
       const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
       try {
-        const response = await (axios as any).retryGet(jsonApiUrl, { retry: {}});
+        const response = await retryGet(jsonApiUrl, { retry: {}});
         response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
         const parentWorkno = response.data[0]?.translation_info?.parent_workno;
         console.log(`[${rjcode}] parent作品为${parentWorkno}`);
         if (parentWorkno) {
           console.log(`[${rjcode}] 读取parent作品动态元数据: ${parentWorkno}`);
           const url = `${dynamicUrlPrefix}${parentWorkno}`;
-          const response = await (axios as any).retryGet(url, { retry: {} });
+          const response = await retryGet(url, { retry: {} });
           response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
           // 将数据替换到顶层的data中
           data = response.data[parentWorkno];
@@ -308,7 +308,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
     if (data && !data.rate_average_2dp && data.translation_info && data.translation_info.parent_workno) {
       const parentWorkno = data.translation_info.parent_workno;
       const url = `${dynamicUrlPrefix}${parentWorkno}`;
-      const response = await (axios as any).retryGet(url, { retry: {} });
+      const response = await retryGet(url, { retry: {} });
       response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
       data.rate_average_2dp = response.data[parentWorkno].rate_average_2dp || 0.0;
     }
@@ -351,7 +351,7 @@ async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
   try {
     // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
     const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
-    const response = await (axios as any).retryGet(jsonApiUrl, { retry: {}});
+    const response = await retryGet(jsonApiUrl, { retry: {}});
     response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
     const info = response.data[0];
@@ -408,7 +408,7 @@ async function scrapeWorkMetadataFromDLsite(id, language, scrapeType, dynamicUrl
 async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, staticUrlPrefixList) {
   // const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
   // try {
-  //   const response = await (axios as any).retryGet(url, {
+  //   const response = await retryGet(url, {
   //     retry: {},
   //     headers: { "cookie": `locale=${language}` } // 自定义请求头
   //   });
@@ -467,7 +467,7 @@ async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, language, static
     for (const staticUrlPrefix of staticUrlPrefixList) {
       // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
       const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
-      const response = await (axios as any).retryGet(jsonApiUrl, { retry: {} });
+      const response = await retryGet(jsonApiUrl, { retry: {} });
       response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
       const original_workno = response.data[0]?.translation_info?.original_workno;

@@ -3,13 +3,12 @@ import path from 'path';
 import express from 'express';
 const router = express.Router();
 import { param, query } from 'express-validator';
-import db from '../database/db';
+import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } from '../filesystem/utils';
 import { idNumberToCode, codeToIdNumber } from '../filesystem/idConverter';
-
 
 const PAGE_SIZE = config.pageSize || 12;
 

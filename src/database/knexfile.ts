@@ -1,12 +1,14 @@
-const path = require('path')
-const { config } = require('../config')
+import path from 'path';
+import { config } from '../config';
 
 const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
 console.warn("using sqlite type: ", sqlite_type)
 config.sqliteType = sqlite_type; // 写回config全局对象
 
 let connection = null; // 数据库连接参数
-let dbSqlImpl = null; // 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
+
+export let dbSqlImpl = null; // 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
+
 if (sqlite_type.includes("sqlite3")) {
   connection = { // 连接参数
     filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
@@ -28,7 +30,8 @@ if (sqlite_type.includes("sqlite3")) {
   };
 }
 
-export const development = {
+export const knexConnections = {
+  development: {
     client: sqlite_type, // 数据库类型
     useNullAsDefault: true,
     connection,
@@ -61,18 +64,18 @@ export const development = {
         }
       }
     }
-  };
+  },
 
-// For migration only. Foreign keys are disabled (SQLite default)
-export const upgrade = {
+  // For migration only. Foreign keys are disabled (SQLite default)
+  upgrade: {
     client: sqlite_type,
     connection: connection,
     migrations: {
       tableName: 'knex_migrations'
     }
-  };
+  },
 
-export const testConfig = {
+  testConfig: {
     client: sqlite_type,
     connection: {
       filename: path.join(__dirname, '../test/db-test.sqlite3'),
@@ -81,8 +84,5 @@ export const testConfig = {
     migrations: {
       tableName: 'knex_migrations'
     }
-  };
-
-export { dbSqlImpl };
-
-export {};
+  },
+};

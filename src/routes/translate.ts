@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import express from 'express';
 const router = express.Router();
 import { query, param, body } from 'express-validator';
-import db from '../database/db';
+import * as db from '../database/db';
 import { config } from '../config';
 import { getTrackList } from '../filesystem/utils';
 import { isValidRequest } from './utils/validate';
@@ -57,7 +57,7 @@ router.get('/translate',
       // console.log(`ai_translate search, page = ${page}, work_id = ${work_id}, file_name = ${file_name}, status = ${status}`)
 
       const query = () => db.getTranslateTasks(work_id, file_name, status);
-      const totalCount = await db.countQuery(query(), 'id');
+      const totalCount: number = await db.countQuery(query(), 'id') as number;
       const limitCount = (page == -1 && work_id > 0) ? totalCount : PAGE_SIZE; // 如果page为-1，且work_id有效，则直接返回这个作品的所有翻译任务
       // console.log("limitCount = ", limitCount);
       let tasks = await query().offset(offset).limit(limitCount).orderBy([{column: 't_translate_task.status', order: 'asc'}, { column: 't_translate_task.updated_at', order: 'desc'}]);

@@ -107,5 +107,3 @@ const initDatabase = async () => {
 }
 
 export { initDatabase };
-
-export {};

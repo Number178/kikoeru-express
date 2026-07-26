@@ -2,7 +2,7 @@
 import express from 'express';
 const router = express.Router();
 import { config } from '../config';
-import db from '../database/db';
+import * as db from '../database/db';
 import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';

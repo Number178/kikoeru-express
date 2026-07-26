@@ -3,7 +3,7 @@ const router = express.Router();
 import { check, validationResult } from 'express-validator';
 import { md5 } from '../auth/utils';
 import { config } from '../config';
-import db from '../database/db';
+import * as db from '../database/db';
 
 
 // 创建一个新用户 (只有 admin 账号拥有权限)

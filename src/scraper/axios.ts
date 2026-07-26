@@ -65,10 +65,7 @@ axios.interceptors.request.use(function (config) {
 //   });
 // });
 
-
-
-
-const retryGet = async (url, config) => {
+export async function retryGet(url, config) {
   let defaultLimit = Config.retry || 5;
   let defaultRetryDelay = Config.retryDelay || 2000;
   let defaultTimeout = 10000;
@@ -112,9 +109,4 @@ const retryGet = async (url, config) => {
     }
   }
 };
-(axios as any).retryGet = retryGet;
-
-
-
-
-export = axios;
+// (axios as any).retryGet = retryGet;

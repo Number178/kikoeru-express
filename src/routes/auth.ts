@@ -3,7 +3,7 @@ import { check, validationResult } from 'express-validator';
 import expressJwt from 'express-jwt';
 
 import { signToken, md5 } from '../auth/utils';
-import db from '../database/db';
+import * as db from '../database/db';
 
 import { config } from '../config';
 

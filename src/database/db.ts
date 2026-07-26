@@ -1,13 +1,18 @@
-const fs = require('fs');
-const path = require('path');
-const { config } = require('../config');
-const { AILyricTaskStatus } = require('../common');
-const { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } = require('../filesystem/idConverter');
-const { dlsite_tag_uncensored_lut } = require('../scraper/dlsite_tag_uncensored_lut');
-const { ensureIsJsonObject } = require('../filesystem/utils');
-const { dbSqlImpl } = require('./knexfile');
-const { nameToUUID } = require('../scraper/utils');
+import fs from 'fs';
+import path from 'path';
+import { config } from '../config';
+import { AILyricTaskStatus } from '../common';
+import { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } from '../filesystem/idConverter';
+import { dlsite_tag_uncensored_lut } from '../scraper/dlsite_tag_uncensored_lut';
+import { ensureIsJsonObject } from '../filesystem/utils';
+import { dbSqlImpl } from './knexfile';
+import { nameToUUID } from '../scraper/utils';
+import { knexConnections } from './knexfile';
+import knexMaker from 'knex';
 
+// knex 操作数据库
+const environment = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
+const knex = knexMaker(knexConnections[environment]);
 
 function mysqlCheckTableExists(connection, tableName) {
   return new Promise((resolve, reject) => {
@@ -32,7 +37,7 @@ function mysqlCheckTableExists(connection, tableName) {
 
 async function checkDatabaseExists() {
   console.log('checkDatabaseExists: ', config.sqliteType);
-  if (config.sqliteType.includes("sqlite")) {
+  if (config.sqliteType.includes("sqlite3")) {
     const sqlitePath = path.join(config.databaseFolderDir, 'db.sqlite3');
     const exists = fs.existsSync(sqlitePath);
     console.log('checkDatabaseExists sqlite file path: : ', sqlitePath, ' exists: ', exists);
@@ -49,10 +54,6 @@ async function checkDatabaseExists() {
 }
 
 
-// knex 操作数据库
-const connEnv = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
-const conn = require('./knexfile')[connEnv]
-const knex = require('knex')(conn);
 
 // 各类数据库修复
 async function fixDatabase(){
@@ -842,10 +843,10 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
     .orderBy(orderBy, sortOption).orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
 
   if (filter) {
-    totalCount = await countQuery(query().where('progress', '=', filter), 'id');
+    totalCount = await countQuery(query().where('progress', '=', filter), 'id') as number;
     works = await query().where('progress', '=', filter).limit(limit).offset(offset);
   } else {
-    totalCount = await countQuery(query(), 'id');
+    totalCount = await countQuery(query(), 'id') as number;
     works = await query().limit(limit).offset(offset);
   }
 
@@ -869,7 +870,7 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
     .join(histroyQuery, 'histroy.work_id', 'staticMetadata.id')
     .orderBy('play_updated_at', sortOption);
 
-  totalCount = await countQuery(query(), 'id');
+  totalCount = await countQuery(query(), 'id') as number;
   works = await query().limit(limit).offset(offset);
 
   return {works, totalCount}
@@ -1015,18 +1016,4 @@ export {
   customWorkMetadata,
   fillNewCustomMetaInfo,
   fixDatabase
-};
-
-export default {
-  knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
-  updateWorkLyricStatus, updateWorkLocalLyricStatus, updateWorkAILyricStatus,
-  getLabels, getMetadata,
-  createUser, updateUserPassword, resetUserPassword, deleteUser,
-  getWorksWithReviews, updateUserReview, deleteUserReview,
-  getPlayHistroy, updatePlayHistroy, deletePlayHistroy,
-  createTranslateTask, getTranslateTasks, markWorkAILyricStatus,
-  nsfwFilter, lyricFilter,
-  getWorkMemo, setWorkMemo,
-  advanceSearch, uncensorDlsiteTags,
-  checkDatabaseExists, countQuery, customWorkMetadata, fillNewCustomMetaInfo, fixDatabase
 };

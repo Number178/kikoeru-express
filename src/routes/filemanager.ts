@@ -3,7 +3,7 @@ const fs = require('fs').promises;
 import express from 'express';
 const router = express.Router();
 import { param, body } from 'express-validator';
-import db from '../database/db';
+import * as db from '../database/db';
 import { config } from '../config';
 import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, ensureIsJsonObject } from '../filesystem/utils';

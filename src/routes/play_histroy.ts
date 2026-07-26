@@ -3,7 +3,7 @@ import express from 'express';
 const router = express.Router();
 import { query, body } from 'express-validator';
 import { config } from '../config';
-import db from '../database/db';
+import * as db from '../database/db';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 

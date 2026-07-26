@@ -471,7 +471,15 @@ function getWorkActualPath(rootFolderName, relativePath) {
   }
   return path.join(rootFolder.path, relativePath);
 }
-async function* getFolderList(rootFolder, current = '', depth = 0, logger = console ) { // 异步生成器函数 async function*() {}
+
+interface MiniConsole {
+  log: AnyFunction;
+  info: AnyFunction;
+  debug: AnyFunction;
+  warn: AnyFunction;
+  error: AnyFunction;
+}
+async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniConsole = console ) { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
 

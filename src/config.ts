@@ -80,6 +80,14 @@ interface Config {
   transcodeKeepCount: number;
   kikoeruMetaServerUrl: string;
   metaCryptoKey: string;
+  sqliteType?: "sqlite3" | "better-sqlite3" | "mysql";
+  mysqlConnection?: {
+    host: string; // like "192.168.1.1"
+    port: number,
+    user: string,
+    password: string,
+    database: string,
+  }
 }
 
 function voiceWorkDefaultPath(): string {
@@ -92,6 +100,7 @@ function voiceWorkDefaultPath(): string {
 
 const defaultConfig: Config = {
   version: pjson.version,
+  sqliteType: "sqlite3",
   production: nodeEnv === 'production' ? true : false,
   dbBusyTimeout: 1000,
   checkUpdate: true,

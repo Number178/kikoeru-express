@@ -2,18 +2,17 @@ import fs from 'fs';
 import path from 'path';
 import LimitPromise from 'limit-promise';
 
-const axios = require('../scraper/axios');
-const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
-const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
-const db = require('../database/db');
-const { createSchema } = require('../database/schema');
-const { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } = require('./utils');
-const { md5 } = require('../auth/utils');
-const { nameToUUID } = require('../scraper/utils');
-
-const { config } = require('../config');
-const { updateLock } = require('../upgrade');
-const idConverter = require('./idConverter');
+import { retryGet } from '../scraper/axios';
+import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
+import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
+import * as db from '../database/db';
+import { createSchema } from '../database/schema';
+import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } from './utils';
+import { md5 } from '../auth/utils';
+import { nameToUUID } from '../scraper/utils';
+import { config } from '../config';
+import { updateLock } from '../upgrade';
+import idConverter = require('./idConverter');
 const isCustomCode = idConverter.isCustomCode;
 
 // kikoeru-meta api 抓取
@@ -205,7 +204,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     // asmr one 抓取
-    return await scrapeWorkMetadataFromAsmrOne(id, tagLanguage)
+    return await scrapeWorkMetadataFromAsmrOne(id)
   } catch(error) {
     LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
   }
@@ -390,7 +389,7 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
       // 不要用streaming下载，外网服务器不稳定，pipe容易出问题，会导致网络异常漏到retryGet外面，
       // 网络下载要么成功要么失败，不要把异常状态漏到外面，屏蔽责任。
       // 几百K的图像搞什么流式下载呀？？？徒增复杂性
-      const imageRes = await axios.retryGet(url, { retry: {}, responseType: 'arraybuffer' });
+      const imageRes = await retryGet(url, { retry: {}, responseType: 'arraybuffer' });
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg network response got`);
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg 下载成功.`);

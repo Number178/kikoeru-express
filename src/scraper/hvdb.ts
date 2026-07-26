@@ -1,7 +1,6 @@
-// @ts-nocheck
-const cheerio = require('cheerio'); // 解析器
+import * as cheerio from 'cheerio';
 
-const axios = require('./axios'); // 数据请求
+const { retryGet } = require('./axios'); // 数据请求
 const { nameToUUID, hasLetter } = require('./utils');
 const { idNumberToCode } = require('../filesystem/idConverter');
 
@@ -9,7 +8,7 @@ const { idNumberToCode } = require('../filesystem/idConverter');
 function scrapeHvdbHtml(data) {
   // 转换成 jQuery 对象
   const $ = cheerio.load(data);
-  const work = {tags: [], vas: []};
+  const work = { tags: [], vas: [], title: "", circle: { id: "", name: "" }, nsfw: false, id: 0 };
   work.title = $('input#Name').attr('value');
 
   function getId(text) {
@@ -56,12 +55,12 @@ function scrapeHvdbHtml(data) {
  * Scrapes work metadata from public HVDB page HTML.
  * @param {number} id Work id.
  */
-const scrapeWorkMetadataFromHVDB = id => new Promise((resolve, reject) => {
+const scrapeWorkMetadataFromHVDB = (id: number) => new Promise((resolve, reject) => {
   const rjcode = idNumberToCode(id);
   const url = `https://hvdb.me/Dashboard/WorkDetails/${rjcode}`;
 
   console.log(`[${rjcode}] 从 HVDB 抓取元数据...`);
-  axios.retryGet(url, { retry: {} })
+  retryGet(url, { retry: {} })
     .then(response => {
       console.log('res HVDB');
       return response.data;

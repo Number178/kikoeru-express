@@ -23,7 +23,6 @@ const signToken = (user: any) => {
 
 const cmd5 = (str: string) => md5(str + config.md5secret);
 
-
 export {
   signToken,
   cmd5 as md5,

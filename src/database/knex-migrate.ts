@@ -148,7 +148,7 @@ async function applyStepOption (command, umzug, opts, steps) {
   }
 }
 
-async function knexMigrate (command, flags, progress) {
+export async function knexMigrate (command, flags, progress) {
   flags = flags || {}
   progress = progress || function () {}
 
@@ -192,5 +192,3 @@ async function knexMigrate (command, flags, progress) {
     umzug.storage.knex.destroy()
   }
 }
-
-export = knexMigrate;
