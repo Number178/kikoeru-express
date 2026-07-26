@@ -64,7 +64,7 @@ function makeApp() {
 
   app.use(express.static(path.join(__dirname, './public')));
 
-  app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response) => {
+  app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (err.name === 'UnauthorizedError') {
       res.set("WWW-Authenticate", "Bearer realm=\"Authorization Required\"");
       res.status(401).send({ error: err.message });

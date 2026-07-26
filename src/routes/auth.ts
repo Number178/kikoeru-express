@@ -57,9 +57,9 @@ router.get('/me', (req: express.Request & { user?: { name: string, group: string
   const auth = config.auth;
   let user;
   if (config.auth) {
-    user = { name: 'admin', group: 'administrator' };
-  } else {
     user = { name: req.user.name, group: req.user.group };
+  } else {
+    user = { name: 'admin', group: 'administrator' };
   }
   res.send({ user, auth });
 });
