@@ -1,8 +1,7 @@
 import cheerio from 'cheerio'; // 解析器
-
 import { retryGet } from './axios';
-import { nameToUUID, hasLetter } from './utils';
-import { idNumberToCode, getIdDigit, getIDTypeString } from '../filesystem/idConverter';
+import { nameToUUID } from './utils';
+import { idNumberToCode, getIdDigitFromString } from '../filesystem/idConverter';
 
 let asmrOneApiUrl = '';
 
@@ -14,7 +13,7 @@ async function updateAsmrOneApiUrl() {
       headers: { "cookie": 'locale=zh-cn' },
     });
 
-    const $ = cheerio.load(response.data)
+    const $ = cheerio.load(response.data);
 
     asmrOneApiUrl = $('link[rel="preconnect"][as="fetch"]').attr('href');
 
@@ -28,11 +27,10 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
   if (asmrOneApiUrl === '') await updateAsmrOneApiUrl();
 
   const rjcode = idNumberToCode(id);
-  const idTypeString = getIDTypeString(id);
 
   // if (idTypeString !== "RJ") throw Error(`ASMR ONE can only handle RJ, ${idTypeString}, id = ${id}, typeof(id) = ${typeof(id)}`)
 
-  const digits = getIdDigit(rjcode);
+  const digits = getIdDigitFromString(rjcode);
   const url = `${asmrOneApiUrl}/api/workInfo/${digits}`;
   const response = await retryGet(url, {
     retry: {},

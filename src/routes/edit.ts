@@ -1,14 +1,14 @@
 import express from 'express';
 import { param } from 'express-validator';
-const router = express.Router();
 import { isValidRequest } from './utils/validate';
 import { customWorkMetadata } from '../database/db';
 import os from 'os';
 import fs from 'fs';
 
-const multer  = require('multer');
-import { idNumberToCode } from '../filesystem/idConverter';
+import multer from 'multer';
 import { getCoverPath } from '../filesystem/utils';
+
+const router = express.Router();
 const upload = multer({ dest: os.tmpdir() });
 
 router.post('/work/:id',
@@ -24,21 +24,20 @@ router.post('/work/:id',
       res.send({ success: true });
     } catch(err) {
       console.error(err);
-      res.status(500).send({ error: "修改作品meta失败：" + err.message })
+      res.status(500).send({ error: "修改作品meta失败：" + err.message });
     }
   }
-)
+);
 
 // 更新作品封面，需要作品的id，和image图像的base64编码
 router.post('/img/:id',
   param('id').isInt(),
   upload.single('file'),
-  async (req, res, next) => {
+  async (req: express.Request & { file?: multer.MulterFile }, res) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
-    const imgFile = (req as any).file;
+    const imgFile = req.file;
     const coverType = req.body.type;
-    const rjcode = idNumberToCode(work_id);
 
     if (imgFile.mimetype != "image/jpeg") {
       res.status(500).send({success: false, message: "图像文件非jpeg，无法保存自定义封面，目前只支持jpeg格式的封面"});
@@ -58,17 +57,16 @@ router.post('/img/:id',
     console.log("work edit img: ", work_id, coverType, imgFile);
     res.send({success: true});
   }
-)
+);
 
 // 恢复原始作品封面
 router.post('/recover/img/:id',
   param('id').isInt(),
   upload.single('file'),
-  async (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
     const coverType = req.body.type;
-    const rjcode = idNumberToCode(work_id);
 
     const type = coverType || 'main'; // 'main', 'sam', '240x240', '360x360'
 
@@ -83,6 +81,6 @@ router.post('/recover/img/:id',
       res.send({success: false, message: "origin cover not exists"});
     }
   }
-)
+);
 
-export = router;
+export default router;

@@ -1,12 +1,12 @@
 import watcher from '@parcel/watcher';
 import path from 'path';
 import fs from 'fs';
-const { config } = require('../config');
+import { config } from '../config';
 import * as db from '../database/db';
 import * as idConverter from './idConverter';
 import { processFolder } from './scannerModules';
 import { scanTaskQueue } from '../utils/TaskQueue';
-const { tryMatchWorkCodeFromTopPath, getWorkActualPath } = require('./utils');
+import { tryMatchWorkCodeFromTopPath, getWorkActualPath } from './utils';
 
 const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
 
@@ -27,7 +27,7 @@ function buildIgnorePatterns(maxDepth) {
   ];
 }
 
-function isDirectory(filePath: any) {
+function isDirectory(filePath: string) {
   try {
     return fs.statSync(filePath).isDirectory();
   } catch {
@@ -35,7 +35,7 @@ function isDirectory(filePath: any) {
   }
 }
 
-function isWithinDepthLimit(rootPath: any, absolutePath: any, maxDepth: any) {
+function isWithinDepthLimit(rootPath: string, absolutePath: string, maxDepth: number) {
   const depth = getDepth(rootPath, absolutePath);
   return depth <= maxDepth;
 }
@@ -85,7 +85,7 @@ async function handleNewWork(rootFolderName, code, codeFolderPath) {
     rootFolderName: rootFolderName,
     code
   };
-  await (processFolder as any)(folder);
+  await processFolder(folder);
 }
 
 function collectFolderChange(rootFolderName, relativePath, eventType) {
@@ -102,7 +102,7 @@ function collectFolderChange(rootFolderName, relativePath, eventType) {
 function normalizeAndGetUniqueCodes() {
   const codeMap = new Map();
 
-  for (const [key, change] of pendingFolderChanges) {
+  for (const [, change] of pendingFolderChanges) {
     const result = tryMatchWorkCodeFromTopPath(change.relativePath);
 
     if (!result) {

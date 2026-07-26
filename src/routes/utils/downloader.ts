@@ -1,15 +1,33 @@
-// @ts-nocheck
 // 断点续传下载功能
-
 
 import fs from 'fs';
 import path from 'path';
-import axios from '../../scraper/axios';
 import { EventEmitter } from 'events';
-import { CancelToken } from 'axios';
+import axios from 'axios';
+import http from 'http';
+import https from 'https';
 
+interface TaskInfo extends DownloaderOptions {
+  stop: boolean;
+}
+
+interface DownloaderOptions {
+  tempDir?: string;
+  maxRetries?: number;
+  retryDelay?: number;
+  chunkSize?: number;
+  timeout?: number;
+  taskInfo?: TaskInfo;
+}
 class ResilientDownloader extends EventEmitter {
-  constructor(options: any = {}) {
+  private tempDir: string;
+  private maxRetries: number;
+  private retryDelay: number;
+  private chunkSize: number;
+  private timeout: number;
+  private taskInfo: TaskInfo;
+
+  constructor(options: DownloaderOptions = {}) {
     super();
     this.tempDir = options.tempDir || './downloads/temp';
     this.maxRetries = options.maxRetries || 10; // 最大重试次数
@@ -98,7 +116,7 @@ class ResilientDownloader extends EventEmitter {
       const headResponse = await axios.head(url, { timeout: this.timeout });
       supportsRange = headResponse.headers['accept-ranges'] === 'bytes';
     } catch (error) {
-      console.log('HEAD请求失败，假设服务器支持范围请求');
+      console.log('HEAD请求失败，假设服务器支持范围请求: ', error);
     }
 
     if (!supportsRange && existingSize > 0) {
@@ -112,7 +130,7 @@ class ResilientDownloader extends EventEmitter {
     });
 
     let downloadedBytes = startByte;
-    let totalSize = null;
+    let totalSize: number;
 
     try {
       const headers = {};
@@ -121,7 +139,7 @@ class ResilientDownloader extends EventEmitter {
       }
 
       // 创建一个 CancelToken source，用于中断axios流
-      const cancelTokenSource = CancelToken.source();
+      const cancelTokenSource = axios.CancelToken.source();
 
       const response = await axios({
         method: 'GET',
@@ -130,8 +148,8 @@ class ResilientDownloader extends EventEmitter {
         headers: headers,
         timeout: this.timeout,
         // 优化TCP连接
-        httpAgent: new (require('http') as any).Agent({ keepAlive: true }),
-        httpsAgent: new (require('https') as any).Agent({ keepAlive: true }),
+        httpAgent: new http.Agent({ keepAlive: true }),
+        httpsAgent: new https.Agent({ keepAlive: true }),
         cancelToken: cancelTokenSource.token, // 关联取消令牌
       });
 
@@ -140,7 +158,7 @@ class ResilientDownloader extends EventEmitter {
       if (contentRange) {
         totalSize = parseInt(contentRange.split('/')[1]);
       } else {
-        totalSize = parseInt(response.headers['content-length']) || null;
+        totalSize = parseInt(response.headers['content-length'] as string) || -1;
       }
 
       console.log(`文件总大小: ${totalSize ? this._formatBytes(totalSize) : '未知'}`);
@@ -270,48 +288,5 @@ class ResilientDownloader extends EventEmitter {
   }
 }
 
-// 使用示例
-async function example() {
-  const downloader = new ResilientDownloader({
-    tempDir: './temp_downloads',
-    maxRetries: 5,
-    retryDelay: 60000, // 1分钟
-    // chunkSize: 10 * 1024 * 1024, // 10MB
-    taskInfo: {}, // taskInfo用于中断下载任务
-  });
-
-  // 监听事件
-  downloader.on('progress', (data) => {
-    if (data.percentage) {
-      console.log(`进度: ${data.percentage.toFixed(1)}%`);
-    }
-  });
-
-  downloader.on('retry', (data) => {
-    console.log(`第 ${data.attempt} 次重试...`);
-  });
-
-  downloader.on('complete', (data) => {
-    console.log(`下载完成: ${data.outputPath}`);
-  });
-
-  downloader.on('error', (data) => {
-    console.error(`下载错误: ${data.error.message}`);
-  });
-
-  try {
-    await downloader.download(
-      'https://example.com/large-file.zip',
-      './downloads/large-file.zip'
-    );
-  } catch (error) {
-    console.error('最终下载失败:', error.message);
-  }
-
-  // 清理临时文件
-  downloader.cleanup();
-}
-
 // 导出类
 export default ResilientDownloader;
-export {};

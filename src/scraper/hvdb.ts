@@ -1,8 +1,7 @@
 import * as cheerio from 'cheerio';
-
-const { retryGet } = require('./axios'); // 数据请求
-const { nameToUUID, hasLetter } = require('./utils');
-const { idNumberToCode } = require('../filesystem/idConverter');
+import { retryGet } from './axios'; // 数据请求
+import { nameToUUID, hasLetter } from './utils';
+import { idNumberToCode } from '../filesystem/idConverter';
 
 // 修复之前抓取hvdb数据的bug，之前声优名字只能抓到最后一个单字而不是完整的名字，这里修复
 function scrapeHvdbHtml(data) {
@@ -25,7 +24,7 @@ function scrapeHvdbHtml(data) {
   };
 
   // sfw
-  work.nsfw = !$('input[name="SFW"]').attr('checked')
+  work.nsfw = !$('input[name="SFW"]').attr('checked');
 
   // tags
   $('a[href*="TagWorks"]').each((idx, e) => {
@@ -34,7 +33,7 @@ function scrapeHvdbHtml(data) {
       id: getId(elem.attr('href')),
       name: elem.text(),
     });
-  })
+  });
 
   // vas
   $('a[href*="CVWorks"]').each((idx, e) => {
@@ -47,7 +46,7 @@ function scrapeHvdbHtml(data) {
       id: nameToUUID(cvName),
       name: cvName,
     });
-  })
+  });
   return work;
 }
 
@@ -55,7 +54,7 @@ function scrapeHvdbHtml(data) {
  * Scrapes work metadata from public HVDB page HTML.
  * @param {number} id Work id.
  */
-const scrapeWorkMetadataFromHVDB = (id: number) => new Promise((resolve, reject) => {
+export const scrapeWorkMetadataFromHVDB = (id: number) => new Promise<ReturnType<typeof scrapeHvdbHtml>>((resolve, reject) => {
   const rjcode = idNumberToCode(id);
   const url = `https://hvdb.me/Dashboard/WorkDetails/${rjcode}`;
 
@@ -88,9 +87,3 @@ const scrapeWorkMetadataFromHVDB = (id: number) => new Promise((resolve, reject)
       }
     });
 });
-
-module.exports = {
-  scrapeWorkMetadataFromHVDB,
-};
-
-export {};

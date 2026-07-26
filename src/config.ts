@@ -12,12 +12,6 @@ const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
 export const configFolderDir: string = path.join(genDefaultDataPath(), 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
 import pjson from '../package.json';
-import compareVersions from 'compare-versions';
-
-// Before the following version, there is no version tracking
-const versionWithoutVerTracking = '0.4.1';
-// Before the following version, db path is using the absolute path in databaseFolderDir of config.json
-const versionDbRelativePath = '0.5.8';
 
 // 默认情况下 cover/sqlite/config目录在哪个文件夹
 function genDefaultDataPath(): string {
@@ -162,7 +156,7 @@ export let config: Config = readOrMakeConfig();
 
 // 从本地读取config，或者创建一个默认config
 function readOrMakeConfig(): Config {
-  console.log(`readOrMakeConfig called, configPath: ${configPath}, configFolderDir: ${configFolderDir}`)
+  console.log(`readOrMakeConfig called, configPath: ${configPath}, configFolderDir: ${configFolderDir}`);
   // TODO: refactor global side effect
   if (!fs.existsSync(configPath)) {
     if (!fs.existsSync(configFolderDir)) {
@@ -217,7 +211,7 @@ export function setNewConfigValue(newConfigValues: Partial<Config>) {
 // 实时处理某些配置参数
 // 有些值需要特殊处理，例如相对路径需要被处理成绝对路径
 function fixSomeConfigParameter(inputConfig: Config): Config {
-  const outputConfig = Object.assign({}, cloneDeep(defaultConfig), cloneDeep(inputConfig))
+  const outputConfig = Object.assign({}, cloneDeep(defaultConfig), cloneDeep(inputConfig));
 
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 

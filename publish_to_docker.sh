@@ -27,16 +27,18 @@ sudo docker buildx build \
     . \
     --push
 
+npm run build
 sudo docker buildx build \
     --platform linux/amd64 \
     -t number17/kikoeru:alpha \
     . \
     --push
 
+npm run build
 sudo docker buildx build \
     --platform linux/arm64,linux/amd64,linux/arm/v7 \
     -t number17/kikoeru \
-    -t number17/kikoeru:v0.6.14-20251012 \
+    -t number17/kikoeru:v0.6.14-20260502 \
     . \
     --push
 

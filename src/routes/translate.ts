@@ -13,30 +13,6 @@ import { joinFragments } from './utils/url';
 
 const PAGE_SIZE = config.pageSize || 12;
 
-function generateDummyTaskPage(page) {
-  // generate dummy tasks
-  const totalCount = 110;
-  const totalPage = Math.ceil(totalCount / PAGE_SIZE);
-  let taskCount = page === totalPage ? 2 : PAGE_SIZE;
-  return {
-    pagination: {
-      currentPage: page,
-      pageSize: PAGE_SIZE,
-      totalCount,
-    },
-    tasks: Array(taskCount).fill(0).map((_, i) => {
-      return {
-        id: 1220000 + page * PAGE_SIZE * 1000 + i,
-        work_id: 1000 + i % 7,
-        audio_path: `some/path/${page}_${i}_${Math.round(Math.random() * 100)}.mp3`,
-        status: i % AILyricTaskStatus.COUNT,
-        worker_name: "a ai translate worker",
-        worker_status: "transcripting 70%",
-      }
-    }),
-  };
-}
-
 // 搜索翻译任务
 // page = -1时，直接返回所有结果，并且需要保证work_id必须是一个有效值
 router.get('/translate',
@@ -44,7 +20,7 @@ router.get('/translate',
   query('work_id').optional({nullable: true}).isInt(),
   query('file_name').optional({nullable: true}).isString(),
   query('status').isJSON(),
-  async (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
 
     const page = parseInt(req.query.page);
@@ -81,32 +57,30 @@ router.get('/translate',
 router.put('/translate/:id/:index', 
   param('id').isInt(),
   param('index').isInt(),
-  async (req, res, next) => {
+  async (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    const work_id = req.params.id;
-    const file_id = req.params.index;
+    const work_id = parseInt(req.params.id as string);
+    const file_id = req.params.index as string;
 
     let work = null;
     try {
-      work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first()
+      work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
     } catch (err) { next(err); return; }
 
-    // @ts-ignore
-        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
+    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
     if (!rootFolder) {
-      // @ts-ignore
         res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器`});
       return;
     }
 
-    let filePath = "";
-    let audioPath = "";
+    let filePath: string;
+    let audioPath: string;
     try {
       const workDir = path.join(rootFolder.path, work.dir);
-      const tracks = await getTrackList(work_id, workDir, {/* dummy memo */} )
+      const tracks = await getTrackList(work_id, workDir, {/* dummy memo */} );
       const track = tracks[file_id];
-      audioPath = path.join(track.subtitle || '', track.title)
+      audioPath = path.join(track.subtitle || '', track.title);
       filePath = path.join(workDir, audioPath);
       if (!fs.existsSync(filePath)) {
         res.status(500).send({error: `找不到具体的音频文件: "${filePath}"，请尝试重启服务器`});
@@ -119,20 +93,20 @@ router.put('/translate/:id/:index',
 
     try {
       const ids = await db.createTranslateTask(work_id, audioPath);
-      res.send({ id: ids[0] })
-      const username = config.auth ? (req as any).user.name : 'admin';
+      res.send({ id: ids[0] });
+      const username = config.auth ? req.user.name : 'admin';
       db.markWorkAILyricStatus(work_id, username, true);
     } catch (err) {
       res.status(500).send({error: err.message});
       return;
     }
   }
-)
+);
 
 // 删除翻译任务
 router.delete('/translate/:id',
   param('id').isInt(),
-  async function(req, res, next) {
+  async function(req: express.Request & { user?: { name: string, group: string } }, res) {
     if(!isValidRequest(req, res)) return;
 
     const id = parseInt(req.params.id);
@@ -145,7 +119,7 @@ router.delete('/translate/:id',
         const work_id = task.work_id;
 
         // delete
-        await db.knex('t_translate_task').select('*').where('id', '=', id).first().del()
+        await db.knex('t_translate_task').select('*').where('id', '=', id).first().del();
         const lyric_path = path.join(config.lyricFolderDir, `${id}.lrc`);
         if (fs.existsSync(lyric_path)) {
           fs.unlinkSync(lyric_path);
@@ -157,7 +131,7 @@ router.delete('/translate/:id',
               .where('work_id', '=', work_id)
               .first();
         if (!remainTask) {
-          const username = config.auth ? (req as any).user.name : 'admin';
+          const username = config.auth ? req.user.name : 'admin';
           await db.markWorkAILyricStatus(work_id, username, false);
           console.log(`work[${work_id}] has no translate task no, clear its ai lyric status`);
         }
@@ -165,16 +139,16 @@ router.delete('/translate/:id',
 
       res.send({ result: "success" });
     } catch (err) {
-      res.status(500).send({error: "删除翻译任务失败：" + err.message})
+      res.status(500).send({error: "删除翻译任务失败：" + err.message});
     }
   }
-)
+);
 
 // 获取任务状态，用来检查翻译任务是否仍然有效
 router.get('/translate/get',
   query('id').isInt(),
   query('secret').isString(),
-  async function(req, res, next) {
+  async function(req, res) {
     if(!isValidRequest(req, res)) return;
 
     const id = parseInt(req.query.id);
@@ -188,15 +162,15 @@ router.get('/translate/get',
       console.log(`get task[${id}] status = `, task);
       res.send({ task });
     } catch (err) {
-      res.status(500).send({error: "获取翻译任务状态失败：" + err.message})
+      res.status(500).send({error: "获取翻译任务状态失败：" + err.message});
     }
   } 
-)
+);
 
 // 重试翻译任务
 router.post('/translate/redo/:id',
   param('id').isInt(),
-  async function(req, res, next) {
+  async function(req, res) {
     if(!isValidRequest(req, res)) return;
 
     const id = parseInt(req.params.id);
@@ -212,21 +186,21 @@ router.post('/translate/redo/:id',
       });
       res.send({ counts });
     } catch (err) {
-      res.status(500).send({error: "重试翻译任务失败：" + err.message})
+      res.status(500).send({error: "重试翻译任务失败：" + err.message});
     }
   } 
-)
+);
 
 // 申请翻译任务，返回任务id和secret
 router.post('/translate/acquire', 
   body('worker_name').isString(),
-  async function(req, res, next) {
+  async function(req, res) {
     if(!isValidRequest(req, res)) return;
     const worker_name = req.body.worker_name;
     // console.log('translation worker try acquire task:', worker_name)
 
     try {
-      const secret = crypto.randomBytes(32).toString('hex')
+      const secret = crypto.randomBytes(32).toString('hex');
       const count = await db.knex('t_translate_task')
         .where(
           'id', '=',
@@ -242,11 +216,11 @@ router.post('/translate/acquire',
           worker_name,
           worker_status: "task acquired",
           secret,
-        })
+        });
         // .returning('id'); // returning is not working on current version of sqlite3
 
       if (count == 0) {
-        res.status(404).send({error: "无待认领的翻译任务"})
+        res.status(404).send({error: "无待认领的翻译任务"});
         return;
       }
 
@@ -261,14 +235,14 @@ router.post('/translate/acquire',
       res.status(500).send({error: "申请翻译任务失败：" + err.message});
     }
   }
-)
+);
 
 // worker更新翻译任务状态，比如已经翻译了多少
 router.post('/translate/status', 
   body('id').isString(),
   body('secret').isString(),
   body('worker_status').isString(),
-  async function(req, res, next) {
+  async function(req, res) {
     if(!isValidRequest(req, res)) return;
     const id = req.body.id;
     const secret = req.body.secret;
@@ -286,24 +260,23 @@ router.post('/translate/status',
         ).update({
           worker_status
         });
-      res.send({ success: count == 1 })
+      res.send({ success: count == 1 });
     } catch(err) {
-      console.log(err.message)
-      res.status(500).send({success: false, error: "申请翻译任务失败：" + err.message})
+      console.log(err.message);
+      res.status(500).send({success: false, error: "申请翻译任务失败：" + err.message});
     }
   }
-)
+);
 
 router.get('/translate/download', 
   query('id').isInt(),
   query('secret').isString(),
-  async function(req, res, next) {
+  async function(req, res) {
     const task_id = req.query.id;
     const secret = req.query.secret;
 
     try {
       const task = await db.knex('t_translate_task')
-        // @ts-ignore
         .select('t_translate_task.audio_path', 't_work.root_folder', 't_work.dir')
         .leftJoin('t_work', 't_translate_task.work_id', 't_work.id')
         .where('t_translate_task.id', '=', task_id)
@@ -332,14 +305,13 @@ router.get('/translate/download',
           res.download(path.join(rootFolder.path, task.dir, task.audio_path));
         }
       } else {
-        // @ts-ignore
-        res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
+        res.status(500).send({error: `找不到文件夹: "${task.root_folder}"，请尝试重启服务器或重新扫描.`});
       }
     } catch (err) {
       res.status(404).send({error: `下载翻译音频文件失败 ${err.message}`});
     }
   }
-)
+);
 
 // 翻译完成，或者翻译失败
 router.post('/translate/finish', 
@@ -347,16 +319,16 @@ router.post('/translate/finish',
   body('secret').isString(),
   body('success').isBoolean(),
   body('lrc_content').isString(),
-  async function(req, res, next) {
-    console.log("translate finished called")
+  async function(req, res) {
+    console.log("translate finished called");
     if(!isValidRequest(req, res)) return;
-    console.log("translate finished is valid")
+    console.log("translate finished is valid");
 
     const id = req.body.id;
     const secret = req.body.secret;
     const success = req.body.success;
     const lrc_content = req.body.lrc_content || "";
-    console.log("translate finished: ", id, success)
+    console.log("translate finished: ", id, success);
 
     try {
       const task = await db.knex('t_translate_task')
@@ -375,8 +347,8 @@ router.post('/translate/finish',
         }
         
         const lyric_path = path.join(lyricFolder, `${task.id}.lrc`);
-        fs.writeFileSync(lyric_path, lrc_content) // overwrite
-        console.log("save lrc to: ", lyric_path)
+        fs.writeFileSync(lyric_path, lrc_content); // overwrite
+        console.log("save lrc to: ", lyric_path);
 
         await db.knex('t_translate_task')
           .where('id', '=', id)
@@ -386,19 +358,19 @@ router.post('/translate/finish',
           .where('id', '=', id)
           .update({ status: AILyricTaskStatus.ERROR, secret: "" });
       }
-      res.send({})
+      res.send({});
     } catch(err) {
-      console.log(err.message, err.stack)
-      res.status(500).send({success: false, error: "完结翻译任务失败：" + err.message})
+      console.log(err.message, err.stack);
+      res.status(500).send({success: false, error: "完结翻译任务失败：" + err.message});
     }
   }
-)
+);
 
 // 获取翻译结果
 router.get('/translate/lrc',
   query('id').isInt({min: 0}),
-  async (req, res, next) => {
-    console.log("translate get lrc called")
+  async (req, res) => {
+    console.log("translate get lrc called");
     if(!isValidRequest(req, res)) return;
 
     const id = req.query.id;
@@ -423,10 +395,9 @@ router.get('/translate/lrc',
 
       res.send({ lrcContent: lrc_content });
     } catch(err) {
-      console.log(err.message, err.stack)
-      res.status(500).send({success: false, error: "下载翻译歌词失败：" + err.message})
+      console.log(err.message, err.stack);
+      res.status(500).send({success: false, error: "下载翻译歌词失败：" + err.message});
     }
 });
 
-export = router;
-
+export default router;

@@ -7,9 +7,9 @@ import { knexMigrate } from './database/knex-migrate';
 import { knex } from './database/db';
 
 // Before the following version, there is a hash collision issue in the VA table
-const versionVAHashCollisionFixed = '0.6.0-rc.2'
+const versionVAHashCollisionFixed = '0.6.0-rc.2';
 // Before the following version, the knexfile path uses relative path to CWD, which causes a bunch of problems on Mac OS
-const versionKnexfilePathFixed = '0.6.0-rc.4'
+const versionKnexfilePathFixed = '0.6.0-rc.4';
 
 export const applyFix = async (oldVersion) => {
   if (compareVersions.compare(oldVersion, versionVAHashCollisionFixed, '<')) {
@@ -27,19 +27,19 @@ export const applyFix = async (oldVersion) => {
   if (compareVersions.compare(oldVersion, versionKnexfilePathFixed, '<')) {
     if (process.platform === 'darwin') {
       // Skip to v0.6.0-rc.0
-      await knexMigrate('skipAll', { to: '20210206141840' }, undefined as any);
+      await knexMigrate('skipAll', '20210206141840');
       const results = await knex.raw('PRAGMA table_info(\'t_va\')');
       if (results[0]['type'] === 'integer') {
         // Fill VA ids, migrate to v0.6.0-rc.3
         const log = ({ action, migration }) => console.log('Doing ' + action + ' on ' + migration);
-        await knexMigrate('up', { to: '20210213233544' }, log);
+        await knexMigrate('up', '20210213233544', log);
       } else {
         // Already fixed VA ids, skip to v0.6.0-rc.3
-        await knexMigrate('skipAll', { to: '20210213233544' }, undefined as any);
+        await knexMigrate('skipAll', '20210213233544');
       }
     }
   }
-}
+};
 
 // Upgrade lock for VA bug fix (maybe needed in the future)
 // TODO: refactor to split upgrade lock from upgrade lock file
@@ -49,7 +49,7 @@ class upgradeLock {
     fixVA?: boolean
   };
   constructor(fileName = 'update.lock') {
-    this.lockFileConfig = {}
+    this.lockFileConfig = {};
     this.lockFilePath = path.join(configFolderDir, fileName);
     this._init();
   }

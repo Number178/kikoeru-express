@@ -6,7 +6,7 @@
  * Week number (%V) code based on Taco van den Broek's prototype:
  * http://techblog.procurios.nl/k/news/view/33796/14863/calculate-iso-8601-week-and-year-in-javascript.html
  */
-function strftime(sFormat: any, date: any) {
+export default function strftime(sFormat: string, date?: Date) {
   if (!(date instanceof Date)) date = new Date();
   var nDay = date.getDay(),
     nDate = date.getDate(),
@@ -71,6 +71,3 @@ function strftime(sFormat: any, date: any) {
     }[sMatch] || '') + '') || sMatch;
   });
 }
-
-export { strftime as default };
-export {};

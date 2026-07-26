@@ -1,7 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 import crypto from "crypto";
 
-const nameToUUID = (name) => {
+export const nameToUUID = (name) => {
   const namespace =  '699d9c07-b965-4399-bafd-18a3cacf073c';
   return uuidv5(name, namespace);
 };
@@ -10,7 +10,7 @@ const nameToUUID = (name) => {
  * 判断一个字符串中是否包含字母
  * @param {String} str
  */
-const hasLetter = (str) => {
+export const hasLetter = (str) => {
   for (let i in str) {
     let asc = str.charCodeAt(i);
     if ((asc >= 65 && asc <= 90 || asc >= 97 && asc <= 122)) {
@@ -21,12 +21,12 @@ const hasLetter = (str) => {
 };
 
 // 给定一个base64字符串，从中获取32字节 加密 key，和16字节初始化向量，用来加解密一些特殊数据
-function getKeyAndIV(base64String) {
+export function getKeyAndIV(base64String) {
   if (!base64String) {
     return {
       key: null,
       iv: null,
-    }
+    };
   }
   // Base64 编码的字符串
   // const base64String = "W3uG1FJcLmN2z0gX4Y7vQ1R8kZy9IbKjMlNqTtSxUrDwVpOmLfE=";
@@ -61,7 +61,7 @@ const cryptoKeyFlag = "cbhTTWyymp4juQYGI8YzMbtFs54HDEsCcYQ"; // 标记这个对�
 //      key: Buffer(32),
 //      iv: Buffer(16),
 // }
-function decryptDataIfNeed(encryptedObj, keyAndIv) {
+export function decryptDataIfNeed(encryptedObj, keyAndIv) {
   if (encryptedObj[cryptoKeyFlag] && keyAndIv.key && keyAndIv.iv) { // 有 cryptoKeyFlag 表示这个数据是一个加密数据，需要解密
     const encryptData = encryptedObj[cryptoKeyFlag];
     const decipher = crypto.createDecipheriv("aes-256-cbc", keyAndIv.key, keyAndIv.iv);
@@ -72,9 +72,3 @@ function decryptDataIfNeed(encryptedObj, keyAndIv) {
     return encryptedObj;
   }
 }
-
-export {
-  nameToUUID, hasLetter,
-  getKeyAndIV,
-  decryptDataIfNeed,
-};

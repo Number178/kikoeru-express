@@ -1,5 +1,5 @@
 import { knex } from './db';
-import { dbSqlImpl } from './knexfile';
+import { dbSpecifiedFunctionName } from './knexfile';
 
 const dbVersion = '20210502081522';
 
@@ -158,8 +158,8 @@ const createSchema = () => knex.schema
     workWithVa AS (
       SELECT
         r_va_work.work_id AS va_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(t_va.name) AS vaNames,
-        ${dbSqlImpl.jsonArrayAgg}(t_va.id) AS vaIds
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_va.name) AS vaNames,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_va.id) AS vaIds
       from r_va_work
       JOIN t_va ON r_va_work.va_id = t_va.id 
       GROUP BY r_va_work.work_id
@@ -167,8 +167,8 @@ const createSchema = () => knex.schema
     workWithTag AS (
       SELECT 
         r_tag_work.work_id AS tag_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(t_tag.name) AS tagNames,
-        ${dbSqlImpl.jsonArrayAgg}(t_tag.id) AS tagIds 
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_tag.name) AS tagNames,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_tag.id) AS tagIds 
       from r_tag_work
       JOIN t_tag ON r_tag_work.tag_id = t_tag.id
       GROUP BY r_tag_work.work_id
@@ -176,8 +176,8 @@ const createSchema = () => knex.schema
     relatedWorks AS (
       SELECT 
         tw.id AS source_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(stw.id) AS related_work_ids,
-        ${dbSqlImpl.jsonArrayAgg}(stw.title) AS related_work_titles
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.id) AS related_work_ids,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.title) AS related_work_titles
       from t_work AS tw
       JOIN t_work AS stw ON stw.original_work_id = tw.original_work_id
       GROUP BY source_work_id

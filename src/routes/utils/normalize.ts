@@ -5,7 +5,7 @@ import { ensureIsJsonObject } from '../../filesystem/utils';
 // 因为sql的json_object效率太差，因此将这部分实现放到js代码中实现，
 // sql数据库只需要聚合成json_array即可（这个的执行速度很快）。
 function joinNameAndId(names, ids) {
-  if (names === null || ids === null) return []
+  if (names === null || ids === null) return [];
 
   const nameArr = ensureIsJsonObject(names);
   const idArr = ensureIsJsonObject(ids);
@@ -16,7 +16,7 @@ function joinNameAndId(names, ids) {
 }
 
 // Normalize API endpoints
-export default function normalize(works, options: any = {}) {
+export default function normalize(works, options: { dateOnly?: boolean } = {}) {
   return works.map(record => {
     record.nsfw = Boolean(record.nsfw);
     record.circle = ensureIsJsonObject(record.circleObj);
@@ -28,8 +28,8 @@ export default function normalize(works, options: any = {}) {
     record.relatedWorks = joinNameAndId(record.related_work_titles, record.related_work_ids); // ensureIsJsonObject(record.relatedWorkObj)['related_works'];
 
     if (record.hasOwnProperty("state")) {
-      record.state = ensureIsJsonObject(record.state)
-      record.play_updated_at = strftime('%F', record.play_updated_at)
+      record.state = ensureIsJsonObject(record.state);
+      record.play_updated_at = strftime('%F', record.play_updated_at);
     }
     if (record.hasOwnProperty("review_updated_at")) {
       record.review_updated_at = strftime('%F %H:%M:%S', record.review_updated_at);
@@ -45,12 +45,12 @@ export default function normalize(works, options: any = {}) {
     // memo中存储了音频时长信息
     const parsedMemo = record.memo ? ensureIsJsonObject(record.memo) : {};
     const durationMap = parsedMemo.duration || {};
-    const totalDuration = Object.values(durationMap).reduce((acc: number, x: any) => acc + (x as number), 0)
+    const totalDuration = Object.values(durationMap).reduce((acc: number, x: number) => acc + x, 0);
     record.memo = {
       duration: durationMap,
       totalDuration: totalDuration,
     };
     return record;
-  })
+  });
 }
 

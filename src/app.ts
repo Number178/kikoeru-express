@@ -64,7 +64,7 @@ function makeApp() {
 
   app.use(express.static(path.join(__dirname, './public')));
 
-  app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response) => {
     if (err.name === 'UnauthorizedError') {
       res.set("WWW-Authenticate", "Bearer realm=\"Authorization Required\"");
       res.status(401).send({ error: err.message });
@@ -88,7 +88,7 @@ function makeApp() {
 function runServer(app: express.Express) {
   const server = http.createServer(app);
 
-  let httpsServer: any = null;
+  let httpsServer = null;
   let httpsSuccess = false;
   if (config.httpsEnabled) {
     try {
@@ -121,7 +121,7 @@ function runServer(app: express.Express) {
       }
     };
 
-    server.once('error', (err: NodeJS.ErrnoException) => {
+    server.once('error', (err: Error & { code?: string }) => {
       if (err.code === 'EADDRINUSE' && retries > 0) {
         console.log(`端口 ${listenPort} 被占用，${retries} 次重试...`);
         server.removeAllListeners('listening');
@@ -140,7 +140,11 @@ function runServer(app: express.Express) {
   listenWithRetry();
 
   if (config.httpsEnabled && httpsSuccess) {
-    localOnly ? httpsServer.listen(config.httpsPort, 'localhost') : httpsServer.listen(config.httpsPort);
+    if (localOnly) {
+      httpsServer.listen(config.httpsPort, 'localhost');
+     } else {
+      httpsServer.listen(config.httpsPort);
+     }
   }
 
   server.on('listening', () => {

@@ -3,13 +3,13 @@ import md5 from 'md5';
 
 import { config } from '../config';
 
-const issuer = 'http://kikoeru'
-const audience = 'http://kikoeru/api'
+const issuer = 'http://kikoeru';
+const audience = 'http://kikoeru/api';
 
 
-const signPayload = (payload: any) => jwt.sign(payload, config.jwtsecret, {expiresIn: config.expiresIn});
+const signPayload = (payload: object) => jwt.sign(payload, config.jwtsecret, {expiresIn: config.expiresIn});
 
-const signToken = (user: any) => {
+const signToken = (user: { name: string, group: string }) => {
   // RFC 7519
   const payload = {
     iss: issuer,
@@ -17,9 +17,9 @@ const signToken = (user: any) => {
     aud: audience,
     name: user.name,
     group: user.group
-  }
-  return signPayload(payload)
-}
+  };
+  return signPayload(payload);
+};
 
 const cmd5 = (str: string) => md5(str + config.md5secret);
 
@@ -28,4 +28,4 @@ export {
   cmd5 as md5,
   issuer,
   audience
-}
+};

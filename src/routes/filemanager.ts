@@ -1,5 +1,5 @@
 import path from 'path';
-const fs = require('fs').promises;
+import { promises as fs } from 'fs';
 import express from 'express';
 const router = express.Router();
 import { param, body } from 'express-validator';
@@ -64,7 +64,7 @@ router.post('/rename/:id',
   param('id').isInt(),
   body('oldPath').isString().notEmpty(),
   body('newName').isString().notEmpty(),
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
     const workId = parseInt(req.params.id);
@@ -122,7 +122,7 @@ router.post('/rename/:id',
 router.post('/mkdir/:id',
   param('id').isInt(),
   body('folderPath').isString().notEmpty(),
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
     const workId = parseInt(req.params.id);
@@ -168,7 +168,7 @@ router.post('/move/:id',
   param('id').isInt(),
   body('items').isArray({ min: 1 }),
   body('targetFolder').isString(),
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
     const workId = parseInt(req.params.id);
@@ -253,7 +253,7 @@ router.post('/move/:id',
 router.post('/delete/:id',
   param('id').isInt(),
   body('items').isArray({ min: 1 }),
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
     const workId = parseInt(req.params.id);
@@ -316,7 +316,7 @@ router.post('/delete/:id',
 router.post('/upload/:id',
   param('id').isInt(),
   body('files').isArray({ min: 1 }),
-  async (req, res, next) => {
+  async (req, res) => {
     if (!isValidRequest(req, res)) return;
 
     const workId = parseInt(req.params.id);
@@ -399,4 +399,4 @@ router.post('/upload/:id',
   }
 );
 
-export = router;
+export default router;

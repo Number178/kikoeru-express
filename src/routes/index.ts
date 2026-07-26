@@ -1,29 +1,40 @@
 import express from 'express';
 const router = express.Router();
+import auth from './auth';
+import credentials from './credentials';
+import version from './version';
+import config from './config';
+import media from './media';
+import review from './review';
+import play_histroy from './play_histroy';
+import translate from './translate';
+import edit from './edit';
+import syncer from './syncer';
+import filemanager from './filemanager';
+import metadata from './metadata';
 
 // Health check endpoint
 router.get('/health', (req, res) => {
   res.send('OK');
-})
+});
 
 // Eliminate error message from old PWA
 // Will be deleted in the future
 router.get('/me', (req, res) => {
   res.redirect('/api/auth/me');
-})
+});
 
-router.use('/auth', require('./auth'));
-router.use('/credentials', require('./credentials'));
-router.use('/version', require('./version'));
-router.use('/config', require('./config'));
-router.use('/media', require('./media'));
-router.use('/review', require('./review'));
-router.use('/histroy', require('./play_histroy'));
-router.use('/lyric', require('./translate'))
-router.use('/edit', require('./edit'));
-router.use('/syncer', require('./syncer'));
-router.use('/filemanager', require('./filemanager'));
-// Other routes
-router.use('/', require('./metadata'));
+router.use('/auth', auth);
+router.use('/credentials', credentials);
+router.use('/version', version);
+router.use('/config', config);
+router.use('/media', media);
+router.use('/review', review);
+router.use('/histroy', play_histroy);
+router.use('/lyric', translate);
+router.use('/edit', edit);
+router.use('/syncer', syncer);
+router.use('/filemanager', filemanager);
+router.use('/', metadata);
 
-export = router;
+export default router;

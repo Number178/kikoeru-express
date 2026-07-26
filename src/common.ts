@@ -5,4 +5,4 @@ export const AILyricTaskStatus = {
   SUCCESS: 3, // 翻译成功
   ERROR: 4, // 翻译失败
   COUNT: 5, // 状态总数
-}
+};

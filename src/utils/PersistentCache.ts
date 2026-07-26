@@ -1,18 +1,20 @@
 import fs from 'fs';
 import path from 'path';
 
-export class PersistentCache {
+export class PersistentCache<T> {
   maxSize: number;
   cacheFile: string;
   persistScheduled: boolean;
   lastPersistTime: number;
   debounceInterval: number;
-  cache: Map<string, object>;
+  cache: Map<string, T>;
+  checker: (obj: unknown) => boolean;
 
-  constructor(cacheFile: string, maxSize = 100) {
+  constructor(cacheFile: string, maxSize = 100, checker: (obj: unknown) => boolean = () => true) {
     // 配置
     this.maxSize = maxSize;
     this.cacheFile = cacheFile;
+    this.checker = checker;
 
     this.persistScheduled = false;
     this.lastPersistTime = 0;
@@ -39,16 +41,14 @@ export class PersistentCache {
   load() {
     try {
       const data = fs.readFileSync(this.cacheFile, 'utf8');
-      const cachedEntries = JSON.parse(data) as Record<string, { loudnorm?: number, peakLevels?: number[] }>;
+      const cachedEntries = JSON.parse(data) as Record<string, T>;
       
       // 加载时根据配置大小截取最近的数据
       const entries = Array.from(Object.entries(cachedEntries))
         .slice(0, this.maxSize)
         .filter(([_filePath, data]) => {
           // 检查数据完整性，可以用于后续往这里面添加新数据字段
-          if (!data.loudnorm) return false;
-          if (!data.peakLevels) return false;
-          return true;
+          return this.checker(data);
         });
       
       this.cache = new Map(entries);
@@ -64,7 +64,7 @@ export class PersistentCache {
     }
   }
 
-  set(key, obj) {
+  set(key, obj: T) {
     if (typeof key !== 'string') {
       throw new Error('Key must be a string');
     }

@@ -1,18 +1,16 @@
 import fs from 'fs';
 import path from 'path';
 import LimitPromise from 'limit-promise';
-
 import { retryGet } from '../scraper/axios';
 import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
-import { createSchema } from '../database/schema';
-import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject } from './utils';
-import { md5 } from '../auth/utils';
+import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
 import { nameToUUID } from '../scraper/utils';
 import { config } from '../config';
 import { updateLock } from '../upgrade';
-import idConverter = require('./idConverter');
+import * as idConverter from './idConverter';
+import { Knex } from 'knex';
 const isCustomCode = idConverter.isCustomCode;
 
 // kikoeru-meta api 抓取
@@ -22,9 +20,6 @@ const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
 const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
 const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
 
-// 只有在子进程中 process 对象才有 send() 方法
-(process as any).send = (process as any).send || function () {};
-
 const tasks = [];
 const failedTasks = [];
 const mainLogs = [];
@@ -33,7 +28,7 @@ const results = [];
 const LOG = {
   finish(message) {
     console.log(` * ${message}`);
-    process.send({
+    process.send?.({
       event: 'SCAN_FINISHED',
       payload: { message }
     }); 
@@ -43,22 +38,22 @@ const LOG = {
       console[level]("main log", message);
 
       mainLogs.push({level, message });
-      process.send({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
+      process.send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
     },
     log(msg) { // default log at level info
-      this.__internal__("info", msg)
+      this.__internal__("info", msg);
     },
     debug(msg) {
-      this.__internal__("debug", msg)
+      this.__internal__("debug", msg);
     },
     info(msg) {
-      this.__internal__("info", msg)
+      this.__internal__("info", msg);
     },
     error(msg) {
-      this.__internal__("error", msg)
+      this.__internal__("error", msg);
     },
     warn(msg) {
-      this.__internal__("warn", msg)
+      this.__internal__("warn", msg);
     }
   },
   result: {
@@ -68,7 +63,7 @@ const LOG = {
         result,
         count
       });
-      process.send({
+      process.send?.({
         event: 'SCAN_RESULTS',
         payload: { results }
       });
@@ -77,18 +72,18 @@ const LOG = {
   task: {
     // 添加作品专门的log记录
     add(taskId) { // taskId == rjcode, e.g. "443322" or "01134321"
-      console.log(`LOG.task.add '${taskId}'`)
-      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10))
+      console.log(`LOG.task.add '${taskId}'`);
+      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
       tasks.push({
         rjcode: taskId,
         result: null,
         logs: []
-      })
+      });
     },
 
     // 移除作品的专属log，如果该作品的对应任务失败，则发送相应的失败消息
     remove(taskId, result) {
-      console.log(`LOG.task.remove '${taskId}'`)
+      console.log(`LOG.task.remove '${taskId}'`);
       const index = tasks.findIndex(task => task.rjcode === taskId);
       if (index == -1) {
         // 当前任务并没有被添加，则跳过remove操作
@@ -98,45 +93,45 @@ const LOG = {
       const removedTask = tasks[index];
       removedTask.result = result;
       tasks.splice(index, 1);
-      process.send({ event: 'SCAN_TASKS', payload: { tasks } });
+      process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
 
       if (removedTask.result === 'failed') {
         failedTasks.push(removedTask);
-        process.send({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
+        process.send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
       }
     },
     __internal_task__(taskId, level, msg) {
-      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10))
+      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
       console[level](`task[${taskId}] log`, msg);
 
       const task = tasks.find(task => task.rjcode === taskId);
       if (task) {
         task.logs.push({ level, message: msg, });
-        process.send({ event: 'SCAN_TASKS', payload: { tasks } });
+        process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
       }
     },
     log(taskId, msg) { // default log at level info
-      this.__internal_task__(taskId, "info", msg)
+      this.__internal_task__(taskId, "info", msg);
     },
     debug(taskId, msg) {
-      this.__internal_task__(taskId, "debug", msg)
+      this.__internal_task__(taskId, "debug", msg);
     },
     info(taskId, msg) {
-      this.__internal_task__(taskId, "info", msg)
+      this.__internal_task__(taskId, "info", msg);
     },
     error(taskId, msg) {
-      this.__internal_task__(taskId, "error", msg)
+      this.__internal_task__(taskId, "error", msg);
     },
     warn(taskId, msg) {
-      this.__internal_task__(taskId, "warn", msg)
+      this.__internal_task__(taskId, "warn", msg);
     }
 
   },
 };
 
-process.on('message', (m: any) => {
+process.on('message', (m: { emit: string, exit?: boolean }) => {
   if (m.emit === 'SCAN_INIT_STATE') {
-    process.send({
+    process.send?.({
       event: 'SCAN_INIT_STATE',
       payload: {
         tasks,
@@ -146,7 +141,7 @@ process.on('message', (m: any) => {
       }
     });
   } else if (m.exit) {
-    LOG.main.error(' ! 终止扫描进程.')
+    LOG.main.error(' ! 终止扫描进程.');
     process.exit(1);
   }
 });
@@ -156,7 +151,7 @@ process.on('message', (m: any) => {
  * 通过数组 arr 中每个对象的 code 属性来对数组去重
  * @param {Array} arr 
  */
-function uniqueFolderListSeparate(arr) {
+function uniqueFolderListSeparate(arr: Array<ScanFolder>): { uniqueList: Array<ScanFolder>, duplicateSet: Record<string, Array<ScanFolder>> } {
   const uniqueList = [];
   const duplicateSet = {};
 
@@ -182,34 +177,34 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     // dlsite json api 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix)
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix);
   } catch(error) {
-    LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`)
+    LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`);
   }
 
   try {
     if (config.kikoeruMetaServerUrl) {
-      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix)
+      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
     }
   } catch(error) {
-      LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`)
+      LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`);
   }
 
   try {
     // dlsite html 抓取
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix) // html 形式下，还是有几个api要用到json，这里还是传入prefix url
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix); // html 形式下，还是有几个api要用到json，这里还是传入prefix url
   } catch(error) {
-    LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`)
+    LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`);
   }
 
   try {
     // asmr one 抓取
-    return await scrapeWorkMetadataFromAsmrOne(id)
+    return await scrapeWorkMetadataFromAsmrOne(id);
   } catch(error) {
-    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`)
+    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`);
   }
 
-  LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`)
+  LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`);
   return null;
 }
 
@@ -225,17 +220,17 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
   const rjcode = idConverter.idNumberToCode(id);
 
-  LOG.task.info(rjcode, '从 DLSite 抓取元数据...')
+  LOG.task.info(rjcode, '从 DLSite 抓取元数据...');
       
   const metadata = await retryScrapeWorkMetadata(id, tagLanguage);
 
   if (metadata === null) {
-    LOG.task.error(rjcode, `元数据获取失败`)
+    LOG.task.error(rjcode, `元数据获取失败`);
     return 'failed';
   }
 
   // 将抓取到的元数据插入到数据库
-  LOG.task.info(rjcode, '元数据抓取成功，准备添加到数据库...')
+  LOG.task.info(rjcode, '元数据抓取成功，准备添加到数据库...');
   
   metadata.rootFolderName = rootFolderName;
   metadata.dir = dir;
@@ -244,11 +239,11 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
   try {
     await db.insertWorkMetadata(metadata);
   } catch(error) {
-    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`)
+    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
     return 'failed';
   }
 
-  LOG.task.info(rjcode, '元数据成功添加到数据库.')
+  LOG.task.info(rjcode, '元数据成功添加到数据库.');
   return 'added';
 };
 
@@ -282,12 +277,13 @@ async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName,
     "original_work_id": 0,
     "translation_lang": null,
     "rank": [],
+    code: "",
   };
   await db.fillNewCustomMetaInfo(initMeta);
-  console.log("insert custom metadata: ", initMeta)
+  console.log("insert custom metadata: ", initMeta);
 
   const rjcode = idConverter.idNumberToCode(initMeta.id);
-  (initMeta as any).code = rjcode;
+  initMeta.code = rjcode;
   LOG.task.add(rjcode);
   LOG.task.info(rjcode, `新增自定义作品，配置code为：${rjcode}`);
 
@@ -303,7 +299,7 @@ async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName,
   try {
     await db.insertWorkMetadata(initMeta);
   } catch(error) {
-    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`)
+    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
     return null;
   }
 
@@ -337,7 +333,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
   const result = await getCoverImage(rjcode, coverFromCode, types);
 
   if (result === 'failed' && (isNoImgMain || skipFailed)) {
-    LOG.main.warn(`${rjcode} 作品本身在DlSite上缺失部分图片，忽略这些问题`)
+    LOG.main.warn(`${rjcode} 作品本身在DlSite上缺失部分图片，忽略这些问题`);
     return 'skipped';
   }
 
@@ -353,7 +349,7 @@ function buildCoverUrl(code, type, id2Padding) {
   } else if (idType === "BJ") {
     key2 = "books";
   } else if (idType === "VJ") {
-    key2 = "professional"
+    key2 = "professional";
   }
 
   if (type === '240x240'|| type === '360x360') { 
@@ -374,16 +370,16 @@ function buildCoverUrl(code, type, id2Padding) {
  * @param {string} coverFromCode download cover from work id, since some translated work are using non-translated work's cover resource
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImage(coverForCode, coverFromCode, types) {
-  const coverFromIdDigit = parseInt(idConverter.getIdDigit(coverFromCode))
+async function getCoverImage(coverForCode: string, coverFromCode: string, types: string[]) {
+  const coverFromIdDigit = parseInt(idConverter.getIdDigitFromString(coverFromCode));
   const id2 = (coverFromIdDigit % 1000 === 0) ? coverFromIdDigit : Math.floor(coverFromIdDigit / 1000) * 1000 + 1000;
   const id2Padding = idConverter.formatID(id2); // zero-pad to 6 or 8 digits
 
-  LOG.task.info(coverForCode, `从 DLsite 下载封面...`)
+  LOG.task.info(coverForCode, `从 DLsite 下载封面...`);
   const results = await Promise.all(types.map(async (type) => {
     let url = buildCoverUrl(coverFromCode, type, id2Padding);
 
-    LOG.task.info(coverForCode, `从 DLsite 下载封面${type}, url: ${url}`)
+    LOG.task.info(coverForCode, `从 DLsite 下载封面${type}, url: ${url}`);
 
     try {
       // 不要用streaming下载，外网服务器不稳定，pipe容易出问题，会导致网络异常漏到retryGet外面，
@@ -399,7 +395,7 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
       LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
       return `failed_${type}`;
     }
-  }))
+  }));
 
   return (results.includes('added_main')  || results.includes('added_240x240'))
       ? "added" 
@@ -411,7 +407,7 @@ async function getCoverImage(coverForCode, coverFromCode, types) {
  * 返回一个 Promise 对象，处理结果: 'added', 'skipped' or 'failed'
  * @param {string} folder 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
  */
-async function processFolder(folder) {
+async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 'failed'> {
   const res = await db.knex('t_work')
     .select('id')
     .where('id', '=', idConverter.codeToIdNumber(folder.code))
@@ -422,7 +418,7 @@ async function processFolder(folder) {
   const coverTypes = ['main', 'sam', '240x240'];
   const count = res['count(*)'];
 
-  let coverResult = "unknown";
+  let coverResult: string;
 
   if (isCustomCode(rjcode)) {
     if (count) {
@@ -443,7 +439,7 @@ async function processFolder(folder) {
       if (!insertedMetaOrNull) {
         return 'failed';
       }
-      (folder as any).code = (insertedMetaOrNull as any).code;
+      folder.code = insertedMetaOrNull.code;
       await db.setWorkMemo(insertedMetaOrNull.id, memo);
 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
@@ -461,7 +457,7 @@ async function processFolder(folder) {
     
     if (lostCoverTypes.length) {
       LOG.task.add(rjcode);
-      LOG.task.info(rjcode, '封面图片缺失，重新下载封面图片...')
+      LOG.task.info(rjcode, '封面图片缺失，重新下载封面图片...');
 
       coverResult = await getCoverImageForTranslated(folder.code, lostCoverTypes, true /*skip failed*/);
     } else {
@@ -469,7 +465,7 @@ async function processFolder(folder) {
     }
   } else {
     LOG.task.add(rjcode);
-    LOG.task.info(rjcode, `发现新文件夹: "${folder.absolutePath}"`)
+    LOG.task.info(rjcode, `发现新文件夹: "${folder.absolutePath}"`);
 
     // 检查本地字幕
     const hasLyric = await isContainLyric(folder.absolutePath);
@@ -500,11 +496,14 @@ async function processFolder(folder) {
   // 最后根据coverResult，判断任务是否成功，
   // coverResult： “added" 成功添加封面，"skipped" 作品在dlsite无封面（但是元数据插入成功），"failed" dlsite有封面但还是下载封面失败
   switch(coverResult) {
-    case 'skipped': return count ? 'skipped' : 'added';// dlsite没封面，也没办法了，如果是新添加的作品，则认为成功，如果是重新扫描的作品，则认为跳过
-    case 'added': return 'added';
+    case 'skipped':
+      return count ? 'skipped' : 'added';// dlsite没封面，也没办法了，如果是新添加的作品，则认为成功，如果是重新扫描的作品，则认为跳过
+    case 'added':
+      return 'added';
 
     case 'failed': 
-    default: return 'failed';
+    default:
+      return 'failed';
   }
 }
 
@@ -514,7 +513,7 @@ const limitP = new LimitPromise(MAX); // 核心控制器
  * 限制 processFolder 并发数量，
  * 使用控制器包装 processFolder 方法，实际上是将请求函数递交给控制器处理
  */
-async function processFolderLimited(folder){
+async function processFolderLimited(folder: ScanFolder): ReturnType<typeof processFolder> {
   return await limitP.call(processFolder, folder);
 };
 
@@ -538,7 +537,7 @@ async function performCleanup() {
     const rjcode = idConverter.idNumberToCode(work.id); // zero-pad to 6 digits
     try {
       // 然后删除其封面图片
-      await deleteCoverImageFromDisk(rjcode)    
+      deleteCoverImageFromDisk(rjcode);    
     } catch(err) {
       if (err && err.code !== 'ENOENT') { 
           LOG.main.error(`[${rjcode}] 在删除封面过程中出错: ${err.message}`);
@@ -549,34 +548,6 @@ async function performCleanup() {
   trx.commit();
 };
 
-// 尝试创建数据库
-async function tryCreateDatabase() {
-  try {
-    await createSchema();
-  } catch(err) {
-    LOG.main.error(`在构建数据库结构过程中出错: ${err.message}`);
-    console.error(err.stack)
-    process.exit(1);
-  }
-}
-
-// 尝试创建管理员账号，如果已存在则忽略
-// 如果发生其他异常则直接杀死本进程
-async function tryCreateAdminUser() {
-  try { // 创建内置的管理员账号
-    await db.createUser({
-      name: 'admin',
-      password: md5('admin'),
-      group: 'administrator'
-    });
-  } catch(err) {
-    if (err.message.indexOf('已存在') === -1) {
-      LOG.main.error(`在创建 admin 账号时出错: ${err.message}`);
-      process.exit(1);
-    }
-  }
-}
-
 // 修复以往的数据库问题，老逻辑了，不太清楚具体修复的问题是什么，先放在这里
 // 成功返回true，失败返回false
 async function fixVADatabase() {
@@ -584,12 +555,12 @@ async function fixVADatabase() {
   // Scan to repopulate the Voice Actor data for those problematic works
   // かの仔 and こっこ
   let success = true;
-  let counts: any = { updated: 0 };
+  let counts = { updated: 0 };
   if (updateLock.isLockFilePresent && updateLock.lockFileConfig.fixVA) {
     LOG.main.log('开始进行声优元数据修复，需要联网');
     try {
       const updateResult = await fixVoiceActorBug();
-      counts.updated += updateResult;
+      counts.updated += updateResult.updated;
       updateLock.removeLockFile();
       LOG.main.log('完成元数据修复');
     } catch (err) {
@@ -619,8 +590,8 @@ async function tryCleanupStage() {
 
 // 尝试扫描所有媒体库的文件夹
 // 返回扫描得到的work的文件夹
-async function tryScanRootFolders() {
-  let folderList = [];
+async function tryScanRootFolders(): Promise<Array<ScanFolder>> {
+  let folderList: Array<ScanFolder> = [];
   try {
     for (const rootFolder of config.rootFolders) {
       for await (const folder of getFolderList(rootFolder, '', 0, LOG.main)) {
@@ -644,7 +615,7 @@ async function tryScanRootFolders() {
 //   skipped: 0, // 跳过
 //   updated: 0, // 更新
 // };
-async function tryProcessFolderListParallel(folderList) {
+async function tryProcessFolderListParallel(folderList: Array<ScanFolder>) {
   const counts = {
     added: 0,
     failed: 0,
@@ -670,13 +641,13 @@ async function tryProcessFolderListParallel(folderList) {
         const addedFolder = uniqueFolderList.find(folder => folder.code === key);
         duplicateSet[key].push(addedFolder); // 最后一项为是被添加到数据库中的音声文件夹，将其一同展示给用户
 
-        LOG.main.info(`[${key}] 存在多个文件夹:`)
+        LOG.main.info(`[${key}] 存在多个文件夹:`);
 
         // 打印音声文件夹的绝对路径
         duplicateSet[key].forEach((folder) => {
           const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === folder.rootFolderName);
           const absolutePath = path.join(rootFolder.path, folder.relativePath);
-          LOG.main.info(`--> ${absolutePath}`)
+          LOG.main.info(`--> ${absolutePath}`);
         });
       }
     }
@@ -700,7 +671,7 @@ async function tryProcessFolderListParallel(folderList) {
 
   } catch (err) {
     LOG.main.error(`在并行处理音声文件夹过程中出错: ${err.message}`);
-    console.error(err.stack)
+    console.error(err.stack);
     process.exit(1);
   }
 
@@ -737,22 +708,29 @@ async function performScan() {
   process.exit(0);
 };
 
+interface UpdateMetadataOption {
+  includeVA?: boolean;
+  includeTags?: boolean;
+  includeNSFW?: boolean;
+  refreshAll?: boolean;
+}
+
 /**
  * 更新音声的动态元数据
  * @param {number} id work id
  * @param {options = {}} options includeVA, includeTags
  */
-async function updateMetadata(id: any, options: any = {}) {
+async function updateMetadata(id: number, options: UpdateMetadataOption = {}): Promise<"failed" | "updated"> {
   let scrapeProcessor = () => {
     try {
       return scrapeDynamicWorkMetadataFromDLsite(id, dlsiteStaticUrlPrefix, dlsiteStaticUrlPrefix);
     } catch(error) {
-      LOG.task.warn(rjcode, `DLSite json api获取动态元数据失败: ${error.message}`)
+      LOG.task.warn(rjcode, `DLSite json api获取动态元数据失败: ${error.message}`);
     }
     try {
       return scrapeDynamicWorkMetadataFromDLsite(id, kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
     } catch(error) {
-      LOG.task.warn(rjcode, `kikoeru-meta json api获取动态元数据失败: ${error.message}`)
+      LOG.task.warn(rjcode, `kikoeru-meta json api获取动态元数据失败: ${error.message}`);
     }
   };
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
@@ -766,30 +744,33 @@ async function updateMetadata(id: any, options: any = {}) {
   try {
     const work = await db.knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', id).first();
     if (work && work.is_custom_meta >= 1) {
-      LOG.task.log(rjcode, `存在自定义元数据，为避免覆盖掉自定义内容，跳过当前作品的更新流程`)
+      LOG.task.log(rjcode, `存在自定义元数据，为避免覆盖掉自定义内容，跳过当前作品的更新流程`);
       return 'failed';
     }
 
-    const metadata = await scrapeProcessor() // 抓取该音声的元数据
+    const metadata = await scrapeProcessor() as Record<string, unknown>; // 抓取该音声的元数据
     // 将抓取到的元数据插入到数据库
-    LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`)
+    LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`);
     metadata.id = id;
 
-    await db.updateWorkMetadata(metadata, options)
-    LOG.task.log(rjcode, `元数据更新成功`)
+    await db.updateWorkMetadata(metadata, options);
+    LOG.task.log(rjcode, `元数据更新成功`);
     return 'updated';
   } catch(err) {
-    LOG.task.error(rjcode, `在抓取元数据过程中出错: ${err}`)
-    console.error(err.stack)
+    LOG.task.error(rjcode, `在抓取元数据过程中出错: ${err}`);
+    console.error(err.stack);
     return 'failed';
   }
 };
 
-const updateMetadataLimited = (id, options = null) => limitP.call(updateMetadata, id, options);
-const updateVoiceActorLimited = (id) => limitP.call(updateMetadata, id, { includeVA: true });
-
-// eslint-disable-next-line no-unused-vars
-async function performUpdate(options: any) {
+async function updateMetadataLimited(id, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
+  return limitP.call(updateMetadata, id, options);
+}
+async function updateVoiceActorLimited(id): ReturnType<typeof updateMetadata> {
+  return limitP.call(updateMetadata, id, { includeVA: true });
+}
+ 
+async function performUpdate(options: UpdateMetadataOption) {
   const baseQuery = db.knex('t_work').select('id');
   const processor = (id) => updateMetadataLimited(id, options);
 
@@ -808,7 +789,7 @@ async function fixVoiceActorBug() {
   return await refreshWorks(filter(baseQuery), 'work_id', processor);
 };
 
-async function refreshWorks(query, idColumnName, processor) {
+async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, processor: (id: number) => Promise<string>) {
   const works = await query;
   LOG.main.info(`共 ${works.length} 个作品. 开始刷新`);
 
@@ -820,8 +801,6 @@ async function refreshWorks(query, idColumnName, processor) {
   await Promise.all(works.map(async (work) => {
     const workid = work[idColumnName];
     const rjcode = idConverter.idNumberToCode(workid);
-
-
     
     const result = (await processor(workid)) === 'failed'
     ? 'failed'
@@ -851,7 +830,7 @@ async function scanWorkFile(work, index, total) {
     const absoluteWorkDir = path.join(rootFolder.path, work.dir);
     const hasLocalLyric = await isContainLyric(absoluteWorkDir);
     if (await db.updateWorkLocalLyricStatus(hasLocalLyric, work.lyric_status, work.id)) {
-      LOG.main.info(`[${rjcode}] 歌词状态发生改变`)
+      LOG.main.info(`[${rjcode}] 歌词状态发生改变`);
     }
 
     // work memo, for instance, memorize all audio durations
@@ -872,7 +851,9 @@ async function scanWorkFile(work, index, total) {
     return "failed";
   }
 }
-const scanWorkFileLimited = (work, index, total) => limitP.call(scanWorkFile, work, index, total)
+async function scanWorkFileLimited(work, index, total): ReturnType<typeof scanWorkFile> {
+  return limitP.call(scanWorkFile, work, index, total);
+}
 async function performWorkFileScan() {
   LOG.main.info(`扫描本地文件开始`);
   const works = await db.knex('t_work').select('id', "root_folder", "dir", "lyric_status", "memo");
@@ -894,4 +875,3 @@ async function performWorkFileScan() {
 }
 
 export { performScan, performUpdate, performWorkFileScan, processFolder };
-export {};

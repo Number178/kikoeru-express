@@ -1,6 +1,5 @@
 // 记录dlsite和谐的24个标签
-
-const dlsite_tag_uncensored_lut = {
+export const dlsite_tag_uncensored_lut = {
   "113": {
     "en-us": {
       "name": "Rape",
@@ -337,8 +336,4 @@ const dlsite_tag_uncensored_lut = {
       "censored": "萝老太婆"
     }
   }
-};
-
-export { 
-  dlsite_tag_uncensored_lut,
 };

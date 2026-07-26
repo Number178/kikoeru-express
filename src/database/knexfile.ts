@@ -1,36 +1,67 @@
 import path from 'path';
 import { config } from '../config';
+import { AnyFunction } from '../utils/types';
 
-const sqlite_type = config.sqliteType || "sqlite3" // 高性能sqlite3
-console.warn("using sqlite type: ", sqlite_type)
+type DatabaseConnection = { // sqlite3
+    filename: string;
+  } | { // mysql
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+  };
+
+const sqlite_type = config.sqliteType || "sqlite3"; // 高性能sqlite3
+console.warn("using sqlite type: ", sqlite_type);
 config.sqliteType = sqlite_type; // 写回config全局对象
 
-let connection = null; // 数据库连接参数
+// 数据库连接参数
+let connection: DatabaseConnection = {
+  filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
+}; 
 
-export let dbSqlImpl = null; // 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
+// 数据库专用sql替换，解决部分sql指令在sqlite和mysql中不一致的问题，根据config中配置的数据库类型选择
+export let dbSpecifiedFunctionName = {
+  insertOrIgnore: "insert or ignore",
+  jsonArrayAgg: "json_group_array",
+};
 
-if (sqlite_type.includes("sqlite3")) {
-  connection = { // 连接参数
-    filename: path.join(config.databaseFolderDir, 'db.sqlite3'),
-  };
-
-  // sqlite 专用 sql 指令
-  dbSqlImpl = {
-    insertOrIgnore: "insert or ignore",
-    jsonArrayAgg: "json_group_array",
-  };
-} else if (sqlite_type.includes("mysql")) {
+// 按需切换成mysql
+if (sqlite_type.includes("mysql")) {
   connection = config.mysqlConnection;
   console.log("mysql connect = ", connection);
-
   // mysql 专用 sql 指令
-  dbSqlImpl = {
+  dbSpecifiedFunctionName = {
     insertOrIgnore: "insert ignore",
     jsonArrayAgg: "JSON_ARRAYAGG",
   };
 }
 
-export const knexConnections = {
+export interface KnexConnectionConfig {
+  migrations?: {
+    tableName: string;
+  },
+  client: 'sqlite3' | 'better-sqlite3' | 'mysql';
+  useNullAsDefault?: boolean;
+  connection: { // sqlite3
+    filename: string;
+  } | { // mysql
+    host: string;
+    port: number;
+    user: string;
+    password: string;
+    database: string;
+  },
+  acquireConnectionTimeout?: number;
+  pool: {
+    afterCreate?: AnyFunction;
+    min?: number;
+    max?: number;
+    idleTimeoutMillis?: number;
+  };
+}
+export const knexConnections: Record<string, KnexConnectionConfig> = {
   development: {
     client: sqlite_type, // 数据库类型
     useNullAsDefault: true,
@@ -51,13 +82,13 @@ export const knexConnections = {
         } else if (sqlite_type === 'better-sqlite3') {
           // console.log("better-sqlite3 conn = ", conn)
           try {
-            conn.pragma('foreign_keys = ON')
-            conn.pragma(`busy_timeout = ${config.dbBusyTimeout}`)
+            conn.pragma('foreign_keys = ON');
+            conn.pragma(`busy_timeout = ${config.dbBusyTimeout}`);
           } catch (err) {
-            done(err, conn)
-            return
+            done(err, conn);
+            return;
           }
-          done(null, conn)
+          done(null, conn);
         } else {
           // console.log("after create", conn);
           done(null, conn);
@@ -72,7 +103,8 @@ export const knexConnections = {
     connection: connection,
     migrations: {
       tableName: 'knex_migrations'
-    }
+    },
+    pool: {},
   },
 
   testConfig: {
@@ -83,6 +115,7 @@ export const knexConnections = {
     useNullAsDefault: true,
     migrations: {
       tableName: 'knex_migrations'
-    }
+    },
+    pool: {},
   },
 };

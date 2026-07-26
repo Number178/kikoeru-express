@@ -1,4 +1,3 @@
-// @ts-nocheck
 import path from 'path';
 import express from 'express';
 const router = express.Router();
@@ -7,8 +6,8 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } from '../filesystem/utils';
-import { idNumberToCode, codeToIdNumber } from '../filesystem/idConverter';
+import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } from '../filesystem/utils';
+import { codeToIdNumber } from '../filesystem/idConverter';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -19,7 +18,7 @@ router.get('/cover/:id',
     if(!isValidRequest(req, res)) return;
     const work_id = parseInt(req.params.id || "0");
     const type = req.query.type || 'main'; // 'main', 'sam', '240x240', '360x360'
-    const coverPath = getCoverPath(work_id, type)
+    const coverPath = getCoverPath(work_id, type);
     res.sendFile(coverPath, (err) => {
       if (err) {
         res.sendFile(path.join(__dirname, '../static/no-image.jpg'), (err2) => {
@@ -34,12 +33,12 @@ router.get('/cover/:id',
 // GET work metadata
 router.get('/work/:id',
   param('id').isInt(),
-  (req, res, next) => {
+  (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
     if(!isValidRequest(req, res)) return;
 
     let username = 'admin';
     if (config.auth) {
-      username = (req as any).user.name;
+      username = req.user.name;
     }
     db.getWorkMetadata(req.params.id, username)
       .then(work => {
@@ -52,7 +51,7 @@ router.get('/work/:id',
 
 router.get('/workInfo/:code',
   param('code').isString(),
-  (req, res, next) => {
+  (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
     if(!isValidRequest(req, res)) return;
 
     const code = req.params.code;
@@ -60,7 +59,7 @@ router.get('/workInfo/:code',
 
     let username = 'admin';
     if (config.auth) {
-      username = (req as any).user.name;
+      username = req.user.name;
     }
     db.getWorkMetadata(id, username)
       .then(work => {
@@ -70,7 +69,7 @@ router.get('/workInfo/:code',
       })
       .catch(err => next(err));
   }
-)
+);
 
 // GET track list in work folder
 router.get('/tracks/:id',
@@ -88,7 +87,7 @@ router.get('/tracks/:id',
       const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
       if (rootFolder) {
         try {
-          const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+          const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
           const tree = toTree(tracks, work.title, work.dir, rootFolder);
           naturalSortTree(tree);
           const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
@@ -113,23 +112,23 @@ router.get('/works',
   query('sort').optional({nullable: true}).isIn(['desc', 'asc']),
   query('nsfw').optional({nullable: true}).isInt().isIn([0/* 无年龄限制 */, 1 /* 全年龄 */, 2 /* 仅R18 */]),
   query('seed').optional({nullable: true}).isInt(),
-  // eslint-disable-next-line no-unused-vars
-  async (req, res, next) => {
+   
+  async (req: express.Request & { user?: { name: string, group: string } }, res) => {
     if(!isValidRequest(req, res)) return;
 
-    const currentPage = parseInt(req.query.page) || 1;
+    const currentPage = parseInt(req.query.page as string) || 1;
     // 通过 "音声id, 贩卖日, 评价, 用户评价, 售出数, 评论数量, 价格, 平均评价, 全年龄新作， 入库时间， 随机， 随机一个" 排序
     // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp', 'nsfw', 'created_at']
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc';
-    const nsfw = parseInt(req.query.nsfw || '0');
+    const nsfw = parseInt(req.query.nsfw as string || '0');
     const lyric = req.query.lyric || '';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? (req as any).user.name : 'admin';
+    const username = config.auth ? req.user.name : 'admin';
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy({username: username})));
+      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy(username)));
       const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
@@ -185,21 +184,21 @@ router.get('/:field(circle|tag|va)s/:id',
       .catch(err => next(err));
 });
 
-// eslint-disable-next-line no-unused-vars
-router.get('/search', async (req, res, next) => {
+ 
+router.get('/search', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
   // const keyword = req.params.keyword ? req.params.keyword.trim() : '';
-  const keyword = req.query.keyword ? req.query.keyword.trim() : '';
-  const isAdvance = 1 === parseInt(req.query.isAdvance || "0") // 是否开启高级搜索模式
+  const keyword = req.query.keyword ? (req.query.keyword as string).trim() : '';
+  const isAdvance = 1 === parseInt(req.query.isAdvance as string || "0"); // 是否开启高级搜索模式
 
-  const currentPage = parseInt(req.query.page) || 1;
+  const currentPage = parseInt(req.query.page as string) || 1;
   // 通过 "音声id, 贩卖日, 用户评价， 售出数, 评论数量, 价格, 平均评价, 全年龄新作" 排序
   // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp', 'nsfw']
   const order = req.query.order || 'release';
   const sort = req.query.sort || 'desc';
-  const nsfw = parseInt(req.query.nsfw || '0'); 
+  const nsfw = parseInt(req.query.nsfw as string || '0'); 
   const lyric = req.query.lyric || '';
   const offset = (currentPage - 1) * PAGE_SIZE;
-  const username = config.auth ? (req as any).user.name : 'admin';
+  const username = config.auth ? req.user.name : 'admin';
   const shuffleSeed = req.query.seed ? req.query.seed : 7;
   
   try {
@@ -210,10 +209,10 @@ router.get('/search', async (req, res, next) => {
       // console.warn(`in advance mode(page = ${currentPage}), search for: `, conditions)
       query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, 
         db.advanceSearch(conditions, username)
-      ))
+      ));
     } else {
       // console.warn("normal keyword search, keyword = ", keyword)
-      query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksByKeyWord({keyword: keyword, username: username})));
+      query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksByKeyWord(username, keyword)));
     }
 
     const totalCount = await db.countQuery(query(), 'id');
@@ -247,24 +246,24 @@ router.get('/search', async (req, res, next) => {
 // GET list of work ids, restricted by circle/tag/VA
 router.get('/:field(circle|tag|va)s/:id/works',
   param('field').isIn(['circle', 'tag', 'va']),
-  // eslint-disable-next-line no-unused-vars
-  async (req, res, next) => {
+   
+  async (req: express.Request & { user?: { name: string, group: string } }, res) => {
     // In case regex matching goes wrong
     if(!isValidRequest(req, res)) return;
 
-    const currentPage = parseInt(req.query.page) || 1;
+    const currentPage = parseInt(req.query.page as string) || 1;
     // 通过 "音声id, 贩卖日, 用户评价, 售出数, 评论数量, 价格, 平均评价, 全年龄新作" 排序
     // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp, 'nsfw']
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc'; // ['desc', 'asc]
-    const nsfw = parseInt(req.query.nsfw || '0'); 
+    const nsfw = parseInt(req.query.nsfw as string || '0'); 
     const lyric = req.query.lyric || '';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? (req as any).user.name : 'admin';
+    const username = config.auth ? req.user.name : 'admin';
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy({id: req.params.id, field: req.params.field, username: username})));
+      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
       const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
@@ -308,10 +307,10 @@ router.get('/:field(circle|tag|va)s/',
 });
 
 router.post('/uncensor/tags', async function(req, res) {
-  console.log("uncensor tags name")
+  console.log("uncensor tags name");
   await db.uncensorDlsiteTags();
   res.send({ result: "finished" });
-})
+});
 
 // 刷新单个作品文件夹中的文件信息记录，例如音频文件发生变动后，通过这个请求重新扫描音频文件时长
 router.post('/work/scan/:id',
@@ -327,7 +326,7 @@ router.post('/work/scan/:id',
         .first();
       const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
       if (!rootFolder) {
-        res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder})
+        res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
         return;
       }
       const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
@@ -336,14 +335,14 @@ router.post('/work/scan/:id',
       res.send({ memo });
     } catch (err) {
       console.error(err);
-      res.status(500).send({error: "刷新作品本地文件失败：" + err.message})
+      res.status(500).send({error: "刷新作品本地文件失败：" + err.message});
     }
   } 
-)
+);
 
 router.post('/work/fix/gbk/:id',
   param('id').isInt(),
-  async (req, res, next) => {
+  async (req, res) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
 
@@ -371,9 +370,9 @@ router.post('/work/fix/gbk/:id',
       }
     } catch (err) {
       console.error(err);
-      res.status(500).send({error: "修复乱码问题失败：" + err.message})
+      res.status(500).send({error: "修复乱码问题失败：" + err.message});
     }
 });
 
-export = router;
+export default router;
 

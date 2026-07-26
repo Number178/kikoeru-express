@@ -1,4 +1,3 @@
-// @ts-nocheck
 import fs from 'fs';
 const fsPromises = fs.promises;
 import path from 'path';
@@ -20,10 +19,11 @@ import LimitPromise from 'limit-promise';
 const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 import util from 'util';
 import { idNumberToCode } from './idConverter';
-const execFile = util.promisify(require('child_process').execFile);
+import { AnyFunction } from '../utils/types';
+import child_process from 'child_process';
+const execFile = util.promisify(child_process.execFile);
 
-
-async function recursiveReaddirWithFilter(dir) {
+async function recursiveReaddirWithFilter(dir): Promise<string[]> {
   const files = await recursiveReaddir(dir);
   if (!config.excludeFolderGlobs) {
     return files;
@@ -60,13 +60,13 @@ const getAudioFileDurationLimited = (filePath) => limitP.call(getAudioFileDurati
 // 是否包含字幕
 // @param {String} dir Work directory (absolute).
 async function isContainLyric(dir) {
-  console.log("isContainLyric check dir: ", dir)
+  console.log("isContainLyric check dir: ", dir);
   const files = await recursiveReaddirWithFilter(dir);
   const lyricFiles = files.filter((file) => {
     const ext = path.extname(file).toLocaleLowerCase();
     return supportedSubtitleExtList.includes(ext);
-  })
-  console.log("isContainLyric check all files lenth = ", lyricFiles.length)
+  });
+  console.log("isContainLyric check all files lenth = ", lyricFiles.length);
   return lyricFiles.length > 0;
 }
 
@@ -85,7 +85,7 @@ async function isContainLyric(dir) {
 //    }
 //  }
 async function scrapeWorkMemo(dir, oldMemo) {
-  const files = await recursiveReaddirWithFilter(dir)
+  const files = await recursiveReaddirWithFilter(dir);
   // Filter out any files not matching these extensions
   const oldMemoMtime = oldMemo.mtime || {};
   const oldMemoDuration = oldMemo.duration || {};
@@ -135,9 +135,9 @@ async function scrapeWorkMemo(dir, oldMemo) {
  * @param {String} dir Work directory (absolute).
  * @param {readMemo} at least a empty object, or { duration: { "relative/path/audio.mp3": 33, "audio2.mp3": 22 }} for storage audio file duration
  */
-const getTrackList = async function (id, dir, readMemo) {
+const getTrackList = async function (id: number, dir: string, readMemo: { duration?: Record<string, number> }) {
   try {
-    const files = await recursiveReaddirWithFilter(dir)
+    const files = await recursiveReaddirWithFilter(dir);
     // Filter out any files not matching these extensions
     const filteredFiles = files.filter((file) => {
       const ext = path.extname(file).toLowerCase();
@@ -151,8 +151,7 @@ const getTrackList = async function (id, dir, readMemo) {
       );
     });
 
-    // Sort by folder and title
-    const sortedFiles = orderBy(filteredFiles.map((file) => {
+    const mappedFiles = filteredFiles.map((file) => {
       const shortFilePath = file.replace(path.join(dir, '/'), ''); // 注意这里replace根本没起作用...
       const dirName = path.dirname(shortFilePath);
 
@@ -163,7 +162,9 @@ const getTrackList = async function (id, dir, readMemo) {
         fullPath: file, // 给后面获取音频时长提供文件的全路径
         shortFilePath,
       };
-    }), [v => v.subtitle, v => v.title, v => v.ext]);
+    });
+    // Sort by folder and title
+    const sortedFiles = orderBy(mappedFiles, [v => v.subtitle, v => v.title, v => v.ext]);
 
     // Add hash to each file
     const sortedHashedFiles = sortedFiles.map(
@@ -174,10 +175,11 @@ const getTrackList = async function (id, dir, readMemo) {
         ext: file.ext,
         fullPath: file.fullPath, // 给后面获取音频时长提供文件的全路径
         shortFilePath: file.shortFilePath,
+        duration: undefined,
       }),
     );
 
-    const durationMemo = readMemo.duration || { /* fallback */ };
+    const durationMemo = readMemo.duration ?? { /* fallback */ };
     // add duration for each audio 
     const filesAddAudioDuration = await Promise.all(sortedHashedFiles.map(async (file) => {
       if (supportedMediaExtList.includes(file.ext) && (undefined !== durationMemo[file.shortFilePath])) {
@@ -193,13 +195,14 @@ const getTrackList = async function (id, dir, readMemo) {
     return filesAddAudioDuration;
   } catch (err) {
     console.log('getTracList error = ', err);
+    // eslint-disable-next-line preserve-caught-error
     throw new Error(`Failed to get tracklist from disk: ${err}`);
   }
-}
+};
 
 // 切分文件夹路径，"a/b/c\d\f" => ["a", "b", "c", "d", "f"]
 function splitPathFolders(path) {
-  return path ? path.split(/\/|\\/) : []
+  return path ? path.split(/\/|\\/) : [];
 }
 
 /**
@@ -329,7 +332,7 @@ function naturalSortTree(tree) {
   files.sort(naturalSortItem);
 
   // 递归处理自文件夹
-  folders.forEach(item => naturalSortTree(item.children))
+  folders.forEach(item => naturalSortTree(item.children));
 
   tree.splice(0, tree.length, ...folders, ...files);
 }
@@ -339,7 +342,7 @@ function naturalSortTree(tree) {
 // importantOption: 'off', 'time:mp3,wav,mp4', 'count:mp3,wav,mp4,flac'
 // memo: { duration: {"path/a.mp3": 34, "path_another/b.mp3": 10.3 }} // seconds of each path file
 // return pathArr
-function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
+function getMaxAudioFileFolderForExtensions(tree, importantOption) {
 
   if (importantOption == 'off') {
     // option is off, just return empty
@@ -348,13 +351,13 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
 
   const arr = importantOption.split(':', 2);
   if (arr.length != 2) {
-    console.error("重要文件夹配置项无效，配置不全：", importantOption)
+    console.error("重要文件夹配置项无效，配置不全：", importantOption);
     return [];
   }
 
   const mode = arr[0]; // time or count
   if (!['time', 'count'].includes(mode)) {
-    console.error("重要文件夹配置项模式异常：", importantOption)
+    console.error("重要文件夹配置项模式异常：", importantOption);
     return [];
   }
 
@@ -368,7 +371,7 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
   const keyMetric = (fileItem) => { // 计算文件权重
     // 路径匹配时，保证被测试路径统一用 /
     if (fileRegex.test(path.join(fileItem.subtitle || "", fileItem.title).replaceAll('\\', '/'))) {
-      if (mode == 'count') return 1
+      if (mode == 'count') return 1;
       else if (mode == 'time') {
         return fileItem.duration || 1;
       }
@@ -376,7 +379,7 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
     return 0;
   };
 
-  const [pathArr, count] = getMaxAudioFileFolder(tree, keyMetric);
+  const [pathArr] = getMaxAudioFileFolder(tree, keyMetric);
 
   return pathArr;
 }
@@ -384,7 +387,7 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption, memo) {
 // 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
 // keyMetric，传入文件的路径，包含上层文件夹，到作品根目录
 // return newMaxPathArr, count
-function getMaxAudioFileFolder(tree, keyMetric) {
+function getMaxAudioFileFolder(tree, keyMetric): [string[], number] {
   let returnPathArr = [];
 
   let localMetric = 0;
@@ -431,7 +434,7 @@ function tryNormalizeCode(rawCode) {
     while(digits.length < 8) { digits = "0".concat(digits); }
   }
   const returnCode = `${type}${digits}`;
-  console.log("normalize ", rawCode, " to ", returnCode)
+  console.log("normalize ", rawCode, " to ", returnCode);
   return returnCode;
 }
 
@@ -472,6 +475,12 @@ function getWorkActualPath(rootFolderName, relativePath) {
   return path.join(rootFolder.path, relativePath);
 }
 
+export interface ScanFolder {
+  absolutePath: string;
+  relativePath: string;
+  rootFolderName: string;
+  code: string;
+}
 interface MiniConsole {
   log: AnyFunction;
   info: AnyFunction;
@@ -479,7 +488,7 @@ interface MiniConsole {
   warn: AnyFunction;
   error: AnyFunction;
 }
-async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniConsole = console ) { // 异步生成器函数 async function*() {}
+async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
 
@@ -488,7 +497,7 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniC
     const relativePath = path.join(current, folder);
 
     try {
-    // eslint-disable-next-line no-await-in-loop
+     
       if ((await fs.promises.stat(absolutePath)).isDirectory()) { // 检查是否为文件夹
           if (isWorkFolderName(folder)) { // 检查文件夹名称中是否含有RJ号
             // Found a work folder, don't go any deeper.
@@ -520,18 +529,12 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniC
  * Deletes a work's cover image from disk.
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  */
-const deleteCoverImageFromDisk = rjcode => new Promise((resolve, reject) => {
+function deleteCoverImageFromDisk(rjcode) {
   const types = ['main', 'sam', '240x240', '360x360'];
   types.forEach(type => {
-    try {
-      fs.unlinkSync(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`));
-    } catch (err) {
-      reject(err);
-    }
+    fs.unlinkSync(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`));
   });
-
-  resolve();
-});
+}
 
 /**
  * Saves cover image to disk.
@@ -539,7 +542,7 @@ const deleteCoverImageFromDisk = rjcode => new Promise((resolve, reject) => {
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  * @param {String} types img type: ('main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360').
  */
-const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise((resolve, reject) => {
+const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise<void>((resolve, reject) => {
   // TODO: don't assume image is a jpg?
   try {
     // 确保目录存在
@@ -569,13 +572,13 @@ async function fixGBKShiftJISEncodingBug(workDir) {
     const stat = fs.lstatSync(absItem);
 
     if (stat.isDirectory()) {
-      await fixGBKShiftJISEncodingBug(absItem)
+      await fixGBKShiftJISEncodingBug(absItem);
     }
 
     // fix name
     const buf = iconv.encode(item, 'gbk');
-    const newName = iconv.decode(buf, 'shift-jis')
-    await fsPromises.rename(absItem, path.join(workDir, newName))
+    const newName = iconv.decode(buf, 'shift-jis');
+    await fsPromises.rename(absItem, path.join(workDir, newName));
   }
 }
 
@@ -584,7 +587,7 @@ function editDistance(s1, s2) {
   s1 = s1.toLowerCase();
   s2 = s2.toLowerCase();
 
-  var costs = new Array();
+  var costs = [];
   for (var i = 0; i <= s1.length; i++) {
     var lastValue = i;
     for (var j = 0; j <= s2.length; j++) {
@@ -608,7 +611,7 @@ function editDistance(s1, s2) {
 }
 
 // return [similarity in 0.0~1.0, editDistance]
-function similarity(s1, s2) {
+function similarity(s1, s2): [number, number] {
   let longer = s1;
   let shorter = s2;
   if (s1.length < s2.length) {
@@ -617,7 +620,7 @@ function similarity(s1, s2) {
   }
   const longerLength = longer.length;
   if (longerLength == 0) {
-    return 1.0;
+    return [1.0, 0];
   }
 
   const ed = editDistance(longer, shorter);
@@ -660,7 +663,7 @@ function audioLyricMatchLevel(audioName, lyricName) {
   // 针对SEなし SEなし 这类文件名进行处理
   const opposition = /(あり|なし)/g, oppositionPlaceholder = "<o><p><o>";
   if (audioName.replace(opposition, oppositionPlaceholder) === lyricName.replace(opposition, oppositionPlaceholder)) {
-    return 1
+    return 1;
   }
 
   // 去掉文件名中所有的数字后，检查字符串是否一致，
@@ -696,21 +699,21 @@ function ensureIsJsonObject(stringOrObject) {
   }
 
   console.warn("no string or object is been convert to object, return itself by default");
-  return stringOrObject
+  return stringOrObject;
 }
 
 function formatSeconds(seconds, showMillis = false) {
   const hours = Math.floor(seconds / 3600);
-  const h = `${hours}`
-  const m = `${Math.floor(seconds / 60) % 60}`.padStart(2, "0")
-  const s = `${Math.floor(seconds) % 60}`.padStart(2, "0")
+  const h = `${hours}`;
+  const m = `${Math.floor(seconds / 60) % 60}`.padStart(2, "0");
+  const s = `${Math.floor(seconds) % 60}`.padStart(2, "0");
 
-  let ms = Math.floor(seconds * 1000) % 1000
-  let mss = showMillis ? "." + `${ms}`.padStart(3, "0") : ""
+  let ms = Math.floor(seconds * 1000) % 1000;
+  let mss = showMillis ? "." + `${ms}`.padStart(3, "0") : "";
 
   return hours === 0
     ? m + ":" + s + mss
-    : h + ":" + m + ":" + s + mss
+    : h + ":" + m + ":" + s + mss;
 }
 
 // type: 'main', 'sam', '240x240', '360x360'

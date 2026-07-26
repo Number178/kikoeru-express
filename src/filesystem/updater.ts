@@ -1,6 +1,4 @@
-// @ts-ignore
-import yargs from 'yargs/yargs';
-// @ts-ignore
+import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { performUpdate } from './scannerModules';
 
@@ -27,7 +25,7 @@ const argv = yargs(hideBin(process.argv))
     })
     .argv;
 
-const updateOptions: any = {};
+const updateOptions: { refreshAll?: boolean, includeNSFW?: boolean, includeTags?: boolean, includeVA?: boolean } = {};
 if (argv.refreshAll) updateOptions.refreshAll = true;
 else if (argv.includeNSFW) updateOptions.includeNSFW = true;
 else if (argv.includeTags) updateOptions.includeTags = true;
@@ -35,6 +33,6 @@ else if (argv.includeVA) updateOptions.includeVA = true;
 
 performUpdate(updateOptions)
   .then(() => process.exit(0))
-  .catch((err: any) => { throw err; });
+  .catch((err) => { throw err; });
 
 export {};

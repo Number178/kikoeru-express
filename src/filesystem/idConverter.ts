@@ -8,16 +8,16 @@
  * @param {number} id
  * @return {string}
  */
-const ID_TYPE_LIST: string[] = ["RJ", "BJ", "VJ", "CC"];
+export const ID_TYPE_LIST: string[] = ["RJ", "BJ", "VJ", "CC"];
 // usage ID_TYPE_NUMBER.RJ == 1
-const ID_TYPE_TO_NUMBER: Record<string, number> = ID_TYPE_LIST.reduce(
+export const ID_TYPE_TO_NUMBER: Record<string, number> = ID_TYPE_LIST.reduce(
   (d, e) => (d[e] = ID_TYPE_LIST.indexOf(e), d),
   {}
 );
-const idSplitter: number = 1e12;
+export const idSplitter: number = 1e12;
 
 
-function getIdType(id: number | string): string | number {
+export function getIdType(id: number | string): string | number {
   const t: string = typeof id;
   switch (t) {
     case "string":
@@ -29,21 +29,15 @@ function getIdType(id: number | string): string | number {
   }
 }
 
-function getIdDigit(id: string): string;
-function getIdDigit(id: number): number;
-function getIdDigit(id: number | string): number | string {
-  const t: string = typeof id;
-  switch (t) {
-    case "string":
-      return (id as string).substring(2);
-    case "number":
-      return Math.floor((id as number) % idSplitter);
-    default:
-      throw new Error(`get id digit failed, ${id} is unsupported type ${t}`);
-  }
+export function getIdDigit(id: number): number {
+  return Math.floor((id as number) % idSplitter);
 }
 
-function formatID(idDigit: number): string {
+export function getIdDigitFromString(code: string): string {
+  return code.substring(2);
+}
+
+export function formatID(idDigit: number): string {
   if (idDigit >= 1000000) {
     // 大于 7 位数，则补全为 8 位
     return `0${idDigit}`.slice(-8);
@@ -59,7 +53,7 @@ function formatID(idDigit: number): string {
 // 1 * idSplitter + 1000000 -> "BJ01000000"
 // 2 * idSplitter + 1 -> "VJ000001"
 // 2 * idSplitter + 1000000 -> "VJ01000000"
-function idNumberToCode(id: number | string): string {
+export function idNumberToCode(id: number | string): string {
   const parsedId: number = parseInt(id as string);
   const idDigit: number = getIdDigit(parsedId) as number;
   const idType: string | number = getIdType(parsedId);
@@ -69,10 +63,10 @@ function idNumberToCode(id: number | string): string {
 // "RJ000000001" ->                  1
 // "BJ000000001" -> 1 * idSplitter + 1
 // "VJ000000001" -> 2 * idSplitter + 1
-function codeToIdNumber(code: string): number {
+export function codeToIdNumber(code: string): number {
   const upcode: string = code.toUpperCase();
   const idType: string | number = getIdType(upcode);
-  const digits: number = parseInt(getIdDigit(upcode) as string);
+  const digits: number = parseInt(getIdDigitFromString(upcode));
   const n: number = ID_TYPE_TO_NUMBER[idType as string] * idSplitter + digits;
   return n;
 }
@@ -80,7 +74,7 @@ function codeToIdNumber(code: string): number {
 // 000001 -> "RJ"
 // 1 * idSplitter + 1 -> "BJ"
 // "BJ00000001" -> "BJ"
-function getIDTypeString(idNumberOrCode: number | string): string {
+export function getIDTypeString(idNumberOrCode: number | string): string {
   const idType: string | number = getIdType(idNumberOrCode);
   if (typeof idType === 'number') {
     return ID_TYPE_LIST[idType];
@@ -89,16 +83,16 @@ function getIDTypeString(idNumberOrCode: number | string): string {
   }
 }
 
-const CIRCLE_ID_TYPE_LIST: string[] = ["RG", "BG", "VG"];
+export const CIRCLE_ID_TYPE_LIST: string[] = ["RG", "BG", "VG"];
 // usage ID_TYPE_NUMBER.RJ == 1
-const CIRCLE_ID_TYPE_TO_NUMBER: Record<string, number> = CIRCLE_ID_TYPE_LIST.reduce(
+export const CIRCLE_ID_TYPE_TO_NUMBER: Record<string, number> = CIRCLE_ID_TYPE_LIST.reduce(
   (d, e) => (d[e] = CIRCLE_ID_TYPE_LIST.indexOf(e), d),
   {}
 );
-const circleIdSplitter: number = 1000 * 1000 * 1000;
+export const circleIdSplitter: number = 1000 * 1000 * 1000;
 // RG01105 =>       1105
 // BG01105 => 1000001105 = 1105 + circleIdSplitter
-function circleCodeToId(code: string): number {
+export function circleCodeToId(code: string): number {
   const upperCode: string = code.toUpperCase();
   for (const type of CIRCLE_ID_TYPE_LIST) {
     if (upperCode.startsWith(type)) {
@@ -109,7 +103,7 @@ function circleCodeToId(code: string): number {
   throw new Error(`unknown circle code: ${code}, which is not started from ${CIRCLE_ID_TYPE_LIST}`);
 }
 
-function circleIdToCode(id: number): string {
+export function circleIdToCode(id: number): string {
   const idTypeNumber: number = Math.floor(id / circleIdSplitter);
   const idDigit: number = Math.floor(id) % circleIdSplitter;
   const idTypeString: string = CIRCLE_ID_TYPE_LIST[idTypeNumber];
@@ -117,39 +111,18 @@ function circleIdToCode(id: number): string {
   return `${idTypeString}${idDigitString}`;
 }
 
-function isCustomCode(code: string): boolean {
+export function isCustomCode(code: string): boolean {
   return code.startsWith("CC");
 }
 
-function getMinCustomNumber(): number {
+export function getMinCustomNumber(): number {
   return idSplitter * ID_TYPE_TO_NUMBER["CC"] + 1;
 }
 
-function getMaxCustomNumber(): number {
+export function getMaxCustomNumber(): number {
   return idSplitter * (ID_TYPE_TO_NUMBER["CC"] + 1) - 1;
 }
 
-function isValidWorkId(id: number): boolean {
+export function isValidWorkId(id: number): boolean {
   return getIdDigit(id) != 0;
 }
-
-export {
-  formatID,
-  getIdType,
-  getIdDigit,
-  idNumberToCode,
-  codeToIdNumber,
-  idSplitter,
-  getIDTypeString,
-  ID_TYPE_LIST,
-  ID_TYPE_TO_NUMBER,
-  circleCodeToId,
-  circleIdToCode,
-  isCustomCode,
-  getMinCustomNumber,
-  getMaxCustomNumber,
-  isValidWorkId,
-  CIRCLE_ID_TYPE_LIST,
-  CIRCLE_ID_TYPE_TO_NUMBER,
-  circleIdSplitter,
-};

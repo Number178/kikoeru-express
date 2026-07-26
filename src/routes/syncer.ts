@@ -1,5 +1,5 @@
 import express from 'express';
-import { query, body, param } from 'express-validator';
+import { query, body } from 'express-validator';
 const router = express.Router();
 import { isValidRequest } from './utils/validate';
 import axios from 'axios';
@@ -7,9 +7,8 @@ import { config as rootConfig } from '../config';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
-import { asleep, formatBytes } from '../filesystem/utils';
-const { codeToIdNumber } = require('../filesystem/idConverter');
-import { config } from 'bluebird';
+import { formatBytes } from '../filesystem/utils';
+import { codeToIdNumber } from '../filesystem/idConverter';
 import ResilientDownloader from './utils/downloader';
 import { sanitizeFileNameForWindows } from './utils/url';
 
@@ -123,54 +122,6 @@ async function downloadFileWithThrottle(url, outputPath, tempDir, taskInfo, onPr
   downloader.cleanup();
 }
 
-// 异步处理树形结构
-// operator也是一个async函数
-// operator(node, path), path is the path of the node, starts with /, like "/somefolder", "/some/path/to/file.txt"
-// root, path of the array, like traverseTree([n1, n2], "", ()=>{})
-async function traverseFolderTree(treeArr, root, operator) {
-  for (const node of treeArr) {
-    const pathToNode = path.join(root, node.title);
-    await operator(node, pathToNode);
-
-    if (node.type === "folder") {
-      await traverseFolderTree(node.children, pathToNode, operator);
-    }
-  }
-}
-
-async function simulateDownloadTask(taskInfo) {
-  console.log("simulate file operations, start");
-  const { writeFolderPath, treeTracks } = taskInfo;
-  fs.mkdirSync(writeFolderPath, { recursive: true });
-  const totalCount = 20;
-  for (let i = 0; i < totalCount; ++i) {
-    console.log("simulate file operations, count: ", i);
-    taskInfo.status = `downloading progress ${i}/${totalCount}`
-    await asleep(1000);
-    if (taskInfo.stop) {
-      const lastStatus = taskInfo.status;
-      taskInfo.status = `task is forced stop, last status: ${lastStatus}`;
-      taskInfo.finished = true;
-      taskInfo.error = true;
-      break;
-    }
-  }
-
-  if (taskInfo.stop) {
-    // 任务是在中途终止的，不要改变其他状态，直接退出返回
-    return;
-  }
-
-  console.log("simulate file operations, end");
-
-  const tempJsonPath = path.join(writeFolderPath, "tracks.json");
-  fs.writeFileSync(tempJsonPath, JSON.stringify(treeTracks, null, 2));
-
-  taskInfo.finished = true;
-  taskInfo.error = false;
-  taskInfo.status = "finished";
-}
-
 // 计算所有节点数量、包括叶子节点、树节点
 function countAllNode(tracks) {
   let count = 0;
@@ -198,7 +149,6 @@ async function realDownloadTask(taskInfo) {
       if (taskInfo.stop) {
         // 如果任务已经被stop，则跳过处理
         throw new Error("traverseTree quit by stop event");
-        return;
       }
 
       console.log(`type[${node.type}]: ${relativePath}`);
@@ -223,7 +173,6 @@ async function realDownloadTask(taskInfo) {
           downloadUrl = `${taskInfo.host}${downloadUrl}`;
         }
         console.log("    downloadUrl: ", downloadUrl);
-        const speedLimitKbPerSeconds = config.syncSpeedLimitKbPerSeconds || 200;
         await downloadFileWithThrottle(downloadUrl, writeToPath, tempWriteDir, taskInfo, (progress) => {
           taskInfo.status = `${fileCountProgress} [${formatBytes(progress.downloaded,1)}/${formatBytes(progress.total,1)}]`;
           // console.log(`      progress: ${progress.percent.toFixed(1)}%, ${progress.downloaded}/${progress.total}bytes`);
@@ -306,7 +255,7 @@ router.get('/',
       res.status(500).send({ success: false, error: "get sync info failed" });
     }
   }
-)
+);
 
 router.post('/',
   body('host').isString(),
@@ -376,7 +325,7 @@ router.post('/',
 
     realDownloadTask(taskInfo);
   }
-)
+);
 
 router.get("/task",
   query("id").optional({nullable: true}).isString(),
@@ -405,7 +354,7 @@ router.get("/task",
       return;
     }
   }
-)
+);
 
 // 任务必须先stop，然后才能被删除
 router.delete("/task",
@@ -432,7 +381,7 @@ router.delete("/task",
 
     res.send({ success: true });
   }
-)
+);
 
 router.post("/task/stop",
   query("id").isString(),
@@ -450,7 +399,7 @@ router.post("/task/stop",
 
     res.send({ success: true });
   }
-)
+);
 
 router.post("/task/restart",
   query("id").isString(),
@@ -472,7 +421,6 @@ router.post("/task/restart",
     taskInfo.status = "waiting for restart";
     realDownloadTask(taskInfo);
   }
-)
+);
 
-export = router;
-
+export default router;

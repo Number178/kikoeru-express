@@ -1,8 +1,7 @@
 import originAxios from 'axios';
 import { httpsOverHttp, httpOverHttp } from 'tunnel-agent';
 
-import { config } from '../config';
-const Config: any = config;
+import { config as GlobalConfig } from '../config';
 
 const axios = originAxios.create();
 // axios.defaults.timeout = Config.timeout || 2000; // 请求超时的毫秒数
@@ -14,24 +13,25 @@ const axios = originAxios.create();
 // });
 
 // 代理设置
-const TUNNEL_OPTIONS: any = {
+const TUNNEL_OPTIONS = {
   proxy: {
-    port: Config.httpProxyPort
+    host: undefined,
+    port: GlobalConfig.httpProxyPort
   }
-}
-if (Config.httpProxyHost) {
-  TUNNEL_OPTIONS.proxy.host = Config.httpProxyHost;
+};
+if (GlobalConfig.httpProxyHost) {
+  TUNNEL_OPTIONS.proxy.host = GlobalConfig.httpProxyHost;
 }
 
 // 拦截请求 (http 代理)
 axios.interceptors.request.use(function (config) {
-  if (Config.httpProxyPort) {
+  if (GlobalConfig.httpProxyPort) {
     config.proxy = false; // 强制禁用环境变量中的代理配置
     config.httpAgent = httpOverHttp(TUNNEL_OPTIONS);
     config.httpsAgent = httpsOverHttp(TUNNEL_OPTIONS);
   }
   
-  return config
+  return config;
 });
 
 // // 拦截响应 (遇到错误时, 重新发起新请求)
@@ -66,14 +66,14 @@ axios.interceptors.request.use(function (config) {
 // });
 
 export async function retryGet(url, config) {
-  let defaultLimit = Config.retry || 5;
-  let defaultRetryDelay = Config.retryDelay || 2000;
+  let defaultLimit = GlobalConfig.retry || 5;
+  let defaultRetryDelay = GlobalConfig.retryDelay || 2000;
   let defaultTimeout = 10000;
 
   if (url.indexOf('dlsite') !== -1) {
-    defaultTimeout = Config.dlsiteTimeout || defaultTimeout;
+    defaultTimeout = GlobalConfig.dlsiteTimeout || defaultTimeout;
   } else if (url.indexOf('hvdb') !== -1) {
-    defaultTimeout = Config.hvdbTimeout || defaultTimeout;
+    defaultTimeout = GlobalConfig.hvdbTimeout || defaultTimeout;
   }
 
   config.retry = {
@@ -95,7 +95,7 @@ export async function retryGet(url, config) {
     clearTimeout(timeoutId);
     return response;
   } catch (error) {
-    const backoff = new Promise<void>((resolve: any) => {
+    const backoff = new Promise<void>((resolve) => {
       setTimeout(() => resolve(), config.retry.retryDelay);
     });
 

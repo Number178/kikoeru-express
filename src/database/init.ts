@@ -1,7 +1,6 @@
-// @ts-nocheck
 import fs from 'fs';
 import { md5 } from '../auth/utils';
-import knexMigrate from './knex-migrate';
+import { knexMigrate } from './knex-migrate';
 import { createUser, checkDatabaseExists, fixDatabase } from './db';
 import pjson from '../../package.json';
 import compareVersions from 'compare-versions';
@@ -30,18 +29,19 @@ const initDatabase = async () => {
 
   
   async function runMigrations () {
-    const log = ({ action, migration }) => console.log('Doing ' + action + ' on ' + migration);
-    await knexMigrate('up', {}, log);
+    await knexMigrate('up', undefined, ({ action, migration }) => {
+      console.log('Doing ' + action + ' on ' + migration);
+    });
   }
 
   async function skipMigrations () {
-    await knexMigrate('skipAll', {});
+    await knexMigrate('skipAll', undefined);
   }
 
   // Fix a nasty bug introduced in v0.5.1
   async function fixMigrations () {
     if (compareVersions.compare(configVersion, 'v0.5.1', '>=') && compareVersions.compare(configVersion, 'v0.5.3', '<')) {
-      await knexMigrate('skipAll', {to: '20210108093032'});
+      await knexMigrate('skipAll', '20210108093032');
     }
   }
 
@@ -73,7 +73,7 @@ const initDatabase = async () => {
       await runMigrations();
       migrateConfigVersion();
     } catch (error) {
-      console.log('升级迁移过程中出错，请在GitHub issues中报告作者')
+      console.log('升级迁移过程中出错，请在GitHub issues中报告作者');
       console.error(error);
     }
   } else if (!databaseExist) {
@@ -91,7 +91,7 @@ const initDatabase = async () => {
       }
     }
     try {
-      await skipMigrations()
+      await skipMigrations();
     } catch (err) {
       console.error(` ! 在构建数据库结构过程中出错: ${err.message}`, err.stack);
       process.exit(1);
@@ -104,6 +104,6 @@ const initDatabase = async () => {
 
   ensureTranscodeDir();
   await fixDatabase();
-}
+};
 
 export { initDatabase };

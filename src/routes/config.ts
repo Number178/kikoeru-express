@@ -15,15 +15,15 @@ const filterConfig = (_config, option = 'read') => {
     }
   }
   return configClone;
-}
+};
 
 // 修改配置文件
-router.put('/admin', (req, res, next) => {
-  if (!config.auth || (req as any).user.name === 'admin') {
+router.put('/admin', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+  if (!config.auth || req.user.name === 'admin') {
     try {
       // Note: setNewConfigValue uses Object.assign to merge new configs
       setNewConfigValue(filterConfig(req.body.config, 'write'));
-      res.send({ message: '保存成功.' })
+      res.send({ message: '保存成功.' });
     } catch(err) {
       next(err);
     }
@@ -33,8 +33,8 @@ router.put('/admin', (req, res, next) => {
 });
 
 // 获取配置文件
-router.get('/admin', (req, res, next) => {
-  if (!config.auth || (req as any).user.name === 'admin') {
+router.get('/admin', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+  if (!config.auth || req.user.name === 'admin') {
     try {
       res.send({ config: filterConfig(config, 'read') });
     } catch(err) {

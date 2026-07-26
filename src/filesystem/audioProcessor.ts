@@ -1,30 +1,37 @@
-// @ts-nocheck
-
 import path from 'path';
 import ffmpeg from 'fluent-ffmpeg';
 import fs from 'fs';
+import os from 'os';
 import { genUniqueRandomName } from './utils';
+import { noop } from 'lodash';
+const tempDir = os.tmpdir();
 
 // 生成一个转码任务的标记字符串，所有
-function genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate) {
+export function genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate) {
   return `${workId}_${hashIndex}_${targetBitRate}`;
 }
 
 // 获得转码输出文件路径，m4a
-function genTranscodeOutputPath(workId, hashIndex, targetBitRate, transcodeOutputDirectory) {
+export function genTranscodeOutputPath(workId, hashIndex, targetBitRate, transcodeOutputDirectory) {
   const transcodeName = `${workId}_${hashIndex}_${targetBitRate}.m4a`; // default to aac
   return path.join(transcodeOutputDirectory, transcodeName);
 }
 
 // 获取临时转码输出文件路径，m4a
-function genTranscodeTempOutputPath(transcodeTempOutputDirectory) {
+export function genTranscodeTempOutputPath(transcodeTempOutputDirectory) {
   const transcodeTempName = genUniqueRandomName() + '.m4a';
   return path.join(transcodeTempOutputDirectory, transcodeTempName);
 }
 
+type ProgressCallbackParam = {"frames": number; "currentFps": number; "currentKbps": number; "targetSize": number; "timemark": string; "percent": number; };
 // 封装转码为异步函数
-function convertAudioToM4a(inputFile: any, outputFile: any, bitRate=128, onProgress: any=null) {
-    return new Promise<void>((resolve: any, reject: any) => {
+export function convertAudioToM4a(
+  inputFile: string, 
+  outputFile: string, 
+  bitRate=128,
+  onProgress: (progress: ProgressCallbackParam) => void = noop
+) {
+    return new Promise<void>((resolve, reject) => {
       console.log(`transcode(bitRate:${bitRate}kb/s) start`);
       console.log(` input: `, inputFile);
       console.log(` temp output: `, outputFile);
@@ -71,7 +78,7 @@ function getFilesWithAccessTime(folder) {
 }
 
 // 删除最近未访问的文件
-function deleteOldFiles(folder, maxFiles) {
+export function deleteOldFiles(folder, maxFiles) {
   console.warn(`清理转码缓存, maxFiles = ${maxFiles}, folder = ${folder}`);
   const files = getFilesWithAccessTime(folder);
 
@@ -111,8 +118,8 @@ function deleteOldFiles(folder, maxFiles) {
     }
  */
 // 获取音频文件时长
-function getAudioDuration(inputPath: any) {
-  return new Promise<any>((resolve: any, reject: any) => {
+function getAudioDuration(inputPath: string) {
+  return new Promise<number>((resolve, reject) => {
     ffmpeg.ffprobe(inputPath, (err, metadata) => {
       if (err) {
         reject(err);
@@ -123,26 +130,8 @@ function getAudioDuration(inputPath: any) {
   });
 }
 
-// 生成临时文件路径
-function generateTempFilePath() {
-  const tempDir = require('os').tmpdir();
-  const fs = require('fs');
-  const path = require('path');
-  
-  let tempPath;
-  do {
-    tempPath = path.join(tempDir, `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}.wav`);
-  } while (fs.existsSync(tempPath));
-  
-  return tempPath;
-}
-
 // 生成临时文件夹路径
 function generateTempDirPath() {
-  const tempDir = require('os').tmpdir();
-  const fs = require('fs');
-  const path = require('path');
-  
   let tempPath;
   do {
     tempPath = path.join(tempDir, `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
@@ -153,9 +142,6 @@ function generateTempDirPath() {
 
 // 递归删除文件夹
 function deleteDirRecursive(dirPath) {
-  const fs = require('fs');
-  const path = require('path');
-  
   if (fs.existsSync(dirPath)) {
     const files = fs.readdirSync(dirPath);
     files.forEach(file => {
@@ -171,8 +157,8 @@ function deleteDirRecursive(dirPath) {
 }
 
 // 原始的 calculateLUFS 函数
-async function calculateLUFS(inputPath: any) {
-  return new Promise<any>((resolve: any, reject: any) => {
+export async function calculateLUFS(inputPath: string): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
     // 构建基础命令
     const command = ffmpeg(inputPath)
       .audioFilters('loudnorm=print_format=json')
@@ -183,7 +169,7 @@ async function calculateLUFS(inputPath: any) {
     let stderr = '';
     command.on('stderr', (line) => {
       console.log(line);
-      stderr += line
+      stderr += line;
     });
 
     command.on('end', () => {
@@ -206,10 +192,8 @@ async function calculateLUFS(inputPath: any) {
 }
 
 // 优化后的 calculateLUFSSplit 函数
-async function calculateLUFSSplit(inputPath) {
+export async function calculateLUFSSplit(inputPath) {
   // 创建临时文件夹
-  const fs = require('fs');
-  const path = require('path');
   const tempDir = generateTempDirPath();
   fs.mkdirSync(tempDir);
   
@@ -228,7 +212,7 @@ async function calculateLUFSSplit(inputPath) {
       ? 60 
       : 120
     ); 
-    const splitCountThreshold = 4
+    const splitCountThreshold = 4;
     const middlePickInterval = 10;
     // 计算需要提取的区间数量
     const intervalCount = Math.ceil(duration / splitInterval);
@@ -260,7 +244,7 @@ async function calculateLUFSSplit(inputPath) {
           tempFiles.push(tempFile);
           
           // 提取音频片段
-          await new Promise<void>((resolve: any, reject: any) => {
+          await new Promise<void>((resolve, reject) => {
             ffmpeg(inputPath)
               .inputOptions('-ss', actualStart.toString())
               .inputOptions('-t', (actualEnd - actualStart).toString())
@@ -285,7 +269,7 @@ async function calculateLUFSSplit(inputPath) {
       // 拼接音频片段
       const concatenatedFile = path.join(tempDir, 'concatenated.wav');
       
-      await new Promise<void>((resolve: any, reject: any) => {
+      await new Promise<void>((resolve, reject) => {
         ffmpeg()
           .input(fileListPath)
           .inputOptions('-f', 'concat')
@@ -315,7 +299,8 @@ async function calculateLUFSSplit(inputPath) {
   }
 }
 
-function uniformSample(arr, m) {
+// 从数组中均匀采样m个元素
+function uniformSample(arr: Array<number>, m: number) {
   if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
   const step = (arr.length - 1) / (m - 1); // 计算理论间隔
   return Array.from({ length: m }, (_, i) => {
@@ -328,28 +313,9 @@ function uniformSample(arr, m) {
   });
 }
 
-function maxSample(arr, m) {
-  if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
-  const step = (arr.length - 1) / (m - 1); // 计算理论间隔
-  return Array.from({ length: m }, (_, i) => {
-    const start = Math.round(i * step);
-    const end = Math.min(Math.round(i * (step + 1)), arr.lengty)
-
-    let maxTuple = arr[start];
-    for (let i = start; i < end; ++i) {
-      if (arr[i].peakLevel > maxTuple.peakLevel) {
-        maxTuple = arr[i];
-      }
-    }
-    return maxTuple;
-    // const index = Math.round(i * step); // 四舍五入到最近索引
-    // return arr[index];
-  });
-}
-
 // return [{pts_time: 10.0, Peak_level: -37.3}, ...]
-async function getAudioPeaks(inputPath: any, frameInterval = 20) {
-  return new Promise<any>((resolve: any, reject: any) => {
+export async function getAudioPeaks(inputPath: string, frameInterval = 20): Promise<Array<number>> {
+  return new Promise<Array<number>>((resolve, reject) => {
     const ptsTimeRegex = /frame:\d+\s*pts:\d+\s*pts_time:([\d.]+)/;
     const peakLeveRegex = /lavfi.astats.Overall.Peak_level=([-\d.inf]+)/;
     
@@ -382,7 +348,7 @@ async function getAudioPeaks(inputPath: any, frameInterval = 20) {
           return;
         }
 
-        let match = null;
+        let match: RegExpExecArray;
         if ((match = ptsTimeRegex.exec(line)) !== null) {
           datas.push({
             ptsTime: parseFloat(match[1]),
@@ -402,11 +368,11 @@ async function getAudioPeaks(inputPath: any, frameInterval = 20) {
 
       command.on('end', () => {
         if (datas.length <= 0) {
-          reject(new Error('解析电平水平失败'))
+          reject(new Error('解析电平水平失败'));
           return;
         }
 
-        let retDatas = datas.filter(e => (isFinite(e.ptsTime) && isFinite(e.peakLevel)))
+        let retDatas = datas.filter(e => (isFinite(e.ptsTime) && isFinite(e.peakLevel)));
         // 只保留最终有限个数据
         const maxSamples = 200;
         if (retDatas.length > maxSamples) {
@@ -419,16 +385,3 @@ async function getAudioPeaks(inputPath: any, frameInterval = 20) {
       command.run();
   });
 }
-
-export {
-  genTranscodeTaskIdentifier,
-  genTranscodeOutputPath,
-  genTranscodeTempOutputPath,
-  convertAudioToM4a,
-  deleteOldFiles,
-  calculateLUFS,
-  calculateLUFSSplit,
-  getAudioPeaks,
-};
-
-export {};

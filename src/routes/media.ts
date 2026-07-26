@@ -1,4 +1,3 @@
-// @ts-nocheck
 import express from 'express';
 const router = express.Router();
 import { config } from '../config';
@@ -13,15 +12,26 @@ import { isValidRequest } from './utils/validate';
 import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
-const audioProcessor = require('../filesystem/audioProcessor');
+import * as audioProcessor from '../filesystem/audioProcessor';
 import { PersistentCache } from '../utils/PersistentCache';
 import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
 
+interface AudioInfo {
+  loudnorm: number;
+  peakLevels: number[];
+}
+
 const lufsCalculateTaskStatus = new Map(); // 记录lufs响度数据计算任务，避免对同一个任务反复计算浪费算力
-const lufsPersistentCache = new PersistentCache(config.persistentLUFSCachePath, 500);
+const lufsPersistentCache = new PersistentCache<AudioInfo>(
+  config.persistentLUFSCachePath,
+  500,
+  (data: Record<string, unknown>) => {
+    return !!data && data.loudnorm !== undefined && data.peakLevels !== undefined;
+  }
+);
 
 
 // GET (stream) a specific track from work folder
@@ -146,18 +156,24 @@ router.get('/query-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
       const track = tracks[track_index];
       // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
-      console.log("[find-lrc]", track.subtitle, track.title)
+      console.log("[find-lrc]", track.subtitle, track.title);
 
       const lyricTracks = tracks.filter((track) => {
         const ext = path.extname(track.title).toLowerCase();
         return supportedLyricExtensions.includes(ext);
-      });
-      console.log("[find-lrc] tracks: ", lyricTracks)
+      }).map(track => ({
+        title: track.title,
+        subtitle: track.subtitle || '',
+        hash: track.hash,
+        ext: track.ext,
+        isAI: false,
+      }));
+      console.log("[find-lrc] tracks: ", lyricTracks);
 
       const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
       const aiLrcTrackList = aiLrcTaskList.map(task => {
@@ -188,30 +204,30 @@ router.get('/query-lrc/:id/:index',
         }
 
         let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
-        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel)
+        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel);
 
         // 歌词和音频文件的文件夹路径不同的情况下，matchLeve稍微增加一点
         if (lrcTrack.subtitle != track.subtitle) {
-          matchLevel += 0.5
+          matchLevel += 0.5;
         }
 
         return Object.assign({ matchLevel }, lrcTrack);
-      })
+      });
 
       // 根据匹配排名排序，越相似matchLeve越小
       // 负数表示完全不匹配的数据，负数的大小没有任何参考意义，仅有正数才有意义
       matchedTracks.sort((la, lb) => la.matchLevel - lb.matchLevel);
-      console.log("[find-lrc] matchedTracks: ", matchedTracks)
+      console.log("[find-lrc] matchedTracks: ", matchedTracks);
 
       res.send({
         result: true,
         lyricList: matchedTracks,
       });
     } catch (err) {
-      next(err)
+      next(err);
     }
   }
-)
+);
 
 // 根据query-lrc选择的歌词，返回对应的歌词内容
 router.get('/fetch-lrc/:id/:hash/:ai',
@@ -222,7 +238,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
     if (!isValidRequest(req, res)) return;
     const work_id = req.params.id;
     const hash = req.params.hash; // hash可以表示歌词文件的hash，也可以是ai翻译歌词任务的id
-    const is_ai_lyric = Number(req.params.ai) == 1
+    const is_ai_lyric = Number(req.params.ai) == 1;
 
     try {
       const work = await db.knex('t_work')
@@ -242,7 +258,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         const lyricFolder = config.lyricFolderDir;
         fileName = path.join(lyricFolder, `${hash}.lrc`);
       } else {
-        const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+        const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
         const track = tracks[hash];
         // 本地文件歌词
         fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
@@ -277,12 +293,12 @@ router.get('/fetch-lrc/:id/:hash/:ai',
       next(e);
     }
   }
-)
+);
 
 router.post('/save-lrc/:id', 
   param('id').isInt(),
   async (req, res, next) => {
-    const work_id = req.params.id
+    const work_id = req.params.id;
     const writePath = req.body.writePath;
     const lyricLines = req.body.lrc;
 
@@ -326,16 +342,16 @@ router.post('/save-lrc/:id',
         vtt_content += `${startTs} --> ${endTs}\n${oneLyric.text}\n\n`;
       }
 
-      fs.writeFileSync(absWritePath, vtt_content)
+      fs.writeFileSync(absWritePath, vtt_content);
 
       res.send({
         result: true,
       });
     } catch(e) {
-      next(e)
+      next(e);
     }
   }
-)
+);
 
 router.get('/check-lrc/:id/:index',
   param('id').isInt(),
@@ -357,18 +373,24 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
       const track = tracks[track_index];
       // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
-      console.log("[find-lrc]", track.subtitle, track.title)
+      console.log("[find-lrc]", track.subtitle, track.title);
 
       const lyricTracks = tracks.filter((track) => {
         const ext = path.extname(track.title).toLowerCase();
         return supportedLyricExtensions.includes(ext);
-      });
-      console.log("[find-lrc] tracks: ", lyricTracks)
+      }).map(track => ({
+        title: track.title,
+        subtitle: track.subtitle || '',
+        hash: track.hash,
+        ext: track.ext,
+        isAI: false,
+      }));
+      console.log("[find-lrc] tracks: ", lyricTracks);
 
       const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
       const aiLrcTrackList = aiLrcTaskList.map(task => {
@@ -399,11 +421,11 @@ router.get('/check-lrc/:id/:index',
         }
 
         let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
-        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel)
+        console.log("[find-lrc] ", fileBasename, lyricName, matchLevel);
 
         // 歌词和音频文件的文件夹路径不同的情况下，matchLeve稍微增加一点，增加分离度
         if (lrcTrack.subtitle != track.subtitle) {
-          matchLevel += 0.5
+          matchLevel += 0.5;
         }
 
         return Object.assign({ matchLevel }, lrcTrack);
@@ -412,7 +434,7 @@ router.get('/check-lrc/:id/:index',
 
       // 根据匹配排名排序，越相似matchLeve越小
       matchedTracks.sort((la, lb) => la.matchLevel - lb.matchLevel);
-      console.log("[find-lrc] matchedTracks: ", matchedTracks)
+      console.log("[find-lrc] matchedTracks: ", matchedTracks);
 
       if (matchedTracks.length == 0) {
         res.send({ result: false, message: '不存在歌词文件', hash: '' });
@@ -457,7 +479,7 @@ router.get('/check-lrc/:id/:index',
       });
 
     } catch (err) {
-      next(err)
+      next(err);
     }
   });
 
@@ -479,13 +501,13 @@ async function doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, read
   if (!rootFolder) {
     throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
   }
-  const tracks = await getTrackList(workId, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+  const tracks = await getTrackList(workId, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
   const track = tracks[hashIndex];
 
   const fileFullPath = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
   const extName = path.extname(fileFullPath).toLocaleLowerCase();
   if (!supportedMediaExtList.includes(extName)) {
-    throw new Error(`Unsupported media type`)
+    throw new Error(`Unsupported media type`);
   }
 
   const transcodePath = audioProcessor.genTranscodeOutputPath(workId, hashIndex, targetBitRate, config.transcodeFolderDir);
@@ -580,7 +602,7 @@ router.get('/transcode/:id/:index',
 router.get('/pre-transcode/:id/:index',
   param('id').isInt(),
   param('index').isInt(),
-  async (req, res, next) => {
+  async (req, res) => {
 
   if(!isValidRequest(req, res)) return;
   const workId = req.params.id;
@@ -597,6 +619,7 @@ router.get('/pre-transcode/:id/:index',
     }
   } catch (err) {
     // 文件不存在，说明转码没有完成，后续可以尝试开启转码
+    console.log('pre-transcode file not exist, ', err);
   }
 
   // 检查是否有正在进行中的转码任务，并返回对应的进度
@@ -609,7 +632,7 @@ router.get('/pre-transcode/:id/:index',
   }
 
   // 有转码任务，返回其进度
-  let progress: any = transcodeTaskStatus.get(transcodeTaskIdentifier);
+  let progress = transcodeTaskStatus.get(transcodeTaskIdentifier);
   res.send({ ready: false, progress });
 });
 
@@ -635,7 +658,7 @@ router.post('/pre-transcode/:id/:index',
 
     if (isInTranscoding) {
       // 已有转码任务，直接退出
-      console.log("already transcoding, identifier: ", transcodeTaskIdentifier)
+      console.log("already transcoding, identifier: ", transcodeTaskIdentifier);
       return;
     }
 
@@ -669,13 +692,14 @@ router.get('/calculate/loudnorm/:id/:hash',
       }
 
       let fileName = "";
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
+      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
       const track = tracks[hash];
       // 本地输入文件路径
       fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
 
-      let audioInfo = {
-        fileSize: 0, // not impl yet
+      let audioInfo: AudioInfo = {
+        loudnorm: 0,
+        peakLevels: [],
       };
 
       // 有计算任务，等待计算完成
@@ -694,7 +718,7 @@ router.get('/calculate/loudnorm/:id/:hash',
         lufsCalculateTaskStatus.set(fileName, loudnormComputeTask);
 
         const loudnorm = await loudnormComputeTask;
-        (audioInfo as any).loudnorm = loudnorm;
+        audioInfo.loudnorm = loudnorm;
         console.log("finished computing loudnorm for: ", fileName, loudnorm);
  
         lufsPersistentCache.set(fileName, audioInfo);
@@ -702,10 +726,8 @@ router.get('/calculate/loudnorm/:id/:hash',
 
         // 电平信息后台持续计算，不要阻塞主线程，使用任务队列避免并发过多
         void heavyTaskQueue.add(async () => {
-          // @ts-ignore
           const peakLevels = await audioProcessor.getAudioPeaks(fileName);
-          // @ts-ignore
-          (audioInfo as any).peakLevels = peakLevels;
+          audioInfo.peakLevels = peakLevels;
           lufsPersistentCache.set(fileName, audioInfo);
           console.log("peakLevels compute finished for: ", fileName);
         });
@@ -716,6 +738,6 @@ router.get('/calculate/loudnorm/:id/:hash',
       next(e);
     }
   }
-)
+);
 
-export = router;
+export default router;

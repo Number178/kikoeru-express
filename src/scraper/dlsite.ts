@@ -2,15 +2,24 @@ import cheerio from 'cheerio'; // 解析器
 
 import { retryGet } from './axios';
 import { nameToUUID, decryptDataIfNeed, getKeyAndIV } from './utils';
-const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
+import { scrapeWorkMetadataFromHVDB } from './hvdb';
 import { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } from '../filesystem/idConverter';
 import { config } from '../config';
 
 const globalKeyAndIv = getKeyAndIV(config.metaCryptoKey);
 
+interface LocalKeyAttrib {
+  AGE_RATINGS: string;
+  VA: string;
+  GENRE: string;
+  RELEASE: string;
+  SERIES: string;
+  COOKIE_LOCALE: string;
+}
+
 // 获取本地话的网页抓取关键词
 // language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
-function getLocalKeyText(language) {
+function getLocalKeyText(language): LocalKeyAttrib {
   let AGE_RATINGS, VA, GENRE, RELEASE, SERIES, COOKIE_LOCALE;
   switch(language) {
     case 'ja-jp':
@@ -39,7 +48,7 @@ function getLocalKeyText(language) {
   }
   return {
     AGE_RATINGS, VA, GENRE, RELEASE, SERIES, COOKIE_LOCALE,
-  }
+  };
 }
 
 
@@ -50,13 +59,21 @@ const translationLangToLocaleLangMap = new Map([
 // 将dlsite translation_info中记录的翻译目标语言，转换成locale 标签语言
 // 如果无法转换，则返回defaultLang
 function translationLangToLocaleLang(transLang, defaultLang) {
-  return translationLangToLocaleLangMap.get(transLang) || defaultLang
+  return translationLangToLocaleLangMap.get(transLang) || defaultLang;
 }
 
 // htmlText full dlsite html text
 // localeKeyTexts local info returned from getLocalKeyText(...)
-function scrapeDlsiteHtml(htmlText: any, localeKeyTexts: any) {
-  const work: any = { tags: [], vas: [] };
+function scrapeDlsiteHtml(htmlText: string, localeKeyTexts: LocalKeyAttrib) {
+  const work = {
+    title: '',
+    tags: [],
+    vas: [],
+    circle: {},
+    nsfw: false,
+    release: '',
+    series: undefined,
+  };
 
   // 转换成 jQuery 对象
   const $ = cheerio.load(htmlText);
@@ -65,7 +82,7 @@ function scrapeDlsiteHtml(htmlText: any, localeKeyTexts: any) {
   work.title = $('meta[property="og:title"]').attr('content');
   // fallback
   if (work.title === undefined) {
-    work.title = ($ as any)(`a[href="${(work as any).url || ''}"] span`).text();
+    work.title = $(`a[href=""] span`).text();
   }
   
   // 'xxxxx [circle_name] | DLsite' => 'xxxxx'
@@ -75,7 +92,7 @@ function scrapeDlsiteHtml(htmlText: any, localeKeyTexts: any) {
   // 社团
   const circleElement = $('span[class="maker_name"]').children('a');
   const circleUrl = circleElement.attr('href');
-  const circleCode = RegExp(`(${CIRCLE_ID_TYPE_LIST.join('|')})\\d+`).exec(circleUrl)[0]
+  const circleCode = RegExp(`(${CIRCLE_ID_TYPE_LIST.join('|')})\\d+`).exec(circleUrl)[0];
   const circleName = circleElement.text();
   work.circle = (circleUrl && circleName)
     ? { id: circleCodeToId(circleCode), name: circleName }
@@ -144,8 +161,16 @@ function scrapeDlsiteHtml(htmlText: any, localeKeyTexts: any) {
 }
 
 // jsonObj, a parsed json object directly responed from dlsite json api
-function scrapeDlsiteJsonObject(jsonObj: any) {
-  const work: any = { tags: [], vas: [] };
+function scrapeDlsiteJsonObject(jsonObj: unknown) {
+  const work = {
+    title: '',
+    tags: [],
+    vas: [],
+    circle: {},
+    nsfw: false,
+    release: '',
+    series: undefined,
+  };
   // console.warn("------------------------------------------------------------------")
   // console.log(jsonObj)
   // console.warn("------------------------------------------------------------------")
@@ -218,7 +243,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
       const response = await retryGet(url, {
         retry: {},
         headers: { "cookie": `locale=${language}` } // 自定义请求头
-      })
+      });
       response.data = decryptDataIfNeed(response.data, globalKeyAndIv); // 解密或透传
       const jsonObj = response.data;
       work = scrapeDlsiteJsonObject(jsonObj);
@@ -226,6 +251,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
   } catch(error) {
     if (error.response) {
       // 请求已发出，但服务器响应的状态码不在 2xx 范围内
+      // eslint-disable-next-line preserve-caught-error
       throw new Error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`);
     } else {
       throw error;
@@ -252,7 +278,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
       const metadata = await scrapeWorkMetadataFromHVDB(id);
       work.vas = metadata.vas;
     } catch (e) {
-      console.log(`[${rjcode}] HVDB scrape voice actor failed, assume it do not have VA at all`);
+      console.log(`[${rjcode}] HVDB scrape voice actor failed, assume it do not have VA at all, error:`, e);
     }
   }
 
@@ -268,7 +294,7 @@ async function scrapeStaticWorkMetadataFromDLsite(id, language, scrapeType, stat
  * Requests dynamic work metadata from public DLsite API.
  * @param {number} id Work id.
  */
-async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticUrlPrefix) {
+async function scrapeDynamicWorkMetadataFromDLsite(id: number, dynamicUrlPrefix: string, staticUrlPrefix: string) {
   const rjcode = idNumberToCode(id);
   // const url = `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=${rjcode}`;
   const url = `${dynamicUrlPrefix}${rjcode}`;
@@ -298,7 +324,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
           }
         }
       } catch(err) {
-        console.error(err)
+        console.error(err);
         console.log(`[${rjcode}] 尝试通过parent作品获取动态元数据失败`);
       }
     }
@@ -313,13 +339,17 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
       data.rate_average_2dp = response.data[parentWorkno].rate_average_2dp || 0.0;
     }
 
-    const work: any = {};
-    work.dl_count = data.dl_count ? data.dl_count : "0"; // 售出数
-    work.rate_average_2dp = data.rate_average_2dp ? data.rate_average_2dp : 0.0; // 平均评价
-    work.rate_count = data.rate_count ? data.rate_count : 0; // 评价数量
-    work.rate_count_detail = data.rate_count_detail; // 评价分布明细
-    work.review_count = data.review_count; // 评论数量
-    work.price = data.price; // 价格
+    const work = {
+      dl_count: data.dl_count ? data.dl_count : "0", // 售出数
+      rate_average_2dp: data.rate_average_2dp ? data.rate_average_2dp : 0.0, // 平均评价
+      rate_count: data.rate_count ? data.rate_count : 0, // 评价数量
+      rate_count_detail: data.rate_count_detail, // 评价分布明细
+      review_count: data.review_count, // 评论数量
+      price: data.price, // 价格
+      rank: undefined,
+      translation_lang: null,
+      original_work_id: null,
+    };
 
     // 尝试获取翻译关联作品信息
     const translation_info = await scrapeTranslationInfoFromDLsite(id, staticUrlPrefix);
@@ -333,6 +363,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticU
   } catch (error) {
     if (error.response) {
       // 请求已发出，但服务器响应的状态码不在 2xx 范围内
+      // eslint-disable-next-line preserve-caught-error
       throw new Error(`Couldn't request work page HTML (${url}), received: ${error.response.status}.`);
     } else {
       throw error;
@@ -364,7 +395,7 @@ async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
     work.translation_lang = info.translation_info.lang;
     return work;
   } catch (err) {
-    console.error("获取原始作品id失败");
+    console.error("获取原始作品id失败: ", err);
   }
 
   return work;

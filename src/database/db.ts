@@ -5,9 +5,10 @@ import { AILyricTaskStatus } from '../common';
 import { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } from '../filesystem/idConverter';
 import { dlsite_tag_uncensored_lut } from '../scraper/dlsite_tag_uncensored_lut';
 import { ensureIsJsonObject } from '../filesystem/utils';
-import { dbSqlImpl } from './knexfile';
+import { dbSpecifiedFunctionName } from './knexfile';
 import { nameToUUID } from '../scraper/utils';
 import { knexConnections } from './knexfile';
+import mysql from 'mysql2';
 import knexMaker from 'knex';
 
 // knex 操作数据库
@@ -43,7 +44,6 @@ async function checkDatabaseExists() {
     console.log('checkDatabaseExists sqlite file path: : ', sqlitePath, ' exists: ', exists);
     return exists;
   } else if (config.sqliteType.includes("mysql")) {
-    const mysql = require('mysql2');
     const connection = mysql.createConnection(config.mysqlConnection);
     const tableName = 't_translate_task'; // t_translate_task作为最后一个数据库被创建，用来检查数据库是否存在
     const exists = await mysqlCheckTableExists(connection, tableName);
@@ -52,8 +52,6 @@ async function checkDatabaseExists() {
     return exists;
   }
 }
-
-
 
 // 各类数据库修复
 async function fixDatabase(){
@@ -84,7 +82,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
     .insert({
       id: work.circle.id,
       name: work.circle.name,
-    }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
+    }).toString().replace('insert', dbSpecifiedFunctionName.insertOrIgnore),
 )
   .then(() => trx('t_work')
     .insert({
@@ -116,7 +114,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
           .insert({
             id: work.tags[i].id,
             name: work.tags[i].name,
-          }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
+          }).toString().replace('insert', dbSpecifiedFunctionName.insertOrIgnore),
       )
         .then(() => trx('r_tag_work')
           .insert({
@@ -131,14 +129,14 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
           .insert({
             id: work.vas[i].id,
             name: work.vas[i].name,
-          }).toString().replace('insert', dbSqlImpl.insertOrIgnore),
+          }).toString().replace('insert', dbSpecifiedFunctionName.insertOrIgnore),
       )
         .then(() => trx.raw(
           trx('r_va_work')
             .insert({
               va_id: work.vas[i].id,
               work_id: work.id,
-            }).toString().replace('insert', dbSqlImpl.insertOrIgnore))));
+            }).toString().replace('insert', dbSpecifiedFunctionName.insertOrIgnore))));
     }
 
     return Promise.all(promises)
@@ -149,7 +147,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
  * 更新音声的动态元数据
  * @param {Object} work Work object.
  */
-const updateWorkMetadata = (work, options: any = {}) => knex.transaction(async (trx) => {
+const updateWorkMetadata = (work, options: { includeVA?: boolean, includeTags?: boolean, purgeTags?: boolean, refreshAll?: boolean, includeNSFW?: boolean } = {}) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', work.id)
     .update({
@@ -166,8 +164,8 @@ const updateWorkMetadata = (work, options: any = {}) => knex.transaction(async (
   if (options.includeVA || options.refreshAll) {
     await trx('r_va_work').where('work_id', work.id).del();
     for (const va of work.vas) {
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, work.id]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, work.id]);
     }
   }
   if (options.includeTags || options.refreshAll) {
@@ -175,8 +173,8 @@ const updateWorkMetadata = (work, options: any = {}) => knex.transaction(async (
       await trx('r_tag_work').where('work_id', work.id).del();
     }
     for (const tag of work.tags) {
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, work.id]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, work.id]);
     }
   }
 
@@ -197,7 +195,7 @@ const updateWorkMetadata = (work, options: any = {}) => knex.transaction(async (
           name: work.circle.name,
         })
         .toString()
-        .replace('insert', dbSqlImpl.insertOrIgnore)
+        .replace('insert', dbSpecifiedFunctionName.insertOrIgnore)
     );
     
     await trx('t_work')
@@ -226,7 +224,7 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
     for (const tag of someMetadata.tags) {
       // id == 0，表示这个是新增的自定义tag，保证自定义的id为负数，和dlsite的正数id区分开来
       if (tag.id === 0) {
-        const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (
+        const result = await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_tag(id, name) VALUES (
           CASE 
             WHEN (SELECT MIN(id) FROM t_tag) IS NULL THEN -1  -- 如果表为空，插入 -1
             WHEN (SELECT MIN(id) FROM t_tag) > 0 THEN -1  -- 如果最小值大于0，插入 -1
@@ -239,9 +237,9 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
         tag.id = result[0] && result[0].id; // 使用刚刚新增的id
       } else {
         // 其他已有tag则直接尝试添加
-        await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
+        await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_tag(id, name) VALUES (?, ?)`, [tag.id, tag.name]);
       }
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, workId]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO r_tag_work(tag_id, work_id) VALUES (?, ?)`, [tag.id, workId]);
     }
   }
 
@@ -250,8 +248,8 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
     await trx('r_va_work').where('work_id', workId).del();
     for (const va of someMetadata.vas) {
       if (va.id == 0) va.id = nameToUUID(va.name); // 新增的声优需要强制设置一遍id
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, workId]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_va(id, name) VALUES (?, ?)`, [va.id, va.name]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO r_va_work(va_id, work_id) VALUES (?, ?)`, [va.id, workId]);
     } 
   }
 
@@ -261,7 +259,7 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
 
     // id == 0，表示这个是新增的自定义社团，保证自定义的id为负数，和dlsite的正数id区分开来
     if (circle.id === 0) {
-      const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (
+      const result = await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_circle(id, name) VALUES (
         CASE 
           WHEN (SELECT MIN(id) FROM t_circle) IS NULL THEN -1  -- 如果表为空，插入 -1
           WHEN (SELECT MIN(id) FROM t_circle) > 0 THEN -1  -- 如果最小值大于0，插入 -1
@@ -275,7 +273,7 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
       console.log("insert new circle: ", circle);
     } else {
       // 其他已有circle则直接尝试添加
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?, ?)`, [circle.id, circle.name]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_circle(id, name) VALUES (?, ?)`, [circle.id, circle.name]);
       console.log("exists circle: ", circle);
     }
     
@@ -300,9 +298,9 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
     console.log("existing row");
   } else {
     // 插入新社团
-    let minId = 0;
+    let minId: number;
     const minIdRow = await trx('t_circle').min('id as minId').first();
-    console.log("new minIdRow = ", minIdRow)
+    console.log("new minIdRow = ", minIdRow);
     if (!minIdRow) {
       minId = -1;
       console.log("no circle");
@@ -315,7 +313,7 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
     }
     console.log("insert new circle ", minId, someMetadata.circle.name);
     someMetadata.circle.id = minId;
-    const result = await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_circle(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
+    await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_circle(id, name) VALUES (?,?)`, [minId, someMetadata.circle.name] );
   }
 
   if (!isValidWorkId(someMetadata.id)) {
@@ -324,7 +322,7 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
       .whereBetween('id', [getMinCustomNumber(), getMaxCustomNumber()])
       .orderBy('id', 'desc')
       .first();
-    let newWorkId = 0;
+    let newWorkId: number;
     if (result) {
       newWorkId = result.id + 1;
     } else {
@@ -339,7 +337,7 @@ const updateWorkLyricStatus = (workId, new_status) => knex.transaction(async (tr
     .where('id', '=', workId)
     .update({
       lyric_status: new_status,
-    })
+    });
 });
 
 async function updateWorkLocalLyricStatus(isContainLocalLyric, currentStatus, workId) {
@@ -350,7 +348,7 @@ async function updateWorkLocalLyricStatus(isContainLocalLyric, currentStatus, wo
     toStatus = currentStatus.includes("ai") ? "ai" : "";
   }
   if (toStatus !== currentStatus) {
-    console.log('update local lyric status: ', workId, toStatus)
+    console.log('update local lyric status: ', workId, toStatus);
     await updateWorkLyricStatus(workId, toStatus);
     return true;
   }
@@ -415,7 +413,7 @@ const getWorkMetadata = async (id, username) => {
  */
 const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
   const trx = await trxProvider();
-  const getCount = (tableName: any, colName: any, colValue: any) => new Promise<number>((resolveCount, rejectCount) => {
+  const getCount = (tableName: string, colName: string, colValue: unknown) => new Promise<number>((resolveCount, rejectCount) => {
     trx(tableName)
       .select(colName)
       .where(colName, '=', colValue)
@@ -486,7 +484,7 @@ const deleteWorkTranslateTasks = async (work_id, trxProvider) => {
   }
 
   await await trx('t_translate_task').del().where('work_id', '=', work_id);
-}
+};
 
 /**
  * Removes a work and then its orphaned circles, tags & VAs from the database.
@@ -512,7 +510,7 @@ const removeWork = async (id, trxProvider) => {
       circle.circle_id,
       tags.map(tag => tag.tag_id),
       vas.map(va => va.va_id),
-    )
+    );
 };
 
 /**
@@ -555,12 +553,12 @@ function lyricFilter(lyricFilter, knexQuery) {
  * @param {Number} id Which id to filter by.
  * @param {String} field Which field to filter by.
  */
-const getWorksBy = ({id, field, username = ''}: any = {}) => {
+const getWorksBy = (username: string, field?: "circle" | "tag" | "va", id?: string) => {
   let workIdQuery;
   const ratingSubQuery = knex('t_review')
     .select(['t_review.work_id', 't_review.rating'])
     .join('t_work', 't_work.id', 't_review.work_id')
-    .where('t_review.user_name', username).as('userrate')
+    .where('t_review.user_name', username).as('userrate');
 
   switch (field) {
     case 'circle':
@@ -594,10 +592,10 @@ const AdvanceSearchCondType = {
   TAG: 3,
   CIRCLE: 4,
   CODE: 5,
-}
+};
 // 高级搜索功能，支持多关键字聚合搜索
 function advanceSearch(conditions, username) {
-  const intersectQueryList = []
+  const intersectQueryList = [];
   for (let cond of conditions) {
     const data = cond.d;
     if (cond.t === AdvanceSearchCondType.FUZZY) {
@@ -615,17 +613,17 @@ function advanceSearch(conditions, username) {
           .union([
             knex('r_tag_work').select('work_id').where('tag_id', 'in', tagIdQuery), // 标签模糊匹配
             knex('r_va_work').select('work_id').where('va_id', 'in', vaIdQuery), // 声优模糊匹配
-          ])
+          ]);
 
-      intersectQueryList.push(workIdQuery)
+      intersectQueryList.push(workIdQuery);
       // console.log("cond sql = ", workIdQuery.toString())
     } else if (cond.t === AdvanceSearchCondType.TAG) {
       // 标签id搜索
-      const workIdQuery = knex('r_tag_work').select('work_id').where('tag_id', '=', data)
+      const workIdQuery = knex('r_tag_work').select('work_id').where('tag_id', '=', data);
       intersectQueryList.push(workIdQuery);
     } else if (cond.t === AdvanceSearchCondType.VA) {
       // 声优id搜索
-      const workIdQuery = knex('r_va_work').select('work_id').where('va_id', '=', data)
+      const workIdQuery = knex('r_va_work').select('work_id').where('va_id', '=', data);
       intersectQueryList.push(workIdQuery);
     } else if (cond.t === AdvanceSearchCondType.CIRCLE) {
       // 社团id搜索
@@ -640,11 +638,11 @@ function advanceSearch(conditions, username) {
         workIdQuery = workIdQuery.where('id', '=', idNumber);
       } else if (/^\d+/.test(searchCode)) { // search only with numbers
         const idNumber = parseInt(searchCode);
-        workIdQuery = workIdQuery.where('id', '=', idNumber)
+        workIdQuery = workIdQuery.where('id', '=', idNumber);
         ID_TYPE_LIST.forEach((_, idTypeNumber) => {
-          if (idTypeNumber === 0) return
-          workIdQuery = workIdQuery.orWhere('id', '=', idTypeNumber * idSplitter + idNumber)
-        })
+          if (idTypeNumber === 0) return;
+          workIdQuery = workIdQuery.orWhere('id', '=', idTypeNumber * idSplitter + idNumber);
+        });
       } else {
         continue; // do not add workIdQuery if searchCode is not whether RJ... or pure number
       }
@@ -655,7 +653,7 @@ function advanceSearch(conditions, username) {
   const ratingSubQuery = knex('t_review')
     .select(['t_review.work_id', 't_review.rating'])
     .join('t_work', 't_work.id', 't_review.work_id')
-    .where('t_review.user_name', username).as('userrate')
+    .where('t_review.user_name', username).as('userrate');
 
   // 最终返回的work数据源
   let query = knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
@@ -671,18 +669,18 @@ function advanceSearch(conditions, username) {
 
   // const queryWithConditions = intersectQueryList.reduce((accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), query)
   // console.log("advance search query = ", queryWithConditions.toString())
-  return relatedWorkIds
+  return relatedWorkIds;
 }
 
 /**
  * 根据关键字查询音声
  * @param {String} keyword
  */
-const getWorksByKeyWord = ({keyword, username = 'admin'}: any = {}) => {
+const getWorksByKeyWord = (username = 'admin', keyword: string) => {
   const ratingSubQuery = knex('t_review')
   .select(['t_review.work_id', 't_review.rating'])
   .join('t_work', 't_work.id', 't_review.work_id')
-  .where('t_review.user_name', username).as('userrate')
+  .where('t_review.user_name', username).as('userrate');
 
   const codeRegex = /(RJ|BJ|VJ)?(\d{6,8})/i;
   const searchCode = keyword.match(codeRegex) ? keyword.match(codeRegex)[0].toUpperCase() : '';
@@ -695,11 +693,11 @@ const getWorksByKeyWord = ({keyword, username = 'admin'}: any = {}) => {
       query = query.where('id', '=', idNumber);
     } else { // search only with numbers
       const idNumber = parseInt(searchCode);
-      query = query.where('id', '=', idNumber)
+      query = query.where('id', '=', idNumber);
       ID_TYPE_LIST.forEach((_, idTypeNumber) => {
-        if (idTypeNumber === 0) return
-        query = query.orWhere('id', '=', idTypeNumber * idSplitter + idNumber)
-      })
+        if (idTypeNumber === 0) return;
+        query = query.orWhere('id', '=', idTypeNumber * idSplitter + idNumber);
+      });
     }
     return query;
   }
@@ -807,13 +805,13 @@ const updateUserReview = async (username, workid, rating, review_text = '', prog
     //UPSERT
     if (starOnly) {
       await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workid]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);`, [username, workid, rating]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);`, [username, workid, rating]);
     } else if (progressOnly) {
       await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workid]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);`, [username, workid, progress]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);`, [username, workid, progress]);
     } else {
       await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, review_text, progress, username, workid]);
-      await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);`, [username, workid, rating, review_text, progress]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);`, [username, workid, rating, review_text, progress]);
     }
 });
 
@@ -823,10 +821,18 @@ const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_re
   .andWhere('work_id', '=', workid)
   .del());
 
+interface GetWorksWithReviewsParams {
+  username?: string;
+  limit?: number;
+  offset?: number;
+  orderBy?: string;
+  sortOption?: string;
+  filter?: string;
+}
 // 读取星标及评语 + 作品元数据
-const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter}: any = {}) => {
-  let works = [];
-  let totalCount = 0;
+const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, orderBy = 'release', sortOption = 'desc', filter}: GetWorksWithReviewsParams = {}) => {
+  let works: object[];
+  let totalCount: number;
 
   const ratingSubQuery = knex('t_review')
   .select(['t_review.work_id', 't_review.rating AS userRating', 't_review.review_text', 't_review.progress', 't_review.updated_at as review_updated_at', 't_review.user_name'])
@@ -835,7 +841,7 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
 
   if (orderBy == "updated_at") {
     // 这里排序应该是按照review updated_at时间，注意t_work/staticMetadata中也有updated_at
-    orderBy = "review_updated_at"
+    orderBy = "review_updated_at";
   }
   let query = () => knex('staticMetadata')
     .select(['staticMetadata.*', 'userrate.userRating', 'userrate.review_text', 'userrate.progress', 'review_updated_at', 'userrate.user_name'])
@@ -854,8 +860,8 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
 };
 
 const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000, offset = 0}) => {
-  let works = []
-  let totalCount = 0
+  let works: object[];
+  let totalCount: number;
   const histroyQuery = knex('t_play_histroy')
     .select([
       't_play_histroy.work_id',
@@ -873,11 +879,11 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
   totalCount = await countQuery(query(), 'id') as number;
   works = await query().limit(limit).offset(offset);
 
-  return {works, totalCount}
-}
+  return {works, totalCount};
+};
 
 const updatePlayHistroy = async (username, work_id, state) => knex.transaction(async(trx) => {
-  await trx.raw(`${dbSqlImpl.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state])
+  await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state]);
   await trx.raw('UPDATE t_play_histroy SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [state, username, work_id]);
 });
 
@@ -885,17 +891,17 @@ async function deletePlayHistroy(username, work_id) {
   await knex('t_play_histroy').select('*').where('work_id', '=', work_id).where('user_name', '=', username).first().del();
 }
 
-const getMetadata = ({field = 'circle', id}: any = {}) => {
+const getMetadata = ({field = 'circle', id}: {field?: "circle" | "tag" | "va", id?: string} = {}) => {
   const validFields = ['circle', 'tag', 'va'];
   if (!validFields.includes(field)) throw new Error('无效的查询域');
   return knex(`t_${field}`)
     .select('*')
     .where('id', '=', id)
-    .first()
+    .first();
 };
 
 const createTranslateTask = async (work_id, audio_path) => {
-  console.log('createTranslateTask', work_id, audio_path)
+  console.log('createTranslateTask', work_id, audio_path);
   
   let query = () => knex('t_translate_task')
     .select('id')
@@ -907,7 +913,7 @@ const createTranslateTask = async (work_id, audio_path) => {
   if (work.length > 0) {
     throw new Error(`${rjcode} already contain translation task[${audio_path}] in the database.`);
   }
-  console.log('no duplicate task, insert task now')
+  console.log('no duplicate task, insert task now');
 
   return await knex.transaction((trx) => trx('t_translate_task').insert({
     work_id,
@@ -936,14 +942,14 @@ const getTranslateTasks = (work_id, file_name, status_arr) => {
       't_translate_task.worker_status',
       't_work.title',
     ])
-    .leftJoin('t_work', 't_translate_task.work_id', 't_work.id')
+    .leftJoin('t_work', 't_translate_task.work_id', 't_work.id');
 
   if (work_id > 0) {
-    query = query.where('t_translate_task.work_id', '=', work_id)
+    query = query.where('t_translate_task.work_id', '=', work_id);
   }
 
   if (file_name) {
-    query = query.where('t_translate_task.audio_path', 'like', `%${file_name}%`)
+    query = query.where('t_translate_task.audio_path', 'like', `%${file_name}%`);
   }
 
   if (status_arr.length > 0) {
@@ -986,7 +992,7 @@ async function uncensorDlsiteTags() {
       console.warn(`uncensor tag id[${tagId}], get name failed: ${uncensorTagName}, skip it`);
       continue;
     }
-    console.log(`reset tag[${tagId}] name to ${uncensorTagName}`)
+    console.log(`reset tag[${tagId}] name to ${uncensorTagName}`);
     await knex('t_tag').where('id', '=', tagId).update({
       name: uncensorTagName,
     });

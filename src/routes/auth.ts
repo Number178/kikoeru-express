@@ -1,10 +1,8 @@
 import express from 'express';
 import { check, validationResult } from 'express-validator';
 import expressJwt from 'express-jwt';
-
 import { signToken, md5 } from '../auth/utils';
 import * as db from '../database/db';
-
 import { config } from '../config';
 
 const router = express.Router();
@@ -18,7 +16,7 @@ router.post('/me', [
     .isLength({ min: 5 })
     .withMessage('密码长度至少为 5')
 // eslint-disable-next-line no-unused-vars
-], (req, res, next) => {
+], (req, res) => {
   // Finds the validation errors in this request and wraps them in an object with handy functions
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -54,13 +52,16 @@ if (config.auth) {
 
 // 获取用户信息
 // eslint-disable-next-line no-unused-vars
-router.get('/me', (req, res, next) => {
+router.get('/me', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response) => {
   // 同时告诉客户端，服务器是否启用用户验证
   const auth = config.auth;
-  const user = config.auth
-    ? { name: (req as any).user.name, group: (req as any).user.group }
-    : { name: 'admin', group: 'administrator' }
+  let user;
+  if (config.auth) {
+    user = { name: 'admin', group: 'administrator' };
+  } else {
+    user = { name: req.user.name, group: req.user.group };
+  }
   res.send({ user, auth });
 });
 
-export = router;
+export default router;
