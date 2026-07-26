@@ -177,6 +177,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     // dlsite json api 抓取
+    console.log(`[${rjcode}] 从 DLSite 数据源抓取元数据...`);
     return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix);
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`);
@@ -184,24 +185,27 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
 
   try {
     if (config.kikoeruMetaServerUrl) {
+      console.log(`[${rjcode}] 从 KikoeruMeta 数据源抓取元数据...`);
       return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
     }
   } catch(error) {
-      LOG.task.warn(rjcode, `kikoeru-meta json api获取元数据失败: ${error.message}`);
+      LOG.task.warn(rjcode, `KikoeruMeta json api获取元数据失败: ${error.message}`);
   }
 
   try {
     // dlsite html 抓取
+    console.log(`[${rjcode}] 从 DLSite html 数据源抓取元数据...`);
     return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix); // html 形式下，还是有几个api要用到json，这里还是传入prefix url
   } catch(error) {
-    LOG.task.warn(rjcode, `DLSite获取元数据失败: ${error.message}`);
+    LOG.task.warn(rjcode, `DLSite html 获取元数据失败: ${error.message}`);
   }
 
   try {
     // asmr one 抓取
+    console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据...`);
     return await scrapeWorkMetadataFromAsmrOne(id);
   } catch(error) {
-    LOG.task.warn(rjcode, `AsmrOne获取元数据失败: ${error.message}`);
+    LOG.task.warn(rjcode, `ASMR ONE获取元数据失败: ${error.message}`);
   }
 
   LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`);

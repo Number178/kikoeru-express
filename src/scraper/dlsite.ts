@@ -358,7 +358,7 @@ async function scrapeDynamicWorkMetadataFromDLsite(id: number, dynamicUrlPrefix:
     if (data.rank.length) {
       work.rank = data.rank; // 成绩
     }
-    console.log(`[${rjcode}] 成功从 DLSite 抓取Dynamic元数据...`);
+    console.log(`[${rjcode}] 成功从 ${dynamicUrlPrefix} 抓取Dynamic元数据...`);
     return work;
   } catch (error) {
     if (error.response) {
@@ -378,10 +378,10 @@ async function scrapeDynamicWorkMetadataFromDLsite(id: number, dynamicUrlPrefix:
 async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
   const rjcode = idNumberToCode(id);
   const work = { original_work_id: id, translation_lang: null };
+  // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
+  const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
 
   try {
-    // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
-    const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
     const response = await retryGet(jsonApiUrl, { retry: {}});
     response.data = decryptDataIfNeed(response.data, globalKeyAndIv);
 
@@ -395,7 +395,7 @@ async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
     work.translation_lang = info.translation_info.lang;
     return work;
   } catch (err) {
-    console.error("获取原始作品id失败: ", err);
+    console.error(`从 ${staticUrlPrefix} 获取原始作品id失败: `, err);
   }
 
   return work;
