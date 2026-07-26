@@ -394,8 +394,8 @@ async function scrapeTranslationInfoFromDLsite(id, staticUrlPrefix) {
     work.original_work_id = codeToIdNumber(original_workno);
     work.translation_lang = info.translation_info.lang;
     return work;
-  } catch (err) {
-    console.error(`从 ${staticUrlPrefix} 获取原始作品id失败: `, err);
+  } catch {
+    console.error(`从 ${staticUrlPrefix} 获取原始作品id失败`);
   }
 
   return work;
