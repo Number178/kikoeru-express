@@ -115,6 +115,6 @@ const retryGet = async (url, config) => {
 (axios as any).retryGet = retryGet;
 
 
-export default axios;
 
-export {};
+
+export = axios;

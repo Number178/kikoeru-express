@@ -1,5 +1,5 @@
-const { knex } = require('./db');
-const { dbSqlImpl } = require('./knexfile');
+import { knex } from './db';
+import { dbSqlImpl } from './knexfile';
 
 const dbVersion = '20210502081522';
 
@@ -229,4 +229,3 @@ const createSchema = () => knex.schema
 
 export { createSchema, dbVersion };
 
-export {};

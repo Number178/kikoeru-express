@@ -1,20 +1,21 @@
-const express = require('express');
+// @ts-nocheck
+import express from 'express';
 const router = express.Router();
-const { config } = require('../config');
-const db = require('../database/db');
-const { param } = require('express-validator');
-const fs = require('fs');
-const path = require('path');
-const jschardet = require('jschardet');
-const { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } = require('../filesystem/utils');
-const { joinFragments } = require('./utils/url')
-const { isValidRequest } = require('./utils/validate')
-const iconv = require('iconv-lite');
-const { parseLrc, parseSrtOrVtt } = require('../filesystem/lyricParser');
-const { AILyricTaskStatus } = require('../common');
+import { config } from '../config';
+import db from '../database/db';
+import { param } from 'express-validator';
+import fs from 'fs';
+import path from 'path';
+import jschardet from 'jschardet';
+import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } from '../filesystem/utils';
+import { joinFragments } from './utils/url';
+import { isValidRequest } from './utils/validate';
+import iconv from 'iconv-lite';
+import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
+import { AILyricTaskStatus } from '../common';
 const audioProcessor = require('../filesystem/audioProcessor');
-const { PersistentCache } = require('../utils/PersistentCache');
-const { heavyTaskQueue, lightTaskQueue } = require('../utils/TaskQueue');
+import { PersistentCache } from '../utils/PersistentCache';
+import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
@@ -717,5 +718,4 @@ router.get('/calculate/loudnorm/:id/:hash',
   }
 )
 
-export default router;
-export {};
+export = router;

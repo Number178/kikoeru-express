@@ -342,5 +342,3 @@ const dlsite_tag_uncensored_lut = {
 export { 
   dlsite_tag_uncensored_lut,
 };
-
-export {};

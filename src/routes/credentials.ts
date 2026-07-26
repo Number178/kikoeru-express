@@ -1,9 +1,9 @@
-const express = require('express');
+import express from 'express';
 const router = express.Router();
-const { check, validationResult } = require('express-validator'); // 后端校验
-const { md5 } = require('../auth/utils');
-const { config} = require('../config');
-const db = require('../database/db');
+import { check, validationResult } from 'express-validator';
+import { md5 } from '../auth/utils';
+import { config } from '../config';
+import db from '../database/db';
 
 
 // 创建一个新用户 (只有 admin 账号拥有权限)
@@ -34,7 +34,7 @@ router.post('/user', [
     group: req.body.group
   };
 
-  if (!config.auth || req.user.name === 'admin') {
+  if (!config.auth || (req as any).user.name === 'admin') {
     db.createUser({
       name: user.name,
       password: md5(user.password),
@@ -73,7 +73,7 @@ router.put('/user', [
   };
   const newPassword = md5(req.body.newPassword);
 
-  if (!config.auth || req.user.name === 'admin' || req.user.name === user.name) {
+  if (!config.auth || (req as any).user.name === 'admin' || (req as any).user.name === user.name) {
     db.updateUserPassword(user, newPassword)
       .then(() => res.send({ message: '密码修改成功.' }))
       .catch((err) => {
@@ -92,7 +92,7 @@ router.put('/user', [
 router.delete('/user', (req, res, next) => {
   const users = req.body.users
 
-  if (!config.auth || req.user.name === 'admin') {
+  if (!config.auth || (req as any).user.name === 'admin') {
     if (!users.find(user => user.name === 'admin')) {
       db.deleteUser(users)
         .then(() => {
@@ -111,7 +111,7 @@ router.delete('/user', (req, res, next) => {
 
 // 获取所有用户
 router.get('/users', (req, res, next) => {
-  if (!config.auth || req.user.name === 'admin') {
+  if (!config.auth || (req as any).user.name === 'admin') {
     db.knex('t_user')
     .select('name', 'group')
     .then((users) => {
@@ -125,5 +125,4 @@ router.get('/users', (req, res, next) => {
   }
 });
 
-export default router;
-export {};
+export = router;

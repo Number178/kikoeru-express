@@ -41,7 +41,8 @@
       "config/*",
       "sqlite/*"
     ],
-    "delay": "2500",
+    "delay": "3000",
+    "signal": "SIGKILL",
     "watch": [
       "dist/**/*"
     ]

@@ -1,14 +1,14 @@
-const express = require('express');
-const { param } = require('express-validator');
+import express from 'express';
+import { param } from 'express-validator';
 const router = express.Router();
-const { isValidRequest } = require('./utils/validate');
-const { customWorkMetadata } = require('../database/db');
-const os = require('os');
-const fs = require('fs');
+import { isValidRequest } from './utils/validate';
+import { customWorkMetadata } from '../database/db';
+import os from 'os';
+import fs from 'fs';
 
 const multer  = require('multer');
-const { idNumberToCode } = require('../filesystem/idConverter');
-const { getCoverPath } = require('../filesystem/utils');
+import { idNumberToCode } from '../filesystem/idConverter';
+import { getCoverPath } from '../filesystem/utils';
 const upload = multer({ dest: os.tmpdir() });
 
 router.post('/work/:id',
@@ -36,7 +36,7 @@ router.post('/img/:id',
   async (req, res, next) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
-    const imgFile = req.file;
+    const imgFile = (req as any).file;
     const coverType = req.body.type;
     const rjcode = idNumberToCode(work_id);
 
@@ -85,5 +85,4 @@ router.post('/recover/img/:id',
   }
 )
 
-export default router;
-export {};
+export = router;

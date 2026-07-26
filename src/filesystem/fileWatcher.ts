@@ -1,12 +1,12 @@
 import watcher from '@parcel/watcher';
 import path from 'path';
 import fs from 'fs';
-import { config } from '../config';
+const { config } = require('../config');
 import * as db from '../database/db';
 import * as idConverter from './idConverter';
 import { processFolder } from './scannerModules';
 import { scanTaskQueue } from '../utils/TaskQueue';
-import { tryMatchWorkCodeFromTopPath, getWorkActualPath } from './utils';
+const { tryMatchWorkCodeFromTopPath, getWorkActualPath } = require('./utils');
 
 const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
 
@@ -222,4 +222,3 @@ export {
   stopWatcher
 };
 
-export {};

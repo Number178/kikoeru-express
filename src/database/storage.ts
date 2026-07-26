@@ -1,8 +1,8 @@
 // 来自knex-migrate，用于解决knex migratio API和knex-migrate在Windows上打包后
 // 仍然使用绝对路径导致找不到文件的问题
 
-const invariant = require('invariant')
-const { get } = require('lodash')
+import invariant from 'invariant';
+import { get } from 'lodash';
 
 function tableDoesNotExist (err, table) {
   return (

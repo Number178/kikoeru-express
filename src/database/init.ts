@@ -1,12 +1,13 @@
-const fs = require('fs');
-const { md5 } = require('../auth/utils');
-const knexMigrate = require('./knex-migrate');
-const { createUser, checkDatabaseExists, fixDatabase } = require('./db');
-const pjson = require('../../package.json');
-const compareVersions = require('compare-versions');
-const { config, migrateConfigVersion } = require('../config');
-const { applyFix } = require('../upgrade');
-const { createSchema } = require('./schema');
+// @ts-nocheck
+import fs from 'fs';
+import { md5 } from '../auth/utils';
+import knexMigrate from './knex-migrate';
+import { createUser, checkDatabaseExists, fixDatabase } from './db';
+import pjson from '../../package.json';
+import compareVersions from 'compare-versions';
+import { config, migrateConfigVersion } from '../config';
+import { applyFix } from '../upgrade';
+import { createSchema } from './schema';
 
 // return false if mkdir failed
 // if already exists, just return true

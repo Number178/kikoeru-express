@@ -1,12 +1,12 @@
 // 来自knex-migrate，用于解决knex migratio API和knex-migrate在Windows上打包后
 // 仍然使用绝对路径导致找不到文件的问题
 
-const { join } = require('path')
-const { existsSync} = require('fs')
-const Umzug = require('@umonaca/umzug')
-const { omitBy, isNil} = require('lodash')
-const Promise = require('bluebird')
-const knex = require('knex')
+import { join } from 'path';
+import { existsSync } from 'fs';
+import Umzug from '@umonaca/umzug';
+import { omitBy, isNil } from 'lodash';
+import Promise from 'bluebird';
+import knex from 'knex';
 
 function normalizeFlags (flags) {
   flags.knexfile = flags.knexfile || 'knexfile.js'
@@ -193,5 +193,4 @@ async function knexMigrate (command, flags, progress) {
   }
 }
 
-export default knexMigrate;
-export {};
+export = knexMigrate;

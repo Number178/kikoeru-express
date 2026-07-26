@@ -1,18 +1,18 @@
-const express = require('express');
-const { query, body, param } = require('express-validator');
+import express from 'express';
+import { query, body, param } from 'express-validator';
 const router = express.Router();
-const { isValidRequest } = require('./utils/validate');
-const axios = require('../scraper/axios'); // 数据请求
-const { CancelToken } = require('axios');
-const { config: rootConfig } = require('../config');
-const fs = require('fs');
-const path = require('path');
-const { randomUUID } = require('crypto');
-const { asleep, formatBytes } = require('../filesystem/utils');
-const { codeToIdNumber } = require('../filesystem/idConverter.js');
-const { config } = require('bluebird');
-const ResilientDownloader = require('./utils/downloader.js');
-const { sanitizeFileNameForWindows } = require('./utils/url.js');
+import { isValidRequest } from './utils/validate';
+import axios from '../scraper/axios';
+import { CancelToken } from 'axios';
+import { config as rootConfig } from '../config';
+import fs from 'fs';
+import path from 'path';
+import { randomUUID } from 'crypto';
+import { asleep, formatBytes } from '../filesystem/utils';
+const { codeToIdNumber } = require('../filesystem/idConverter');
+import { config } from 'bluebird';
+import ResilientDownloader from './utils/downloader';
+import { sanitizeFileNameForWindows } from './utils/url';
 
 // map task 
 const onGoingTask = new Map();
@@ -475,6 +475,5 @@ router.post("/task/restart",
   }
 )
 
-export default router;
+export = router;
 
-export {};

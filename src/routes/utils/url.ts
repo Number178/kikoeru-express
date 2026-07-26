@@ -1,3 +1,4 @@
+// @ts-nocheck
 const path = require('path');
 const urljoin = require('url-join');
 

@@ -1,10 +1,11 @@
-const express = require('express');
+// @ts-nocheck
+import express from 'express';
 const router = express.Router();
-const { query, body } = require('express-validator');
-const { config } = require('../config');
-const db = require('../database/db');
-const normalize = require('./utils/normalize');
-const { isValidRequest } = require('./utils/validate');
+import { query, body } from 'express-validator';
+import { config } from '../config';
+import db from '../database/db';
+import normalize from './utils/normalize';
+import { isValidRequest } from './utils/validate';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -19,7 +20,7 @@ router.get('/',
     const currentPage = parseInt(req.query.page) || 1;
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = config.auth ? (req as any).user.name : 'admin';
 
     try {
       const {works, totalCount} = await db.getPlayHistroy({
@@ -54,7 +55,7 @@ router.put('/',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
+    let username = config.auth ? (req as any).user.name : 'admin';
 
     // console.log('update historoy =', username, req.body.work_id, req.body.state)
     // console.log(`config.auth = ${config.auth}`)
@@ -74,7 +75,7 @@ router.delete('/',
   async (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
+    let username = config.auth ? (req as any).user.name : 'admin';
     try {
       await db.deletePlayHistroy(username, req.body.work_id);
       res.send({message: '删除历史记录成功'});
@@ -84,5 +85,4 @@ router.delete('/',
     }
 });
 
-export default router;
-export {};
+export = router;

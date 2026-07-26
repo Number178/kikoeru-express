@@ -1,12 +1,12 @@
-const path = require('path');
+import path from 'path';
 const fs = require('fs').promises;
-const express = require('express');
+import express from 'express';
 const router = express.Router();
-const { param, body } = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../config');
-const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, ensureIsJsonObject } = require('../filesystem/utils');
+import { param, body } from 'express-validator';
+import db from '../database/db';
+import { config } from '../config';
+import { isValidRequest } from './utils/validate';
+import { scrapeWorkMemo, ensureIsJsonObject } from '../filesystem/utils';
 
 // 获取作品的绝对路径
 async function getWorkPath(workId) {
@@ -399,5 +399,4 @@ router.post('/upload/:id',
   }
 );
 
-export default router;
-export {};
+export = router;

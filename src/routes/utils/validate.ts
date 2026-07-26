@@ -1,4 +1,4 @@
-const { validationResult } = require('express-validator');
+import { validationResult } from 'express-validator';
 
 const isValidRequest = (req, res, sendMessage = true) => {
   const errors = validationResult(req);

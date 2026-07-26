@@ -1,10 +1,11 @@
-const express = require('express');
+// @ts-nocheck
+import express from 'express';
 const router = express.Router();
-const { query, body } = require('express-validator');
-const { config } = require('../config');
-const db = require('../database/db');
-const normalize = require('./utils/normalize');
-const { isValidRequest } = require('./utils/validate');
+import { query, body } from 'express-validator';
+import { config } from '../config';
+import db from '../database/db';
+import normalize from './utils/normalize';
+import { isValidRequest } from './utils/validate';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -24,7 +25,7 @@ router.get('/',
     const order = req.query.order || 'release';
     const sort = req.query.sort || 'desc';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = config.auth ? (req as any).user.name : 'admin';
     const filter = req.query.filter;
     
     try {
@@ -57,7 +58,7 @@ router.put('/',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
+    let username = config.auth ? (req as any).user.name : 'admin';
 
     // 真他妈坑爹，都body传了，干嘛query再读一次，你前面body的validator写着到底是几个意思？
     let starOnly = true;
@@ -88,12 +89,11 @@ router.delete('/',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    let username = config.auth ? req.user.name : 'admin';
+    let username = config.auth ? (req as any).user.name : 'admin';
     db.deleteUserReview(username, req.query.work_id)
       .then(() => {
         res.send({message: '删除标记成功'});
       }).catch((err) => next(err));
 });
 
-export default router;
-export {};
+export = router;

@@ -1,7 +1,7 @@
 // @ts-ignore
-const yargs = require('yargs/yargs');
+import yargs from 'yargs/yargs';
 // @ts-ignore
-const { hideBin } = require('yargs/helpers');
+import { hideBin } from 'yargs/helpers';
 import { performUpdate } from './scannerModules';
 
 const argv = yargs(hideBin(process.argv))

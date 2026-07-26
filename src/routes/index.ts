@@ -1,4 +1,4 @@
-const express = require('express');
+import express from 'express';
 const router = express.Router();
 
 // Health check endpoint
@@ -26,5 +26,4 @@ router.use('/filemanager', require('./filemanager'));
 // Other routes
 router.use('/', require('./metadata'));
 
-export default router;
-export {};
+export = router;

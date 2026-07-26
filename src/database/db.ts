@@ -997,9 +997,7 @@ async function countQuery(query, column) {
   return (await knex.from(query.as("temp")).count(column, {as: "count"}))[0].count;
 }
 
-export { knex };
-
-module.exports = {
+export {
   knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
   updateWorkLyricStatus,
   updateWorkLocalLyricStatus, updateWorkAILyricStatus,
@@ -1019,4 +1017,16 @@ module.exports = {
   fixDatabase
 };
 
-export {};
+export default {
+  knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
+  updateWorkLyricStatus, updateWorkLocalLyricStatus, updateWorkAILyricStatus,
+  getLabels, getMetadata,
+  createUser, updateUserPassword, resetUserPassword, deleteUser,
+  getWorksWithReviews, updateUserReview, deleteUserReview,
+  getPlayHistroy, updatePlayHistroy, deletePlayHistroy,
+  createTranslateTask, getTranslateTasks, markWorkAILyricStatus,
+  nsfwFilter, lyricFilter,
+  getWorkMemo, setWorkMemo,
+  advanceSearch, uncensorDlsiteTags,
+  checkDatabaseExists, countQuery, customWorkMetadata, fillNewCustomMetaInfo, fixDatabase
+};

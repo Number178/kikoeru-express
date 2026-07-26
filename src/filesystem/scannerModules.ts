@@ -1,8 +1,8 @@
-const fs = require('fs');
-const path = require('path');
-const LimitPromise = require('limit-promise'); // 限制并发数量
+import fs from 'fs';
+import path from 'path';
+import LimitPromise from 'limit-promise';
 
-const axios = require('../scraper/axios'); // 数据请求
+const axios = require('../scraper/axios');
 const { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } = require('../scraper/dlsite');
 const { scrapeWorkMetadataFromAsmrOne } = require('../scraper/asmrOne');
 const db = require('../database/db');

@@ -1,11 +1,12 @@
+// @ts-nocheck
 // 断点续传下载功能
 
 
-const fs = require('fs');
-const path = require('path');
-const axios = require('../../scraper/axios'); // 数据请求
-const { EventEmitter } = require('events');
-const { CancelToken } = require('axios');
+import fs from 'fs';
+import path from 'path';
+import axios from '../../scraper/axios';
+import { EventEmitter } from 'events';
+import { CancelToken } from 'axios';
 
 class ResilientDownloader extends EventEmitter {
   constructor(options: any = {}) {

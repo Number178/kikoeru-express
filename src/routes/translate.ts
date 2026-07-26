@@ -1,15 +1,15 @@
-const path = require('path');
-const fs = require('fs');
-const crypto = require('crypto')
-const express = require('express');
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
+import express from 'express';
 const router = express.Router();
-const { query, param, body } = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../config');
-const { getTrackList } = require('../filesystem/utils');
-const { isValidRequest } = require('./utils/validate');
-const { AILyricTaskStatus } = require('../common');
-const { joinFragments } = require('./utils/url');
+import { query, param, body } from 'express-validator';
+import db from '../database/db';
+import { config } from '../config';
+import { getTrackList } from '../filesystem/utils';
+import { isValidRequest } from './utils/validate';
+import { AILyricTaskStatus } from '../common';
+import { joinFragments } from './utils/url';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -120,7 +120,7 @@ router.put('/translate/:id/:index',
     try {
       const ids = await db.createTranslateTask(work_id, audioPath);
       res.send({ id: ids[0] })
-      const username = config.auth ? req.user.name : 'admin';
+      const username = config.auth ? (req as any).user.name : 'admin';
       db.markWorkAILyricStatus(work_id, username, true);
     } catch (err) {
       res.status(500).send({error: err.message});
@@ -157,7 +157,7 @@ router.delete('/translate/:id',
               .where('work_id', '=', work_id)
               .first();
         if (!remainTask) {
-          const username = config.auth ? req.user.name : 'admin';
+          const username = config.auth ? (req as any).user.name : 'admin';
           await db.markWorkAILyricStatus(work_id, username, false);
           console.log(`work[${work_id}] has no translate task no, clear its ai lyric status`);
         }
@@ -428,6 +428,5 @@ router.get('/translate/lrc',
     }
 });
 
-export default router;
+export = router;
 
-export {};

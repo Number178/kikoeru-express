@@ -78,5 +78,3 @@ export {
   getKeyAndIV,
   decryptDataIfNeed,
 };
-
-export {};

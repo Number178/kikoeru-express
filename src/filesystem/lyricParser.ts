@@ -86,5 +86,3 @@ export {
   parseLrc,
   parseSrtOrVtt,
 };
-
-export {};

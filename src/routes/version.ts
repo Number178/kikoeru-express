@@ -1,10 +1,10 @@
-const express = require('express');
+import express from 'express';
 const router = express.Router();
-const { config } = require('../config');
-const { updateLock } = require('../upgrade');
-const axios = require('axios');
-const pjson = require('../../package.json');
-const compareVersions = require('compare-versions');
+import { config } from '../config';
+import { updateLock } from '../upgrade';
+import axios from 'axios';
+import pjson from '../../package.json';
+import compareVersions from 'compare-versions';
 
 // Last connection time to GitHub
 // Not specific to a user
@@ -86,5 +86,4 @@ router.get('/', (req, res, next) => {
     })
 });
 
-export default router;
-export {};
+export = router;

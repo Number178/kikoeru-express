@@ -28,9 +28,7 @@ if (sqlite_type.includes("sqlite3")) {
   };
 }
 
-module.exports = {
-  // Default environment
-  development: {
+export const development = {
     client: sqlite_type, // 数据库类型
     useNullAsDefault: true,
     connection,
@@ -63,18 +61,18 @@ module.exports = {
         }
       }
     }
-  },
+  };
 
-  // For migration only. Foreign keys are disabled (SQLite default)
-  upgrade: {
+// For migration only. Foreign keys are disabled (SQLite default)
+export const upgrade = {
     client: sqlite_type,
     connection: connection,
     migrations: {
       tableName: 'knex_migrations'
     }
-  },
+  };
 
-  test: {
+export const testConfig = {
     client: sqlite_type,
     connection: {
       filename: path.join(__dirname, '../test/db-test.sqlite3'),
@@ -83,9 +81,8 @@ module.exports = {
     migrations: {
       tableName: 'knex_migrations'
     }
-  },
+  };
 
-  dbSqlImpl,
-};
+export { dbSqlImpl };
 
 export {};

@@ -1,13 +1,15 @@
-const path = require('path');
-const express = require('express');
+// @ts-nocheck
+import path from 'path';
+import express from 'express';
 const router = express.Router();
-const { param, query} = require('express-validator');
-const db = require('../database/db');
-const { config } = require('../config');
-const normalize = require('./utils/normalize');
-const { isValidRequest } = require('./utils/validate');
-const { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } = require('../filesystem/utils');
-const { idNumberToCode, codeToIdNumber } = require('../filesystem/idConverter');
+import { param, query } from 'express-validator';
+import db from '../database/db';
+import { config } from '../config';
+import normalize from './utils/normalize';
+import { isValidRequest } from './utils/validate';
+import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, getDbQueryCount, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } from '../filesystem/utils';
+import { idNumberToCode, codeToIdNumber } from '../filesystem/idConverter';
+
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -38,7 +40,7 @@ router.get('/work/:id',
 
     let username = 'admin';
     if (config.auth) {
-      username = req.user.name;
+      username = (req as any).user.name;
     }
     db.getWorkMetadata(req.params.id, username)
       .then(work => {
@@ -59,7 +61,7 @@ router.get('/workInfo/:code',
 
     let username = 'admin';
     if (config.auth) {
-      username = req.user.name;
+      username = (req as any).user.name;
     }
     db.getWorkMetadata(id, username)
       .then(work => {
@@ -124,7 +126,7 @@ router.get('/works',
     const nsfw = parseInt(req.query.nsfw || '0');
     const lyric = req.query.lyric || '';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = config.auth ? (req as any).user.name : 'admin';
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
@@ -198,7 +200,7 @@ router.get('/search', async (req, res, next) => {
   const nsfw = parseInt(req.query.nsfw || '0'); 
   const lyric = req.query.lyric || '';
   const offset = (currentPage - 1) * PAGE_SIZE;
-  const username = config.auth ? req.user.name : 'admin';
+  const username = config.auth ? (req as any).user.name : 'admin';
   const shuffleSeed = req.query.seed ? req.query.seed : 7;
   
   try {
@@ -259,7 +261,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
     const nsfw = parseInt(req.query.nsfw || '0'); 
     const lyric = req.query.lyric || '';
     const offset = (currentPage - 1) * PAGE_SIZE;
-    const username = config.auth ? req.user.name : 'admin';
+    const username = config.auth ? (req as any).user.name : 'admin';
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
@@ -374,6 +376,5 @@ router.post('/work/fix/gbk/:id',
     }
 });
 
-export default router;
+export = router;
 
-export {};

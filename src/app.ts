@@ -111,11 +111,34 @@ function runServer(app: express.Express) {
   const listenPort: number = parseInt(process.env.PORT) || config.listenPort || 6789;
   const localOnly: boolean = config.blockRemoteConnection;
 
-  if (localOnly) {
-    server.listen(listenPort, 'localhost');
-  } else {
-    server.listen(listenPort, config.enableIPV6 ? "::" : "0.0.0.0");
-  }
+  // VSCode 调试时 nodemon 重启可能遇到端口残留，加重试逻辑
+  const listenWithRetry = (retries = 3) => {
+    const doListen = () => {
+      if (localOnly) {
+        server.listen(listenPort, 'localhost');
+      } else {
+        server.listen(listenPort, config.enableIPV6 ? "::" : "0.0.0.0");
+      }
+    };
+
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE' && retries > 0) {
+        console.log(`端口 ${listenPort} 被占用，${retries} 次重试...`);
+        server.removeAllListeners('listening');
+        setTimeout(() => {
+          server.close();
+          listenWithRetry(retries - 1);
+        }, 1000);
+      } else {
+        throw err;
+      }
+    });
+
+    doListen();
+  };
+
+  listenWithRetry();
+
   if (config.httpsEnabled && httpsSuccess) {
     localOnly ? httpsServer.listen(config.httpsPort, 'localhost') : httpsServer.listen(config.httpsPort);
   }

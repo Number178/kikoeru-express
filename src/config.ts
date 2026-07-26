@@ -1,6 +1,6 @@
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import { cloneDeep } from "lodash";
 
 type NodeEnv = 'development' | 'production' | 'test';
@@ -11,8 +11,8 @@ const isDocker: boolean = Boolean(process.env.IS_DOCKER);
 const nodeEnv: NodeEnv = (process.env.NODE_ENV as NodeEnv) || 'development';
 export const configFolderDir: string = path.join(genDefaultDataPath(), 'config');
 const configPath: string = path.join(configFolderDir, 'config.json');
-const pjson = require('../package.json');
-const compareVersions = require('compare-versions');
+import pjson from '../package.json';
+import compareVersions from 'compare-versions';
 
 // Before the following version, there is no version tracking
 const versionWithoutVerTracking = '0.4.1';

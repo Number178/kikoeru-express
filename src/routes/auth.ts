@@ -1,11 +1,11 @@
-const express = require('express');
-const { check, validationResult } = require('express-validator'); // 后端校验
-const expressJwt = require('express-jwt'); // 把 JWT 的 payload 部分赋值于 req.user
+import express from 'express';
+import { check, validationResult } from 'express-validator';
+import expressJwt from 'express-jwt';
 
-const { signToken, md5 } = require('../auth/utils');
-const db = require('../database/db');
+import { signToken, md5 } from '../auth/utils';
+import db from '../database/db';
 
-const { config } = require('../config');
+import { config } from '../config';
 
 const router = express.Router();
 
@@ -58,10 +58,9 @@ router.get('/me', (req, res, next) => {
   // 同时告诉客户端，服务器是否启用用户验证
   const auth = config.auth;
   const user = config.auth
-    ? { name: req.user.name, group: req.user.group }
+    ? { name: (req as any).user.name, group: (req as any).user.group }
     : { name: 'admin', group: 'administrator' }
   res.send({ user, auth });
 });
 
-export default router;
-export {};
+export = router;

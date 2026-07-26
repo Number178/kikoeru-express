@@ -1,8 +1,8 @@
 import cheerio from 'cheerio'; // 解析器
 
-import axios from './axios'; // 数据请求
+import axios from './axios';
 import { nameToUUID, decryptDataIfNeed, getKeyAndIV } from './utils';
-import { scrapeWorkMetadataFromHVDB } from './hvdb';
+const { scrapeWorkMetadataFromHVDB } = require('./hvdb');
 import { idNumberToCode, getIDTypeString, codeToIdNumber, circleCodeToId, CIRCLE_ID_TYPE_LIST } from '../filesystem/idConverter';
 import { config } from '../config';
 
@@ -497,4 +497,3 @@ export {
   defaultNVA,
 };
 
-export {};
