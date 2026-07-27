@@ -1,4 +1,5 @@
 import path from 'path';
+import fs from 'fs';
 import express from 'express';
 const router = express.Router();
 import { param, query } from 'express-validator';
@@ -6,7 +7,7 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath } from '../filesystem/utils';
+import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
 import { codeToIdNumber } from '../filesystem/idConverter';
 
 const PAGE_SIZE = config.pageSize || 12;
@@ -374,5 +375,86 @@ router.post('/work/fix/gbk/:id',
     }
 });
 
-export default router;
+// DELETE work record, optionally delete local files
+router.delete('/work/:id',
+  param('id').isInt(),
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
 
+    const work_id = parseInt(req.params.id);
+    const deleteFiles = req.query.deleteFiles === 'true';
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'title')
+        .where('id', '=', work_id)
+        .first();
+
+      if (!work) {
+        res.status(404).send({ error: `作品 id=${work_id} 不存在` });
+        return;
+      }
+
+      const rootFolder = config.rootFolders.find(rf => rf.name === work.root_folder);
+
+      if (deleteFiles && rootFolder) {
+        const workFolderPath = path.join(rootFolder.path, work.dir);
+        if (fs.existsSync(workFolderPath)) {
+          fs.rmSync(workFolderPath, { recursive: true, force: true });
+          console.log(`已删除本地文件: ${workFolderPath}`);
+        }
+      }
+
+      // 删除封面图片
+      try {
+        deleteCoverImageFromDisk(work_id);
+      } catch (e) {
+        console.warn(`删除封面失败: ${(e as any).message}`);
+      }
+
+      // 删除数据库记录
+      await db.knex.transaction(async (trx: any) => { await db.removeWork(work_id, async () => trx); });
+
+      res.send({ success: true, message: `作品 "${work.title}" 已删除` });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '删除作品失败：' + (err as any).message });
+    }
+  }
+);
+
+// GET work file location info
+router.get('/work/:id/fileinfo',
+  param('id').isInt(),
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir')
+        .where('id', '=', work_id)
+        .first();
+
+      if (!work) {
+        res.status(404).send({ error: `作品 id=${work_id} 不存在` });
+        return;
+      }
+
+      const rootFolder = config.rootFolders.find(rf => rf.name === work.root_folder);
+      const fullPath = rootFolder ? path.join(rootFolder.path, work.dir) : null;
+
+      res.send({
+        rootFolder: rootFolder ? { name: rootFolder.name, path: rootFolder.path } : null,
+        dir: work.dir,
+        fullPath,
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '获取文件信息失败：' + (err as any).message });
+    }
+  }
+);
+
+export default router;
