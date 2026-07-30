@@ -12,20 +12,55 @@ import { codeToIdNumber } from '../filesystem/idConverter';
 import ResilientDownloader from './utils/downloader';
 import { sanitizeFileNameForWindows } from './utils/url';
 
+// Types
+
+interface SyncNode {
+  title: string;
+  type: string;
+  children?: SyncNode[];
+  mediaDownloadUrl?: string;
+}
+
+interface SyncTaskInfo {
+  id: string;
+  code: string;
+  host: string;
+  overwrite: boolean;
+  rootFolderName: string;
+  writeFolderPath: string;
+  treeTracks: SyncNode[];
+  finished: boolean;
+  error: boolean;
+  stop: boolean;
+  status: string;
+}
+
+interface SyncConfig {
+  host: string;
+  metaApi: string;
+  trackApi: string;
+}
+
+interface ProgressData {
+  downloaded?: number;
+  total?: number;
+  percentage?: number;
+}
+
 // map task 
-const onGoingTask = new Map();
-const mapCodeToTask = new Map();
+const onGoingTask = new Map<string, SyncTaskInfo>();
+const mapCodeToTask = new Map<string, SyncTaskInfo>();
 
 // 异步处理树形结构
 // operator也是一个async函数
 // operator(node, path), path is the path of the node, starts with /, like "/somefolder", "/some/path/to/file.txt"
 // root, path of the array, like traverseTree([n1, n2], "", ()=>{})
-async function traverseTree(treeArr: any, root: string, operator: (node: any, path: string) => Promise<void>) {
+async function traverseTree(treeArr: SyncNode[], root: string, operator: (node: SyncNode, path: string) => Promise<void>) {
   for (const node of treeArr) {
     const pathToNode = path.join(root, node.title);
     await operator(node, pathToNode);
 
-    if (node.type === "folder") {
+    if (node.type === "folder" && node.children) {
       await traverseTree(node.children, pathToNode, operator);
     }
   }
@@ -34,7 +69,7 @@ async function traverseTree(treeArr: any, root: string, operator: (node: any, pa
 // 搜索api，番号转换为正式id
 // dlCode like RJ123456, VJ12345678
 // 发送两次请求，兼容旧版本服务器使用纯id形式的api
-async function getWorkMeta(config: any, dlCode: string) {
+async function getWorkMeta(config: SyncConfig, dlCode: string) {
   try {
     const query = config.metaApi.replace("{code_for_the_work}", dlCode);
     const workMetaUrl = `${config.host}${query}`;
@@ -50,7 +85,7 @@ async function getWorkMeta(config: any, dlCode: string) {
   if (config.metaApi.includes("workInfo")) {
     const query = config.metaApi
       .replace("workInfo", "work")
-      .replace("{code_for_the_work}", codeToIdNumber(dlCode));
+      .replace("{code_for_the_work}", String(codeToIdNumber(dlCode)));
     const workMetaUrl = `${config.host}${query}`;
     console.log("another meta url: ", workMetaUrl);
     const response = await axios.get(workMetaUrl, {
@@ -61,7 +96,7 @@ async function getWorkMeta(config: any, dlCode: string) {
 }
 
 // id 必须是目标服务器可识别的id，不能是dl的番号
-async function getWorkTracks(config: any, id: any) {
+async function getWorkTracks(config: SyncConfig, id: string) {
   const query = config.trackApi.replace("{code_for_the_work}", id);
   const workTracksUrl = `${config.host}${query}`;
   console.log("tracks url: ", workTracksUrl);
@@ -81,7 +116,7 @@ async function getWorkTracks(config: any, id: any) {
  * @param {function} onProgress - 进度回调 ({downloaded: bytes, total: bytes, percent: 98}) => {}
  * @returns {Promise<Object>} 包含下载信息的Promise对象
  */
-async function downloadFileWithThrottle(url: string, outputPath: string, tempDir: string, taskInfo: any, onProgress: (data: any) => void) {
+async function downloadFileWithThrottle(url: string, outputPath: string, tempDir: string, taskInfo: { stop: boolean }, onProgress: (data: ProgressData) => void) {
   const downloader = new ResilientDownloader({
     tempDir: tempDir,
     maxRetries: 6,
@@ -115,7 +150,7 @@ async function downloadFileWithThrottle(url: string, outputPath: string, tempDir
       outputPath
     );
   } catch (error) {
-    console.error('最终下载失败:', error.message);
+    console.error('最终下载失败:', (error as Error).message);
   }
 
   // 清理临时文件
@@ -123,9 +158,9 @@ async function downloadFileWithThrottle(url: string, outputPath: string, tempDir
 }
 
 // 计算所有节点数量、包括叶子节点、树节点
-function countAllNode(tracks: any) {
+function countAllNode(tracks: SyncNode[]): number {
   let count = 0;
-  for (let track of tracks) {
+  for (const track of tracks) {
     if (track.type === "folder" && track.children) {
       count += countAllNode(track.children);
     }
@@ -134,7 +169,7 @@ function countAllNode(tracks: any) {
   return count;
 }
 
-async function realDownloadTask(taskInfo: any) {
+async function realDownloadTask(taskInfo: SyncTaskInfo) {
   console.log("real file operations, start");
   const { writeFolderPath, treeTracks } = taskInfo;
   const tempWriteDir = path.join(writeFolderPath, "temp_downloading_kikoeru");
@@ -145,7 +180,7 @@ async function realDownloadTask(taskInfo: any) {
 
     const totalNodeCount = countAllNode(treeTracks);
     let processedNodeCount = 0;
-    await traverseTree(treeTracks, "", async (node: any, relativePath: string) => {
+    await traverseTree(treeTracks, "", async (node: SyncNode, relativePath: string) => {
       if (taskInfo.stop) {
         // 如果任务已经被stop，则跳过处理
         throw new Error("traverseTree quit by stop event");
@@ -167,14 +202,14 @@ async function realDownloadTask(taskInfo: any) {
       if (node.type === "folder") {
         fs.mkdirSync(writeToPath, { recursive: true });
       } else {
-        let downloadUrl = node.mediaDownloadUrl;
+        let downloadUrl = node.mediaDownloadUrl || '';
         if (!downloadUrl.startsWith("http")) {
           // 拼接成http的完整url
           downloadUrl = `${taskInfo.host}${downloadUrl}`;
         }
         console.log("    downloadUrl: ", downloadUrl);
-        await downloadFileWithThrottle(downloadUrl, writeToPath, tempWriteDir, taskInfo, (progress: any) => {
-          taskInfo.status = `${fileCountProgress} [${formatBytes(progress.downloaded,1)}/${formatBytes(progress.total,1)}]`;
+        await downloadFileWithThrottle(downloadUrl, writeToPath, tempWriteDir, taskInfo, (progress: ProgressData) => {
+          taskInfo.status = `${fileCountProgress} [${formatBytes(progress.downloaded || 0, 1)}/${formatBytes(progress.total || 0, 1)}]`;
           // console.log(`      progress: ${progress.percent.toFixed(1)}%, ${progress.downloaded}/${progress.total}bytes`);
         });
 
@@ -185,7 +220,7 @@ async function realDownloadTask(taskInfo: any) {
     // 抛异常，有可能是被stop，然后流式下载过程中抛异常中断，
     // 也有可能是其他异常问题，这里统一记录下异常状态信息
     console.error("sync task throw: ", e);
-    taskInfo.status = "sync task throw: " + e.message;
+    taskInfo.status = "sync task throw: " + (e as Error).message;
     taskInfo.error = true;
   } finally {
     try {
@@ -239,7 +274,7 @@ router.get('/',
         return;
       }
 
-      const tracks = await getWorkTracks(config, meta.id);
+      const tracks = await getWorkTracks(config, String(meta.id));
       if (Array.isArray(tracks)) {
         // success
         res.send({
@@ -292,16 +327,16 @@ router.post('/',
       return;
     }
 
-    if (mapCodeToTask.has(code) && !mapCodeToTask.get(code).finished) {
+    if (mapCodeToTask.has(code) && !mapCodeToTask.get(code)!.finished) {
       if (!overwrite) {
         res.status(500).send({ success: false, error: `same code task is not finished yet: ${code}` });
         return;
       }
-      mapCodeToTask.get(code).stop = true;
+      mapCodeToTask.get(code)!.stop = true;
     }
 
     const taskId = randomUUID();
-    const taskInfo = {
+    const taskInfo: SyncTaskInfo = {
       id: taskId,
       code,
       host,
@@ -368,7 +403,7 @@ router.delete("/task",
       return;
     }
 
-    const taskInfo = onGoingTask.get(id);
+    const taskInfo = onGoingTask.get(id)!;
 
     if (!(taskInfo.stop || taskInfo.finished)) {
       res.status(500).send({ success: false, error: `task is not stopped or not finished yet, must stop first, then delete: ${id}` });
@@ -394,7 +429,7 @@ router.post("/task/stop",
       return;
     }
 
-    const taskInfo = onGoingTask.get(id);
+    const taskInfo = onGoingTask.get(id)!;
     taskInfo.stop = true;
 
     res.send({ success: true });
@@ -412,7 +447,7 @@ router.post("/task/restart",
       return;
     }
 
-    const taskInfo = onGoingTask.get(id);
+    const taskInfo = onGoingTask.get(id)!;
     res.send({ success: true });
 
     taskInfo.stop = false;

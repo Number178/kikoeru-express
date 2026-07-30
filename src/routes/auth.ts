@@ -15,7 +15,7 @@ router.post('/me', [
   check('password')
     .isLength({ min: 5 })
     .withMessage('密码长度至少为 5')
-// eslint-disable-next-line no-unused-vars
+ 
 ], (req: express.Request, res: express.Response) => {
   // Finds the validation errors in this request and wraps them in an object with handy functions
   const errors = validationResult(req);
@@ -51,7 +51,7 @@ if (config.auth) {
 }
 
 // 获取用户信息
-// eslint-disable-next-line no-unused-vars
+ 
 router.get('/me', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response) => {
   // 同时告诉客户端，服务器是否启用用户验证
   const auth = config.auth;

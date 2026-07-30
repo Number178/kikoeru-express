@@ -1,4 +1,4 @@
-import originAxios from 'axios';
+import originAxios, { AxiosResponse, AxiosRequestConfig } from 'axios';
 import { httpsOverHttp, httpOverHttp } from 'tunnel-agent';
 
 import { config as GlobalConfig } from '../config';
@@ -78,7 +78,7 @@ export interface RetryConfig {
   [key: string]: unknown;
 }
 
-export async function retryGet(url: string, config: RetryConfig): Promise<any> {
+export async function retryGet(url: string, config: RetryConfig): Promise<AxiosResponse> {
   let defaultLimit = GlobalConfig.retry || 5;
   let defaultRetryDelay = GlobalConfig.retryDelay || 2000;
   let defaultTimeout = 10000;
@@ -104,7 +104,7 @@ export async function retryGet(url: string, config: RetryConfig): Promise<any> {
   config.cancelToken = abort.token;
 
   try {
-    const response = await axios.get(url, config as any);
+    const response = await axios.get(url, config as unknown as AxiosRequestConfig);
     clearTimeout(timeoutId);
     return response;
   } catch (error) {

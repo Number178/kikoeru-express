@@ -10,7 +10,7 @@ const versionVAHashCollisionFixed = '0.6.0-rc.2';
 // Before the following version, the knexfile path uses relative path to CWD, which causes a bunch of problems on Mac OS
 const versionKnexfilePathFixed = '0.6.0-rc.4';
 
-export const applyFix = async (oldVersion: any) => {
+export const applyFix = async (oldVersion: string) => {
   if (compareVersions.compare(oldVersion, versionVAHashCollisionFixed, '<')) {
     console.log('\n');
     console.log(' ! 新版解决了旧版扫描时将かの仔和こっこ识别为同一个人的问题');
@@ -63,11 +63,11 @@ class upgradeLock {
   readLockFileConfig() {
     this.lockFileConfig = JSON.parse(fs.readFileSync(this.lockFilePath, { encoding: 'utf-8' }));
   }
-  createLockFile(lockConfig: any) {
+  createLockFile(lockConfig: { fixVA?: boolean }) {
     this.lockFileConfig = lockConfig;
     fs.writeFileSync(this.lockFilePath, JSON.stringify(this.lockFileConfig, null, "\t"));
   }
-  updateLockFile(lockConfig: any) {
+  updateLockFile(lockConfig: { fixVA?: boolean }) {
     this.createLockFile(lockConfig);
   }
   removeLockFile() {

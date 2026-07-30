@@ -19,7 +19,7 @@ interface LocalKeyAttrib {
 
 // 获取本地话的网页抓取关键词
 // language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
-function getLocalKeyText(language: any): LocalKeyAttrib {
+function getLocalKeyText(language: string): LocalKeyAttrib {
   let AGE_RATINGS, VA, GENRE, RELEASE, SERIES, COOKIE_LOCALE;
   switch(language) {
     case 'ja-jp':
@@ -58,7 +58,7 @@ const translationLangToLocaleLangMap = new Map([
 ]);
 // 将dlsite translation_info中记录的翻译目标语言，转换成locale 标签语言
 // 如果无法转换，则返回defaultLang
-function translationLangToLocaleLang(transLang: any, defaultLang: any) {
+function translationLangToLocaleLang(transLang: string, defaultLang: string) {
   return translationLangToLocaleLangMap.get(transLang) || defaultLang;
 }
 
@@ -72,6 +72,23 @@ interface DLSiteWorkData {
   series?: { id: number; name: string };
   id?: number;
 }
+
+/** Raw DLsite JSON API product data */
+interface DLSiteApiProduct {
+  product_name: string;
+  maker_id: string;
+  maker_name: string;
+  age_category: number;
+  regist_date?: string;
+  update_date?: string;
+  genres: Array<{ id: number; name: string }>;
+  creaters: {
+    voice_by?: Array<{ name: string }>;
+  };
+}
+
+/** Raw DLsite JSON API response (first element) */
+type DLSiteApiResponse = DLSiteApiProduct & Record<string, unknown>;
 
 // htmlText full dlsite html text
 // localeKeyTexts local info returned from getLocalKeyText(...)
@@ -185,7 +202,7 @@ function scrapeDlsiteJsonObject(jsonObj: unknown): DLSiteWorkData {
   // console.warn("------------------------------------------------------------------")
   // console.log(jsonObj)
   // console.warn("------------------------------------------------------------------")
-  const data = (jsonObj as any[])[0];
+  const data = (jsonObj as unknown as DLSiteApiResponse[])[0];
 
   // 标题
   work.title = data.product_name;
@@ -212,14 +229,14 @@ function scrapeDlsiteJsonObject(jsonObj: unknown): DLSiteWorkData {
   // 忽略系列，外面都没有用这个，有些作品也根本没有系列
 
   // 标签
-  work.tags = data.genres.map((v: any) => ({
+  work.tags = data.genres.map((v: { id: number; name: string }) => ({
     id: v.id,
     name: v.name
   }));
 
   // 声优
   if (data.creaters.hasOwnProperty("voice_by")) {
-    work.vas = data.creaters.voice_by.map((v: any) => ({
+    work.vas = data.creaters.voice_by.map((v: { name: string }) => ({
       id: nameToUUID(v.name),
       name: v.name
     }));
@@ -235,7 +252,7 @@ function scrapeDlsiteJsonObject(jsonObj: unknown): DLSiteWorkData {
  * @param {String} staticUrlPrefix scrapeType为json类型时，发送get请求的url目标
  */
 const defaultNVA = { id: nameToUUID("N/A"), name: "N/A" }; // 默认没有声优的情况下，也必须插入这一个N/A声优信息
-async function scrapeStaticWorkMetadataFromDLsite(id: any, language: any, scrapeType: any, staticUrlPrefix: any) {
+async function scrapeStaticWorkMetadataFromDLsite(id: number, language: string, scrapeType: string, staticUrlPrefix: string) {
   const rjcode = idNumberToCode(id);
   const localeKeyTexts = getLocalKeyText(language);
   let work = null, url = "";
@@ -350,7 +367,17 @@ async function scrapeDynamicWorkMetadataFromDLsite(id: number, dynamicUrlPrefix:
       data.rate_average_2dp = response.data[parentWorkno].rate_average_2dp || 0.0;
     }
 
-    const work: { dl_count: string; rate_average_2dp: number; rate_count: number; rate_count_detail: any; review_count: any; price: any; rank: any; translation_lang: any; original_work_id: any } = {
+    const work: {
+      dl_count: string;
+      rate_average_2dp: number;
+      rate_count: number;
+      rate_count_detail: unknown;
+      review_count: unknown;
+      price: unknown;
+      rank: unknown;
+      translation_lang: string | null;
+      original_work_id: number;
+    } = {
       dl_count: data.dl_count ? data.dl_count : "0", // 售出数
       rate_average_2dp: data.rate_average_2dp ? data.rate_average_2dp : 0.0, // 平均评价
       rate_count: data.rate_count ? data.rate_count : 0, // 评价数量
@@ -386,9 +413,9 @@ async function scrapeDynamicWorkMetadataFromDLsite(id: number, dynamicUrlPrefix:
  * 获取作品对应的原始作品，适用于翻译类作品，查找指向原始作品的id，如果没有原始作品，则返回自身作为原始作品
  * @param {number} id 
  */
-async function scrapeTranslationInfoFromDLsite(id: any, staticUrlPrefix: any) {
+async function scrapeTranslationInfoFromDLsite(id: number, staticUrlPrefix: string) {
   const rjcode = idNumberToCode(id);
-  const work: { original_work_id: number | any; translation_lang: any } = { original_work_id: id, translation_lang: null };
+  const work: { original_work_id: number; translation_lang: string | null } = { original_work_id: id, translation_lang: null };
   // const jsonApiUrl = `https://www.dlsite.com/maniax/api/=/product.json?workno=${rjcode}`;
   const jsonApiUrl = `${staticUrlPrefix}${rjcode}`;
 
@@ -420,7 +447,7 @@ async function scrapeTranslationInfoFromDLsite(id: any, staticUrlPrefix: any) {
  * @param {String} dynamicUrlPrefix 抓取方式为'json'时，发送json请求获取动态meta信息的url prefix
  * @param {String} staticUrlPrefix 抓取方式'json'时，发送json请求获取京台meta信息的url prefix
  */
-async function scrapeWorkMetadataFromDLsite(id: any, language: any, scrapeType: any, dynamicUrlPrefix: any, staticUrlPrefix: any) {
+async function scrapeWorkMetadataFromDLsite(id: number, language: string, scrapeType: string, dynamicUrlPrefix: string, staticUrlPrefix: string) {
 
   const dynamicData = await scrapeDynamicWorkMetadataFromDLsite(id, dynamicUrlPrefix, staticUrlPrefix);
 
@@ -447,7 +474,7 @@ async function scrapeWorkMetadataFromDLsite(id: any, language: any, scrapeType: 
  * @param {number} rjcode Work id.
  * @param {String} language 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  */
-async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode: any, language: any, staticUrlPrefixList: any) {
+async function scrapeCoverIdForTranslatedWorkFromDLsite(rjcode: string, language: string, staticUrlPrefixList: string[]) {
   // const url = `https://www.dlsite.com/maniax/work/=/product_id/${rjcode}.html`;
   // try {
   //   const response = await retryGet(url, {

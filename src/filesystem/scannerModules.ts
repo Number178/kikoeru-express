@@ -4,7 +4,6 @@ import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
 import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
 import { newScrapeWorkMetadataFromDLsite } from '../scraper/dlsite-new';
-import type { DLSiteStaticWorkMetadata, DLSiteDynamicWorkMetadata } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
@@ -24,25 +23,24 @@ const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?
 
 // ===== 类型定义 =====
 
+/** console 日志级别 */
+type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error';
+
 /** 抓取完成后的作品元数据（static + dynamic 合并） */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type WorkMetadata = Record<string, any>;
+type WorkMetadata = Record<string, unknown>;
 
 /** 封面下载结果 */
 type CoverResult = 'added' | 'skipped' | 'failed';
 
-/** processFolder 处理结果 */
-type ProcessResult = 'added' | 'skipped' | 'failed';
-
 // ====================
 
-const tasks: any[] = [];
-const failedTasks: any[] = [];
-const mainLogs: any[] = [];
-const results: any[] = [];
+const tasks: { rjcode: string; logs: Array<{ level: string; message: string }>; result?: string | null }[] = [];
+const failedTasks: unknown[] = [];
+const mainLogs: unknown[] = [];
+const results: unknown[] = [];
 
 const LOG = {
-  finish(message: any) {
+  finish(message: string) {
     console.log(` * ${message}`);
     process.send?.({
       event: 'SCAN_FINISHED',
@@ -50,30 +48,30 @@ const LOG = {
     }); 
   },
   main: {
-    __internal__(level: string, message: string) {
-      (console as any)[level]("main log", message);
+    __internal__(level: LogLevel, message: string) {
+      console[level]("main log", message);
 
       mainLogs.push({level, message });
       process.send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
     },
-    log(msg: any) { // default log at level info
+    log(msg: string) { // default log at level info
       this.__internal__("info", msg);
     },
-    debug(msg: any) {
+    debug(msg: string) {
       this.__internal__("debug", msg);
     },
-    info(msg: any) {
+    info(msg: string) {
       this.__internal__("info", msg);
     },
-    error(msg: any) {
+    error(msg: string) {
       this.__internal__("error", msg);
     },
-    warn(msg: any) {
+    warn(msg: string) {
       this.__internal__("warn", msg);
     }
   },
   result: {
-    add(rjcode: any, result: any, count: any) {
+    add(rjcode: string, result: string | null, count: number) {
       results.push({
         rjcode,
         result,
@@ -116,9 +114,9 @@ const LOG = {
         process.send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
       }
     },
-    __internal_task__(taskId: string, level: string, msg: string) {
+    __internal_task__(taskId: string, level: LogLevel, msg: string) {
       console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
-      (console as any)[level](`task[${taskId}] log`, msg);
+      console[level](`task[${taskId}] log`, msg);
 
       const task = tasks.find(task => task.rjcode === taskId);
       if (task) {
@@ -126,19 +124,19 @@ const LOG = {
         process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
       }
     },
-    log(taskId: any, msg: any) { // default log at level info
+    log(taskId: string, msg: string) { // default log at level info
       this.__internal_task__(taskId, "info", msg);
     },
-    debug(taskId: any, msg: any) {
+    debug(taskId: string, msg: string) {
       this.__internal_task__(taskId, "debug", msg);
     },
-    info(taskId: any, msg: any) {
+    info(taskId: string, msg: string) {
       this.__internal_task__(taskId, "info", msg);
     },
-    error(taskId: any, msg: any) {
+    error(taskId: string, msg: string) {
       this.__internal_task__(taskId, "error", msg);
     },
-    warn(taskId: any, msg: any) {
+    warn(taskId: string, msg: string) {
       this.__internal_task__(taskId, "warn", msg);
     }
 
@@ -194,7 +192,7 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
   // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
   try {
     console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据...`);
-    return await newScrapeWorkMetadataFromDLsite(id);
+    return await newScrapeWorkMetadataFromDLsite(id) as unknown as WorkMetadata;
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite 获取元数据失败: ${error.message}`);
   }
@@ -203,7 +201,7 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
   // ===== HTML 回退：dynamic 数据缺失的作品，从 HTML 页面抓取 =====
   try {
     console.log(`[${rjcode}] 从 DLSite html 数据源抓取元数据...`);
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix);
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix) as unknown as WorkMetadata;
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite html 获取元数据失败: ${error.message}`);
   }
@@ -265,11 +263,11 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, tagL
 // 如果插入失败，返回null
 async function insertCustomMetadata(code: string, productAbsoluteFolder: string, rootFolderName: string, dir: string, hasLyric: boolean): Promise<WorkMetadata | null> {
   const initCustomCodeRegex = /CC\d{6,}/g;
-  const initMeta: Record<string, any> = {
-    "tags": [] as any[],
+  const initMeta: Record<string, unknown> = {
+    "tags": [] as unknown[],
     "vas": [
       defaultNVA,
-    ] as any[],
+    ] as unknown[],
     "title": path.basename(dir).replace(initCustomCodeRegex, ""), // 用文件夹名作为初始名字
     "circle": {
         "id": 0,
@@ -284,18 +282,18 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
     "dl_count": 0,
     "rate_average_2dp": 0,
     "rate_count": 0,
-    "rate_count_detail": [] as any[],
+    "rate_count_detail": [] as unknown[],
     "review_count": 0,
     "price": 100,
     "original_work_id": 0,
-    "translation_lang": null as any,
-    "rank": [] as any[],
+    "translation_lang": null,
+    "rank": [] as unknown[],
     code: "",
   };
   await db.fillNewCustomMetaInfo(initMeta);
   console.log("insert custom metadata: ", initMeta);
 
-  const rjcode = idConverter.idNumberToCode(initMeta.id);
+  const rjcode = idConverter.idNumberToCode(initMeta.id as number);
   initMeta.code = rjcode;
   LOG.task.add(rjcode);
   LOG.task.info(rjcode, `新增自定义作品，配置code为：${rjcode}`);
@@ -452,7 +450,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
       if (!insertedMetaOrNull) {
         return 'failed';
       }
-      folder.code = insertedMetaOrNull.code;
+      folder.code = insertedMetaOrNull.code as string;
       await db.setWorkMemo(insertedMetaOrNull.id, memo);
 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
@@ -460,7 +458,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
   } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
     // 已经成功写入元数据
     // 检查音声封面图片是否缺失
-    const lostCoverTypes: any[] = [];
+    const lostCoverTypes: string[] = [];
     coverTypes.forEach(type => {
       const coverPath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
       if (!fs.existsSync(coverPath)) {
@@ -776,16 +774,16 @@ async function updateMetadata(id: number, options: UpdateMetadataOption = {}): P
   }
 };
 
-async function updateMetadataLimited(id: any, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
+async function updateMetadataLimited(id: number, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
   return limitP.call(updateMetadata, id, options);
 }
-async function updateVoiceActorLimited(id: any): ReturnType<typeof updateMetadata> {
+async function updateVoiceActorLimited(id: number): ReturnType<typeof updateMetadata> {
   return limitP.call(updateMetadata, id, { includeVA: true });
 }
  
 async function performUpdate(options: UpdateMetadataOption) {
   const baseQuery = db.knex('t_work').select('id');
-  const processor = (id: any) => updateMetadataLimited(id, options);
+  const processor = (id: number) => updateMetadataLimited(id, options);
 
   const counts = await refreshWorks(baseQuery, 'id', processor);
 
@@ -797,8 +795,8 @@ async function performUpdate(options: UpdateMetadataOption) {
 
 async function fixVoiceActorBug() {
   const baseQuery = db.knex('r_va_work').select('va_id', 'work_id');
-  const filter = (query: any) => query.where('va_id', nameToUUID('かの仔')).orWhere('va_id', nameToUUID('こっこ'));
-  const processor = (id: any) => updateVoiceActorLimited(id);
+  const filter = (query: Knex.QueryBuilder) => query.where('va_id', nameToUUID('かの仔')).orWhere('va_id', nameToUUID('こっこ'));
+  const processor = (id: number) => updateVoiceActorLimited(id);
   return await refreshWorks(filter(baseQuery), 'work_id', processor);
 };
 
@@ -811,8 +809,8 @@ async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, proc
     failed: 0,
   }; 
 
-  await Promise.all(works.map(async (work: any) => {
-    const workid = work[idColumnName];
+  await Promise.all(works.map(async (work: Record<string, unknown>) => {
+    const workid = work[idColumnName] as number;
     const rjcode = idConverter.idNumberToCode(workid);
     
     const result = (await processor(workid)) === 'failed'
@@ -830,7 +828,7 @@ async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, proc
 
 // 扫描一个作品的文件夹中的文件信息
 // 例如音频时长、是否包含歌词文件等
-async function scanWorkFile(work: any, index: any, total: any) {
+async function scanWorkFile(work: { dir: string; id: number; memo?: string; root_folder?: string; lyric_status?: string }, index: number, total: number) {
   const rjcode = idConverter.idNumberToCode(work.id);
 
   LOG.main.info(`扫描进度：${index+1}/${total}`);
@@ -864,7 +862,7 @@ async function scanWorkFile(work: any, index: any, total: any) {
     return "failed";
   }
 }
-async function scanWorkFileLimited(work: any, index: any, total: any): ReturnType<typeof scanWorkFile> {
+async function scanWorkFileLimited(work: unknown, index: number, total: number): ReturnType<typeof scanWorkFile> {
   return limitP.call(scanWorkFile, work, index, total);
 }
 async function performWorkFileScan() {

@@ -21,7 +21,7 @@ const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免�
 
 interface AudioInfo {
   loudnorm: number;
-  peakLevels: number[];
+  peakLevels: Array<{ ptsTime: number; peakLevel: number }>;
 }
 
 const lufsCalculateTaskStatus = new Map(); // 记录lufs响度数据计算任务，避免对同一个任务反复计算浪费算力
@@ -268,7 +268,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
-      let lrc: any[] = [];
+      let lrc: Array<{ time: number; text: string; timeEnd?: number }> = [];
       let extension = path.extname(fileName);
       switch(extension) {
         case ".lrc": 
@@ -457,7 +457,7 @@ router.get('/check-lrc/:id/:index',
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
-      let lrc: any[] = [];
+      let lrc: Array<{ time: number; text: string; timeEnd?: number }> = [];
       switch(bestLrcTrack.ext) {
         case ".lrc": 
           lrc = parseLrc(fileContent);
@@ -489,7 +489,7 @@ router.get('/check-lrc/:id/:index',
 // 本文件不负责处理
 // 返回一个可以被发送的本地文件路径
 // 如果readOnly == true，标识仅检查转码文件是否存在，如果存在，返回转码文件的路径，如果不存在，则抛异常
-async function doTranscodeOrReadFromCache(workId: any, hashIndex: any, targetBitRate: any, readOnly=false) {
+async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, targetBitRate: number, readOnly=false) {
   const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
   const work = await db.knex('t_work')
@@ -531,7 +531,7 @@ async function doTranscodeOrReadFromCache(workId: any, hashIndex: any, targetBit
   transcodeTaskStatus.set(transcodeTaskIdentifier, {
     percent: 0,
   });
-  function onProgress(progressObj: any) {
+  function onProgress(progressObj: { percent?: number; timemark?: string }) {
     // 更新转码状态，状态来自fluent-ffmpeg直接输出的进度信息，包含percent/timemark等内容
     transcodeTaskStatus.set(transcodeTaskIdentifier, progressObj);
   }
@@ -572,8 +572,8 @@ router.get('/transcode/:id/:index',
   param('index').isInt(),
   async (req, res, next) => {
     if(!isValidRequest(req, res)) return;
-    const workId = req.params.id;
-    const hashIndex = req.params.index;
+    const workId = parseInt(req.params.id);
+    const hashIndex = parseInt(req.params.index);
     const targetBitRate = parseSafeInt(req.query.bitRate, 128);
 
     const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
@@ -605,8 +605,8 @@ router.get('/pre-transcode/:id/:index',
   async (req, res) => {
 
   if(!isValidRequest(req, res)) return;
-  const workId = req.params.id;
-  const hashIndex = req.params.index;
+  const workId = parseInt(req.params.id);
+  const hashIndex = parseInt(req.params.index);
   const targetBitRate = parseSafeInt(req.query.bitRate, 128);
 
   // 首先直接检查是否已有转码文件可以使用
@@ -644,8 +644,8 @@ router.post('/pre-transcode/:id/:index',
   param('index').isInt(),
   async (req, res) => {
     if(!isValidRequest(req, res)) return;
-    const workId = req.params.id;
-    const hashIndex = req.params.index;
+    const workId = parseInt(req.params.id);
+    const hashIndex = parseInt(req.params.index);
     const targetBitRate = parseSafeInt(req.query.bitRate, 128);
     const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 

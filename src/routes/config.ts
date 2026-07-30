@@ -3,9 +3,9 @@ import express from 'express';
 const router = express.Router();
 import { config, setNewConfigValue, getSharedConfig } from '../config';
 
-const filterConfig = (_config: any, option = 'read') => {
+const filterConfig = (_config: unknown, option = 'read') => {
   const currentConfig = config;
-  const configClone = _.cloneDeep(_config);
+  const configClone = _.cloneDeep(_config) as Record<string, unknown>;
   delete configClone.md5secret;
   delete configClone.jwtsecret;
   if (option === 'write') {

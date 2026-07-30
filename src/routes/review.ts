@@ -89,7 +89,7 @@ router.delete('/',
     if(!isValidRequest(req, res)) return;
 
     let username = config.auth ? req.user.name : 'admin';
-    db.deleteUserReview(username, req.query.work_id)
+    db.deleteUserReview(username, Number(req.query.work_id))
       .then(() => {
         res.send({message: '删除标记成功'});
       }).catch((err) => next(err));

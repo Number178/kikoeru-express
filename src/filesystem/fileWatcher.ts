@@ -140,7 +140,7 @@ async function flushPendingChanges() {
   }
 }
 
-let debounceTimer: any = null;
+let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleDebounceFlush() {
   if (debounceTimer) {

@@ -103,7 +103,7 @@ class ResilientDownloader extends EventEmitter {
   /**
    * 带断点续传的下载实现
    */
-  async _downloadWithResume(url: any, tempFilePath: any) {
+  async _downloadWithResume(url: string, tempFilePath: string) {
     // 获取已下载的字节数
     const existingSize = this._getExistingSize(tempFilePath);
     let startByte = existingSize;
@@ -167,7 +167,7 @@ class ResilientDownloader extends EventEmitter {
       return new Promise<void>((resolve, reject) => {
         let lastProgressUpdate = Date.now();
         
-        response.data.on('data', (chunk: any) => {
+        response.data.on('data', (chunk: Buffer) => {
           downloadedBytes += chunk.length;
 
           if (this.taskInfo.stop) {
@@ -204,7 +204,7 @@ class ResilientDownloader extends EventEmitter {
           reject(new Error(`文件写入失败: ${err.message}`));
         });
 
-        response.data.on('error', (err: any) => {
+        response.data.on('error', (err: Error) => {
           console.error('数据流错误:', err);
           reject(new Error(`下载流错误: ${err.message}`));
         });

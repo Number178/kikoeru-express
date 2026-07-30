@@ -26,7 +26,7 @@ function parseLrc(textContent: string, isRemoveBlankLine = true) {
       return {
         time: hour * 60 * 60 * 1000 + minute * 60 * 1000 + seconds * 1000 + hundredSeconds * 10,
         text,
-        extLrc: [] as any[],
+        extLrc: [] as unknown[],
       };
     })
     .filter((line): line is Exclude<typeof line, null> => line !== null);
@@ -74,7 +74,7 @@ function parseSrtOrVtt(text: string) {
         time,
         timeEnd,
         text,
-        extLrc: [] as any[],
+        extLrc: [] as unknown[],
       };
     })
     .filter(c => c !== null);

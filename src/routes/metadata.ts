@@ -378,7 +378,7 @@ router.post('/work/fix/gbk/:id',
 // DELETE work record, optionally delete local files
 router.delete('/work/:id',
   param('id').isInt(),
-  async (req, res, next) => {
+  async (req, res, _next) => {
     if (!isValidRequest(req, res)) return;
 
     const work_id = parseInt(req.params.id);
@@ -409,16 +409,16 @@ router.delete('/work/:id',
       try {
         deleteCoverImageFromDisk(String(work_id));
       } catch (e) {
-        console.warn(`删除封面失败: ${(e as any).message}`);
+        console.warn(`删除封面失败: ${(e as Error).message}`);
       }
 
       // 删除数据库记录
-      await db.knex.transaction(async (trx: any) => { await db.removeWork(work_id, async () => trx); });
+      await db.knex.transaction(async (trx) => { await db.removeWork(work_id, trx); });
 
       res.send({ success: true, message: `作品 "${work.title}" 已删除` });
     } catch (err) {
       console.error(err);
-      res.status(500).send({ error: '删除作品失败：' + (err as any).message });
+      res.status(500).send({ error: '删除作品失败：' + (err as Error).message });
     }
   }
 );
@@ -426,7 +426,7 @@ router.delete('/work/:id',
 // GET work file location info
 router.get('/work/:id/fileinfo',
   param('id').isInt(),
-  async (req, res, next) => {
+  async (req, res, _next) => {
     if (!isValidRequest(req, res)) return;
 
     const work_id = parseInt(req.params.id);
@@ -452,7 +452,7 @@ router.get('/work/:id/fileinfo',
       });
     } catch (err) {
       console.error(err);
-      res.status(500).send({ error: '获取文件信息失败：' + (err as any).message });
+      res.status(500).send({ error: '获取文件信息失败：' + (err as Error).message });
     }
   }
 );

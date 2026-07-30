@@ -9,7 +9,7 @@ import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, ensureIsJsonObject } from '../filesystem/utils';
 
 // 获取作品的绝对路径
-async function getWorkPath(workId: any) {
+async function getWorkPath(workId: number) {
   const work = await db.knex('t_work')
     .select('root_folder', 'dir')
     .where('id', '=', workId)
@@ -47,11 +47,11 @@ function safeJoin(basePath: string, relativePath: string) {
 }
 
 // 刷新作品memo（在文件操作后调用）
-async function refreshWorkMemo(workId: any, workPath: string, work: any) {
+async function refreshWorkMemo(workId: number, workPath: string, work: { root_folder: string; dir: string; memo?: unknown; lyric_status?: number }) {
   try {
     const memo = await scrapeWorkMemo(workPath, ensureIsJsonObject(work.memo || {}));
     await db.setWorkMemo(workId, memo);
-    await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status || 0, workId);
+    await db.updateWorkLocalLyricStatus(memo.isContainLyric, String(work.lyric_status || 0), workId);
     return memo;
   } catch (err) {
     console.error('刷新作品memo失败:', err);

@@ -84,11 +84,11 @@ async function isContainLyric(dir: string) {
 //      'relative/directory/to/audio2.wav': 34.23, // seconds
 //    }
 //  }
-async function scrapeWorkMemo(dir: string, oldMemo: Record<string, any>) {
+async function scrapeWorkMemo(dir: string, oldMemo: Record<string, unknown>) {
   const files = await recursiveReaddirWithFilter(dir);
   // Filter out any files not matching these extensions
-  const oldMemoMtime: Record<string, number> = oldMemo.mtime || {};
-  const oldMemoDuration: Record<string, number> = oldMemo.duration || {};
+  const oldMemoMtime: Record<string, number> = (oldMemo.mtime as Record<string, number>) || {};
+  const oldMemoDuration: Record<string, number> = (oldMemo.duration as Record<string, number>) || {};
   const memo: { duration: Record<string, number>; isContainLyric: boolean; mtime: Record<string, number> } = { duration: {}, isContainLyric: false, mtime: {} };
   await Promise.all(files
     .filter((file) => {
@@ -211,13 +211,13 @@ function splitPathFolders(path: string) {
  * @param {String} workTitle 
  */
 const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: string; ext: string; duration?: number }>, workTitle: string, workDir: string, rootFolder: { name: string; path: string }) => {
-  const tree: any[] = [];
+  const tree: TreeNode[] = [];
 
   // 插入文件夹
-  tracks.forEach((track: any) => {
+  tracks.forEach((track: TrackItem) => {
     let fatherFolder = tree;
     const folderList = splitPathFolders(track.subtitle);
-    folderList.forEach((folderName: any) => {
+    folderList.forEach((folderName: string) => {
       const index = fatherFolder.findIndex(item => item.type === 'folder' && item.title === folderName);
       if (index === -1) {
         fatherFolder.push({
@@ -231,10 +231,10 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
   });
 
   // 插入文件
-  tracks.forEach((track: any) => {
+  tracks.forEach((track: TrackItem) => {
     let fatherFolder = tree;
     const folderList = splitPathFolders(track.subtitle);
-    folderList.forEach((folderName: any) => {
+    folderList.forEach((folderName: string) => {
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
     });
 
@@ -320,9 +320,9 @@ function fullWidthToHalfWidth(str: string) {
 // 解决类似 audio_1、audio_2、audio_11 的自然排序问题，
 //   默认排序成：audio_1、audio_11、audio_2
 //   使其变成：audio_1、audio_2、audio_11
-function naturalSortTree(tree: Array<{ type: string; title: string; children?: Array<unknown> }>) {
-  const folders = tree.filter((item: any) => item.type === 'folder');
-  const files = tree.filter((item: any) => item.type !== 'folder');
+function naturalSortTree(tree: Array<{ type: string; title: string; children?: TreeNode[] }>) {
+  const folders = tree.filter((item) => item.type === 'folder');
+  const files = tree.filter((item) => item.type !== 'folder');
 
   function naturalSortItem(itemA: { title: string }, itemB: { title: string }) {
     return naturalCompare(fullWidthToHalfWidth(itemA.title), fullWidthToHalfWidth(itemB.title));
@@ -332,7 +332,7 @@ function naturalSortTree(tree: Array<{ type: string; title: string; children?: A
   files.sort(naturalSortItem);
 
   // 递归处理自文件夹
-  folders.forEach((item: any) => naturalSortTree(item.children));
+  folders.forEach((item) => naturalSortTree(item.children!));
 
   tree.splice(0, tree.length, ...folders, ...files);
 }
@@ -342,7 +342,7 @@ function naturalSortTree(tree: Array<{ type: string; title: string; children?: A
 // importantOption: 'off', 'time:mp3,wav,mp4', 'count:mp3,wav,mp4,flac'
 // memo: { duration: {"path/a.mp3": 34, "path_another/b.mp3": 10.3 }} // seconds of each path file
 // return pathArr
-function getMaxAudioFileFolderForExtensions(tree: any[], importantOption: string) {
+function getMaxAudioFileFolderForExtensions(tree: TreeNode[], importantOption: string) {
 
   if (importantOption == 'off') {
     // option is off, just return empty
@@ -387,16 +387,16 @@ function getMaxAudioFileFolderForExtensions(tree: any[], importantOption: string
 // 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
 // keyMetric，传入文件的路径，包含上层文件夹，到作品根目录
 // return newMaxPathArr, count
-function getMaxAudioFileFolder(tree: any[], keyMetric: (item: any) => number): [string[], number] {
+function getMaxAudioFileFolder(tree: TreeNode[], keyMetric: (item: { subtitle?: string | null; title: string; duration?: number }) => number): [string[], number] {
   let returnPathArr: string[] = [];
 
   let localMetric = 0;
-  for (const item of tree.filter((item: any) => item.type != 'folder')) {
+  for (const item of tree.filter((item) => item.type != 'folder')) {
     localMetric += keyMetric(item);
   }
 
   let maxCount = localMetric;
-  for (const subFolderTree of tree.filter((item: any) => item.type == 'folder')) {
+  for (const subFolderTree of tree.filter((item) => item.type == 'folder')) {
     if (!subFolderTree.children) break;
     const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, keyMetric);
     if (subCount > maxCount) {
@@ -410,9 +410,9 @@ function getMaxAudioFileFolder(tree: any[], keyMetric: (item: any) => number): [
 // 给toTree返回的数据，设置关键文件夹路径标识，
 // 如果是关键文件夹，就加上important key = true，
 // 用于快速展示音频数量最多的文件夹属性。
-function assignImportantPathFlag(tree: any[], importantPathArr: string[]) {
+function assignImportantPathFlag(tree: TreeNode[], importantPathArr: string[]) {
   if (importantPathArr.length <= 0) return;
-  for (const subTree of tree.filter((item: any) => item.type == 'folder')) {
+  for (const subTree of tree.filter((item) => item.type == 'folder')) {
     if (subTree.title == importantPathArr[0]) {
       subTree.important = true;
       assignImportantPathFlag(subTree.children, importantPathArr.slice(1));
@@ -488,7 +488,30 @@ interface MiniConsole {
   warn: AnyFunction;
   error: AnyFunction;
 }
-async function* getFolderList(rootFolder: any, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
+
+/** Tree node used by toTree */
+interface TreeNode {
+  type: 'folder' | 'text' | 'image' | 'other' | 'audio';
+  title: string;
+  subtitle?: string | null;
+  hash?: string;
+  duration?: number;
+  workTitle?: string;
+  mediaStreamUrl?: string;
+  mediaDownloadUrl?: string;
+  children?: TreeNode[];
+  important?: boolean;
+}
+
+/** Input track item for toTree */
+interface TrackItem {
+  title: string;
+  subtitle: string | null;
+  hash: string;
+  ext: string;
+  duration?: number;
+}
+async function* getFolderList(rootFolder: { name: string; path: string }, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
 
@@ -690,16 +713,11 @@ function audioLyricMatchLevel(audioName: string, lyricName: string) {
 // 数据库中的json数据，在sqlite、mysql中处理不一致，
 // sqlite返回的是json字符串，mysql返回结果则是parse号的js object，
 // 这里统一处理，如果是字符串，则parse成object，否则直接返回
-function ensureIsJsonObject(stringOrObject: any): Record<string, any> {
-  const t = typeof(stringOrObject);
-  if (t === "string") {
+function ensureIsJsonObject(stringOrObject: unknown): Record<string, unknown> {
+  if (typeof(stringOrObject) === "string") {
     return JSON.parse(stringOrObject);
-  } else if (t === "object") {
-    return stringOrObject;
   }
-
-  console.warn("no string or object is been convert to object, return itself by default");
-  return stringOrObject;
+  return stringOrObject as Record<string, unknown>;
 }
 
 function formatSeconds(seconds: number, showMillis = false) {

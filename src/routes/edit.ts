@@ -1,4 +1,4 @@
-import express from 'express';
+import express, { Express } from 'express';
 import { param } from 'express-validator';
 import { isValidRequest } from './utils/validate';
 import { customWorkMetadata } from '../database/db';

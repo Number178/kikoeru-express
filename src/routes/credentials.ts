@@ -93,7 +93,7 @@ router.delete('/user', (req: express.Request & { user?: { name: string, group: s
   const users = req.body.users;
 
   if (!config.auth || req.user.name === 'admin') {
-    if (!users.find((user: any) => user.name === 'admin')) {
+    if (!users.find((user: { name: string }) => user.name === 'admin')) {
       db.deleteUser(users)
         .then(() => {
           res.send({ message: '删除成功.' });  

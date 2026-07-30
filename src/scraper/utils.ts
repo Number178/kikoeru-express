@@ -61,7 +61,7 @@ const cryptoKeyFlag = "cbhTTWyymp4juQYGI8YzMbtFs54HDEsCcYQ"; // 标记这个对�
 // 25年dlsite的api开始锁区，这个解密算法用于从第三方meta服务器上解密meta信息，
 // 如果对应的json对象上有cryptoKeyFlag，则需要解密，如果没有这个flag，则直接透传，
 // 只有第三方meta服务器会加上这个cryptoKeyFlag。
-export function decryptDataIfNeed(encryptedObj: any, keyAndIv: KeyAndIV): any {
+export function decryptDataIfNeed(encryptedObj: Record<string, unknown>, keyAndIv: KeyAndIV): Record<string, unknown> {
   if (encryptedObj[cryptoKeyFlag] && keyAndIv.key && keyAndIv.iv) { // 有 cryptoKeyFlag 表示这个数据是一个加密数据，需要解密
     const encryptData = encryptedObj[cryptoKeyFlag] as string;
     const decipher = crypto.createDecipheriv("aes-256-cbc", keyAndIv.key, keyAndIv.iv);

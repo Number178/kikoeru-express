@@ -29,7 +29,7 @@ const createSchema = () => knex.schema
     table.float('rate_average_2dp'); // FLOAT 类型 [平均评价]
     table.text('rate_count_detail'); // TEXT 类型 [评价分布明细]
     table.text('rank'); // TEXT 类型 [历史销售业绩]
-    table.string('lyric_status').notNullable(); // TEXT 类型 [歌词状态] , "" "local" "ai" "local_ai"
+    table.string('lyric_status').notNullable(); // TEXT 类型 [歌词状态] , "" "local" "ai" "local_ai"
 
     // id 作为翻译作品指向原始作品的id，id形式遵守kikoeru内部的RJ/BJ/VJ类id，
     // 指向的原始id可以不存在于kikoeru服务器中，
@@ -101,19 +101,19 @@ const createSchema = () => knex.schema
     // 所以被增加的翻译任务列表，以音频文件为单位进行记录
     // 以下称呼宿主kikoeru环境为host，翻译任务执行所在的服务器为worker
     table.timestamps(true, true); // 时间戳created_at, updated_at
-    table.bigInteger('work_id').unsigned().notNullable().defaultTo(0) // 该音频对应的作品id
-    table.string('audio_path').notNullable().defaultTo("") // 音频文件的相对路径，一个音频文件的完整路径是：/ root_folder / work.dir / audio_path
-    table.integer('status').notNullable().defaultTo(0) // host翻译任务的状态，0非法状态、1任务已记录尚未被认领执行、2认领成功翻译中、3成功、4失败
+    table.bigInteger('work_id').unsigned().notNullable().defaultTo(0); // 该音频对应的作品id
+    table.string('audio_path').notNullable().defaultTo(""); // 音频文件的相对路径，一个音频文件的完整路径是：/ root_folder / work.dir / audio_path
+    table.integer('status').notNullable().defaultTo(0); // host翻译任务的状态，0非法状态、1任务已记录尚未被认领执行、2认领成功翻译中、3成功、4失败
 
     // 认领执行该任务的worker名称，每一个worker应当用不同的名称来标识自己，方便kikoeru分辨音频翻译任务正在由谁执行
     // 尚未被认领时，此字段为空串
-    table.string('worker_name').notNullable().defaultTo("")
-    table.string('worker_status').notNullable().defaultTo("") // worker认领任务成功后，通过这个字段向kikoeru更新翻译进度和状态
+    table.string('worker_name').notNullable().defaultTo("");
+    table.string('worker_status').notNullable().defaultTo(""); // worker认领任务成功后，通过这个字段向kikoeru更新翻译进度和状态
 
     // 认领任务后，host将会生成一段随机hash值作为密码，传递给worker记录，
     // worker更新翻译状态需要上传匹配密码，避免同一个task被其他worker给扰乱状态
     // 同时secret也可以作为重新分配worker的一种机制，重新分配worker时更新secret防止旧的worker错误地更新状态
-    table.string('secret').notNullable().defaultTo("")
+    table.string('secret').notNullable().defaultTo("");
 
     // 当worker成功翻译音频后，task任务status才会被设置为成功状态，同时可下载翻译歌词
     // 翻译歌词以 `${t_translate_task.work_id}_${t_translate_task.id}.lrc` 的形式存储在host的歌词文件夹内，

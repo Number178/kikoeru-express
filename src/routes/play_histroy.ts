@@ -58,7 +58,7 @@ router.put('/',
     // console.log('update historoy =', username, req.body.work_id, req.body.state)
     // console.log(`config.auth = ${config.auth}`)
     
-    db.updatePlayHistroy(username, req.body.work_id, JSON.stringify(req.body.state))
+    db.updatePlayHistroy(username, Number(req.body.work_id), req.body.state)
         .then(() => {
           res.send({ message: '更新历史成功' });
         }).catch((err) =>{

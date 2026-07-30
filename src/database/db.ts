@@ -15,9 +15,11 @@ import knexMaker from 'knex';
 const environment = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
 const knex = knexMaker(knexConnections[environment]);
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function mysqlCheckTableExists(connection: any, tableName: any) {
   return new Promise((resolve, reject) => {
     const query = `show tables like ?`;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     connection.query(query, [tableName], (err: any, results: any) => {
       if (err) {
         console.error('Error executing query:', err);
@@ -77,6 +79,7 @@ async function fixDatabase(){
  * @param {Object} work Work object.
  */
 // Using trx as a query builder:
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const insertWorkMetadata = (work: any) => knex.transaction(trx => trx.raw(
   trx('t_circle')
     .insert({
@@ -147,6 +150,7 @@ const insertWorkMetadata = (work: any) => knex.transaction(trx => trx.raw(
  * 更新音声的动态元数据
  * @param {Object} work Work object.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const updateWorkMetadata = (work: any, options: { includeVA?: boolean, includeTags?: boolean, purgeTags?: boolean, refreshAll?: boolean, includeNSFW?: boolean } = {}) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', work.id)
@@ -209,6 +213,7 @@ const updateWorkMetadata = (work: any, options: { includeVA?: boolean, includeTa
   }
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const customWorkMetadata = (workId: any, someMetadata: any) => knex.transaction(async (trx) => {
   // 修改标题
   if (someMetadata.title) {
@@ -289,6 +294,7 @@ const customWorkMetadata = (workId: any, someMetadata: any) => knex.transaction(
 });
 
 // 为新的自定义社团，分配社团id和作品id
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const fillNewCustomMetaInfo = (someMetadata: any) => knex.transaction(async (trx) => {
   // 插入默认自定义社团
   // 检查默认自定义社团是否存在
@@ -332,6 +338,7 @@ const fillNewCustomMetaInfo = (someMetadata: any) => knex.transaction(async (trx
   }
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const updateWorkLyricStatus = (workId: any, new_status: any) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', workId)
@@ -340,6 +347,7 @@ const updateWorkLyricStatus = (workId: any, new_status: any) => knex.transaction
     });
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function updateWorkLocalLyricStatus(isContainLocalLyric: any, currentStatus: any, workId: any) {
   let toStatus = currentStatus;
   if (isContainLocalLyric && !currentStatus.includes("local")) {
@@ -355,6 +363,7 @@ async function updateWorkLocalLyricStatus(isContainLocalLyric: any, currentStatu
   return false;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function updateWorkAILyricStatus(isContainAILyric: any, currentStatus: any, workId: any) {
   let toStatus = currentStatus;
   if (isContainAILyric && !currentStatus.includes("ai")) {
@@ -374,6 +383,7 @@ async function updateWorkAILyricStatus(isContainAILyric: any, currentStatus: any
  * @param {Number} id Work identifier.
  * @param {String} username 'admin' or other usernames for current user
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const getWorkMetadata = async (id: any, username: any) => {
   // TODO: do this all in a single transaction?
   // <= Yes, WTF is this
@@ -411,6 +421,7 @@ const getWorkMetadata = async (id: any, username: any) => {
  * @param {*} tags Array of tag ids to check.
  * @param {*} vas Array of VA ids to check.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const cleanupOrphans = async (trxProvider: any, circle: any, tags: any, vas: any)  => {
   const trx = await trxProvider();
   const getCount = (tableName: string, colName: string, colValue: unknown) => new Promise<number>((resolveCount, rejectCount) => {
@@ -419,8 +430,11 @@ const cleanupOrphans = async (trxProvider: any, circle: any, tags: any, vas: any
       .where(colName, '=', colValue)
       .count()
       .first()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .then((res: any) => res['count(*)'])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .then((count: any) => resolveCount(count))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       .catch((err: any) => rejectCount(err));
   });
 
@@ -433,6 +447,7 @@ const cleanupOrphans = async (trxProvider: any, circle: any, tags: any, vas: any
             .del()
             .where('id', '=', circle)
             .then(() => resolveCircle())
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any
             .catch((err: any) => rejectCircle(err));
         } else {
           resolveCircle();
@@ -472,6 +487,7 @@ const cleanupOrphans = async (trxProvider: any, circle: any, tags: any, vas: any
 /**
  * Delete work related lyrics and the lyric files if exists
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const deleteWorkTranslateTasks = async (work_id: any, trxProvider: any) => {
   const trx = await trxProvider();
   const tasks = await trx('t_translate_task').select('id').where('work_id', '=', work_id);
@@ -490,6 +506,7 @@ const deleteWorkTranslateTasks = async (work_id: any, trxProvider: any) => {
  * Removes a work and then its orphaned circles, tags & VAs from the database.
  * @param {Integer} id Work id.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const removeWork = async (id: any, trxProvider: any) => {
   const trx = await trxProvider();
   // Save circle, tags and VAs to array for later testing
@@ -508,7 +525,9 @@ const removeWork = async (id: any, trxProvider: any) => {
     await cleanupOrphans(
       trxProvider,
       circle.circle_id,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       tags.map((tag: any) => tag.tag_id),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       vas.map((va: any) => va.va_id),
     );
 };
@@ -516,6 +535,7 @@ const removeWork = async (id: any, trxProvider: any) => {
 /**
  * @param {Number} nsfw 0所有年龄分级，1仅全年龄，2仅十八禁
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function nsfwFilter(nsfw: any, knexQuery: any) {
   switch(nsfw) {
     case 1: return knexQuery.where('nsfw', '=', false); // 全年龄
@@ -529,13 +549,17 @@ function nsfwFilter(nsfw: any, knexQuery: any) {
  * lyricFilter should be string of options, like "ai_local", "local", "local_no", "ai_local_no"
  * condition is OR
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lyricFilter(lyricFilter: any, knexQuery: any) {
 
   const raw = lyricFilter
     .trim()
     .split("_")
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .filter((x: any) => x.length > 0)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .filter((x: any) => ["local", "ai", "no"].includes(x))
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .map((x: any) => x === "no"
       ? `lyric_status = ''`
       : `lyric_status LIKE '%${x}%'`)
@@ -594,6 +618,7 @@ const AdvanceSearchCondType = {
   CODE: 5,
 };
 // 高级搜索功能，支持多关键字聚合搜索
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function advanceSearch(conditions: any, username: any) {
   const intersectQueryList = [];
   for (let cond of conditions) {
@@ -723,6 +748,7 @@ const getWorksByKeyWord = (username = 'admin', keyword: string) => {
  * 获取所有社团/标签/声优的元数据列表
  * @param {Starting} field ['circle', 'tag', 'va'] 中的一个
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const getLabels = (field: any) => {
   if (field === 'circle') {
     return knex('t_work')
@@ -743,6 +769,7 @@ const getLabels = (field: any) => {
  * 创建一个新用户
  * @param {Object} user User object.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const createUser = (user: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
@@ -759,6 +786,7 @@ const createUser = (user: any) => knex.transaction(trx => trx('t_user')
  * @param {Object} user User object.
  * @param {String} newPassword new password
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const updateUserPassword = (user: any, newPassword: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
@@ -777,6 +805,7 @@ const updateUserPassword = (user: any, newPassword: any) => knex.transaction(trx
  * 重置用户密码为 "password"
  * @param {Object} user User object.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const resetUserPassword = (user: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
@@ -795,12 +824,15 @@ const resetUserPassword = (user: any) => knex.transaction(trx => trx('t_user')
  * 删除用户
  * @param {Object} user User object.
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const deleteUser = (users: any) => knex.transaction(trx => trx('t_user')
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   .where('name', 'in', users.map((user: any) => user.name))
   .del());
 
 
 // 添加星标或评语或进度
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const updateUserReview = async (username: any, workid: any, rating: any, review_text = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
     //UPSERT
     if (starOnly) {
@@ -816,6 +848,7 @@ const updateUserReview = async (username: any, workid: any, rating: any, review_
 });
 
 // 删除星标、评语及进度
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const deleteUserReview = (username: any, workid: any) => knex.transaction(trx => trx('t_review')
   .where('user_name', '=', username)
   .andWhere('work_id', '=', workid)
@@ -882,11 +915,13 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
   return {works, totalCount};
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const updatePlayHistroy = async (username: any, work_id: any, state: any) => knex.transaction(async(trx) => {
   await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state]);
   await trx.raw('UPDATE t_play_histroy SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [state, username, work_id]);
 });
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function deletePlayHistroy(username: any, work_id: any) {
   await knex('t_play_histroy').select('*').where('work_id', '=', work_id).where('user_name', '=', username).first().del();
 }
@@ -900,6 +935,7 @@ const getMetadata = ({field = 'circle', id}: {field?: "circle" | "tag" | "va", i
     .first();
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const createTranslateTask = async (work_id: any, audio_path: any) => {
   console.log('createTranslateTask', work_id, audio_path);
   
@@ -931,6 +967,7 @@ const createTranslateTask = async (work_id: any, audio_path: any) => {
  * @param {String} file_name Which audio of this work
  * @param {Array} array of constants of AILyricTaskStatus
  */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const getTranslateTasks = (work_id: any, file_name: any, status_arr: any) => {
   let query = knex('t_translate_task')
     .select([
@@ -959,6 +996,7 @@ const getTranslateTasks = (work_id: any, file_name: any, status_arr: any) => {
   return query;
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function markWorkAILyricStatus(work_id: any, username: any, hasLyric: any) {
   const workList = await getWorkMetadata(work_id, username);
   const work = workList[0];
@@ -966,6 +1004,7 @@ async function markWorkAILyricStatus(work_id: any, username: any, hasLyric: any)
   await updateWorkAILyricStatus(hasLyric, work.lyric_status, work.id);
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function getWorkMemo(work_id: any) {
   const work = await knex('t_work')
     .select('id', 'memo')
@@ -975,6 +1014,7 @@ async function getWorkMemo(work_id: any) {
   return ensureIsJsonObject(work.memo);
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function setWorkMemo(work_id: any, memo: any) {
   await knex('t_work')
     .where('id', '=', work_id)
@@ -1000,6 +1040,7 @@ async function uncensorDlsiteTags() {
 }
 
 // count rows
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function countQuery(query: any, column: any) {
   return (await knex.from(query.as("temp")).count(column, {as: "count"}))[0].count;
 }

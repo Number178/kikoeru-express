@@ -1,4 +1,3 @@
-
 exports.up = async function(knex) {
   await knex.schema.alterTable('t_work', function(table) {
     table.timestamps(true, true); // 时间戳created_at, updated_at 默认当前时间
@@ -41,6 +40,8 @@ exports.up = async function(knex) {
 };
 
 exports.down = async function(knex) {
-  table.dropColumn('updated_at'); // drop column
-  table.dropColumn('created_at'); // drop column
+  await knex.schema.alterTable('t_work', function(table) {
+    table.dropColumn('updated_at'); // drop column
+    table.dropColumn('created_at'); // drop column
+  });
 };

@@ -120,11 +120,11 @@ export function deleteOldFiles(folder: string, maxFiles: number): void {
 // 获取音频文件时长
 function getAudioDuration(inputPath: string) {
   return new Promise<number>((resolve, reject) => {
-    ffmpeg.ffprobe(inputPath, (err: any, metadata: any) => {
+    ffmpeg.ffprobe(inputPath, (err: unknown, metadata: unknown) => {
       if (err) {
-        reject(err);
+        reject(err as Error);
       } else {
-        resolve(metadata.format.duration);
+        resolve((metadata as { format: { duration: number } }).format.duration);
       }
     });
   });
@@ -300,7 +300,7 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
 }
 
 // 从数组中均匀采样m个元素
-function uniformSample(arr: Array<number>, m: number) {
+function uniformSample<T>(arr: Array<T>, m: number): Array<T> {
   if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
   const step = (arr.length - 1) / (m - 1); // 计算理论间隔
   return Array.from({ length: m }, (_, i) => {
@@ -314,8 +314,8 @@ function uniformSample(arr: Array<number>, m: number) {
 }
 
 // return [{pts_time: 10.0, Peak_level: -37.3}, ...]
-export async function getAudioPeaks(inputPath: string, frameInterval = 20): Promise<Array<number>> {
-  return new Promise<Array<number>>((resolve, reject) => {
+export async function getAudioPeaks(inputPath: string, frameInterval = 20): Promise<Array<{ ptsTime: number; peakLevel: number }>> {
+  return new Promise<Array<{ ptsTime: number; peakLevel: number }>>((resolve, reject) => {
     const ptsTimeRegex = /frame:\d+\s*pts:\d+\s*pts_time:([\d.]+)/;
     const peakLeveRegex = /lavfi.astats.Overall.Peak_level=([-\d.inf]+)/;
     
@@ -341,7 +341,7 @@ export async function getAudioPeaks(inputPath: string, frameInterval = 20): Prom
       .outputOptions('-f', 'null')
       .output('-');
 
-      const datas: any[] = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
+      const datas: Array<{ ptsTime: number; peakLevel: number | null }> = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
       command.on('stderr', (line: string) => {
         // console.log(line); // 电平统计的这个日志太多了，给他关掉
         if (!line.includes("Parsed_ametadata")) {
