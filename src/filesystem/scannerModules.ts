@@ -4,6 +4,7 @@ import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
 import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
 import { newScrapeWorkMetadataFromDLsite } from '../scraper/dlsite-new';
+import type { DLSiteStaticWorkMetadata, DLSiteDynamicWorkMetadata } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
@@ -20,6 +21,20 @@ const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
 
 const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
 const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
+
+// ===== 类型定义 =====
+
+/** 抓取完成后的作品元数据（static + dynamic 合并） */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type WorkMetadata = Record<string, any>;
+
+/** 封面下载结果 */
+type CoverResult = 'added' | 'skipped' | 'failed';
+
+/** processFolder 处理结果 */
+type ProcessResult = 'added' | 'skipped' | 'failed';
+
+// ====================
 
 const tasks = [];
 const failedTasks = [];
@@ -173,7 +188,7 @@ function uniqueFolderListSeparate(arr: Array<ScanFolder>): { uniqueList: Array<S
   };
 };
 
-async function retryScrapeWorkMetadata(id, tagLanguage) {
+async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise<WorkMetadata | null> {
   const rjcode = idConverter.idNumberToCode(id);
 
   // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
@@ -215,7 +230,7 @@ async function retryScrapeWorkMetadata(id, tagLanguage) {
  * @param {string} tagLanguage 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  * @param {boolean} hasLyric 当前作品是否拥有本地字幕
  */
-async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
+async function getMetadata(id: number, rootFolderName: string, dir: string, tagLanguage: string, hasLyric: boolean): Promise<'added' | 'failed'> {
   const rjcode = idConverter.idNumberToCode(id);
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...');
@@ -248,7 +263,7 @@ async function getMetadata(id, rootFolderName, dir, tagLanguage, hasLyric) {
 // 插入一个自定义作品
 // 如果插入成功，返回插入的meta信息，并且会自动分配一个自定义作品id，在meta.id中存储
 // 如果插入失败，返回null
-async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName, dir, hasLyric) {
+async function insertCustomMetadata(code: string, productAbsoluteFolder: string, rootFolderName: string, dir: string, hasLyric: boolean): Promise<WorkMetadata | null> {
   const initCustomCodeRegex = /CC\d{6,}/g;
   const initMeta = {
     "tags": [],
@@ -311,7 +326,7 @@ async function insertCustomMetadata(code, productAbsoluteFolder, rootFolderName,
  * @param {number} id work id
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImageForTranslated(code, types, skipFailed = false) {
+async function getCoverImageForTranslated(code: string, types: string[], skipFailed = false): Promise<CoverResult> {
   const rjcode = code;
   let coverFromCode = rjcode; // 默认就使用原始的作品id
   let isNoImgMain = false;
@@ -339,7 +354,7 @@ async function getCoverImageForTranslated(code, types, skipFailed = false) {
 }
 
 // 获取作品番号对应的图像下载前缀，RJ、BJ作品的图像下载url有稍许不同
-function buildCoverUrl(code, type, id2Padding) {
+function buildCoverUrl(code: string, type: string, id2Padding: string): string {
   const idType = idConverter.getIdType(code);
   let key1, key2, key3;
   if (idType === "RJ") {
@@ -368,7 +383,7 @@ function buildCoverUrl(code, type, id2Padding) {
  * @param {string} coverFromCode download cover from work id, since some translated work are using non-translated work's cover resource
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImage(coverForCode: string, coverFromCode: string, types: string[]) {
+async function getCoverImage(coverForCode: string, coverFromCode: string, types: string[]): Promise<'added' | 'failed'> {
   const coverFromIdDigit = parseInt(idConverter.getIdDigitFromString(coverFromCode));
   const id2 = (coverFromIdDigit % 1000 === 0) ? coverFromIdDigit : Math.floor(coverFromIdDigit / 1000) * 1000 + 1000;
   const id2Padding = idConverter.formatID(id2); // zero-pad to 6 or 8 digits
@@ -719,7 +734,7 @@ interface UpdateMetadataOption {
  * @param {options = {}} options includeVA, includeTags
  */
 async function updateMetadata(id: number, options: UpdateMetadataOption = {}): Promise<"failed" | "updated"> {
-  let scrapeProcessor = () => {
+  let scrapeProcessor: () => Promise<Record<string, unknown> | undefined> = () => {
     try {
       return scrapeDynamicWorkMetadataFromDLsite(id, dlsiteStaticUrlPrefix, dlsiteStaticUrlPrefix);
     } catch(error) {
