@@ -9,7 +9,7 @@
     "rootDir": "./",
     "removeComments": true,
     "strict": false,
-    "noImplicitAny": false,
+    "noImplicitAny": true,
     "strictNullChecks": false,
     "esModuleInterop": true,
     "skipLibCheck": true,
