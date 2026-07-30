@@ -7,9 +7,9 @@ const issuer = 'http://kikoeru';
 const audience = 'http://kikoeru/api';
 
 
-const signPayload = (payload: object) => jwt.sign(payload, config.jwtsecret, {expiresIn: config.expiresIn});
+const signPayload = (payload: object): string => jwt.sign(payload, config.jwtsecret, {expiresIn: config.expiresIn});
 
-const signToken = (user: { name: string, group: string }) => {
+const signToken = (user: { name: string, group: string }): string => {
   // RFC 7519
   const payload = {
     iss: issuer,
@@ -21,7 +21,7 @@ const signToken = (user: { name: string, group: string }) => {
   return signPayload(payload);
 };
 
-const cmd5 = (str: string) => md5(str + config.md5secret);
+const cmd5 = (str: string): string => md5(str + config.md5secret);
 
 export {
   signToken,

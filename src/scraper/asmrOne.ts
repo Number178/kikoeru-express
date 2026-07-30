@@ -5,7 +5,7 @@ import { idNumberToCode, getIdDigitFromString } from '../filesystem/idConverter'
 
 let asmrOneApiUrl = '';
 
-async function updateAsmrOneApiUrl() {
+async function updateAsmrOneApiUrl(): Promise<void> {
   const url = `https://asmr.one/index.html`;
   try {
     const response = await retryGet(url, {
@@ -23,7 +23,7 @@ async function updateAsmrOneApiUrl() {
   }
 }
 
-async function scrapeWorkMetadataFromAsmrOne(id) {
+async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string, unknown>> {
   if (asmrOneApiUrl === '') await updateAsmrOneApiUrl();
 
   const rjcode = idNumberToCode(id);
@@ -52,4 +52,3 @@ async function scrapeWorkMetadataFromAsmrOne(id) {
 export {
   scrapeWorkMetadataFromAsmrOne,
 };
-

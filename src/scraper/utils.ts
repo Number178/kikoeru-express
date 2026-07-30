@@ -1,7 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 import crypto from "crypto";
 
-export const nameToUUID = (name) => {
+export const nameToUUID = (name: string): string => {
   const namespace =  '699d9c07-b965-4399-bafd-18a3cacf073c';
   return uuidv5(name, namespace);
 };
@@ -10,8 +10,8 @@ export const nameToUUID = (name) => {
  * 判断一个字符串中是否包含字母
  * @param {String} str
  */
-export const hasLetter = (str) => {
-  for (let i in str) {
+export const hasLetter = (str: string): boolean => {
+  for (let i = 0; i < str.length; i++) {
     let asc = str.charCodeAt(i);
     if ((asc >= 65 && asc <= 90 || asc >= 97 && asc <= 122)) {
       return true;
@@ -20,8 +20,13 @@ export const hasLetter = (str) => {
   return false;
 };
 
+interface KeyAndIV {
+  key: Buffer | null;
+  iv: Buffer | null;
+}
+
 // 给定一个base64字符串，从中获取32字节 加密 key，和16字节初始化向量，用来加解密一些特殊数据
-export function getKeyAndIV(base64String) {
+export function getKeyAndIV(base64String: string): KeyAndIV {
   if (!base64String) {
     return {
       key: null,
@@ -56,14 +61,9 @@ const cryptoKeyFlag = "cbhTTWyymp4juQYGI8YzMbtFs54HDEsCcYQ"; // 标记这个对�
 // 25年dlsite的api开始锁区，这个解密算法用于从第三方meta服务器上解密meta信息，
 // 如果对应的json对象上有cryptoKeyFlag，则需要解密，如果没有这个flag，则直接透传，
 // 只有第三方meta服务器会加上这个cryptoKeyFlag。
-// 解密函数
-// keyAndIv: {
-//      key: Buffer(32),
-//      iv: Buffer(16),
-// }
-export function decryptDataIfNeed(encryptedObj, keyAndIv) {
+export function decryptDataIfNeed(encryptedObj: Record<string, unknown>, keyAndIv: KeyAndIV): unknown {
   if (encryptedObj[cryptoKeyFlag] && keyAndIv.key && keyAndIv.iv) { // 有 cryptoKeyFlag 表示这个数据是一个加密数据，需要解密
-    const encryptData = encryptedObj[cryptoKeyFlag];
+    const encryptData = encryptedObj[cryptoKeyFlag] as string;
     const decipher = crypto.createDecipheriv("aes-256-cbc", keyAndIv.key, keyAndIv.iv);
     let decrypted = decipher.update(encryptData, "hex", "utf8");
     decrypted += decipher.final("utf8");
