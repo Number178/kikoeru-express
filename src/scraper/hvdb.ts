@@ -3,14 +3,23 @@ import { retryGet } from './axios'; // 数据请求
 import { nameToUUID, hasLetter } from './utils';
 import { idNumberToCode } from '../filesystem/idConverter';
 
+interface HVDBWorkMetadata {
+  tags: { id: string; name: string }[];
+  vas: { id: string; name: string }[];
+  title: string;
+  circle: { id: string; name: string };
+  nsfw: boolean;
+  id: number;
+}
+
 // 修复之前抓取hvdb数据的bug，之前声优名字只能抓到最后一个单字而不是完整的名字，这里修复
-function scrapeHvdbHtml(data) {
+function scrapeHvdbHtml(data: string): HVDBWorkMetadata {
   // 转换成 jQuery 对象
   const $ = cheerio.load(data);
-  const work = { tags: [], vas: [], title: "", circle: { id: "", name: "" }, nsfw: false, id: 0 };
+  const work: HVDBWorkMetadata = { tags: [], vas: [], title: "", circle: { id: "", name: "" }, nsfw: false, id: 0 };
   work.title = $('input#Name').attr('value');
 
-  function getId(text) {
+  function getId(text: string): string {
     const reMatch = /\/(\d*)$/.exec(text);
     return reMatch ? reMatch[1] : "";
   }
@@ -54,7 +63,7 @@ function scrapeHvdbHtml(data) {
  * Scrapes work metadata from public HVDB page HTML.
  * @param {number} id Work id.
  */
-export const scrapeWorkMetadataFromHVDB = (id: number) => new Promise<ReturnType<typeof scrapeHvdbHtml>>((resolve, reject) => {
+export const scrapeWorkMetadataFromHVDB = (id: number): Promise<HVDBWorkMetadata> => new Promise<HVDBWorkMetadata>((resolve, reject) => {
   const rjcode = idNumberToCode(id);
   const url = `https://hvdb.me/Dashboard/WorkDetails/${rjcode}`;
 
@@ -64,7 +73,7 @@ export const scrapeWorkMetadataFromHVDB = (id: number) => new Promise<ReturnType
       console.log('res HVDB');
       return response.data;
     })
-    .then((data) => { //解析
+    .then((data: string) => { //解析
       const work = scrapeHvdbHtml(data);
       work.id = id;
       if (work.tags.length === 0 && work.vas.length === 0) {

@@ -1,7 +1,7 @@
 ---
 name: kikoeru-express-server-test
-description: "完整的kikoeru-express服务器测试流程: 启动服务器 -> 清空作品库 -> 重新扫描入库 -> 验证主页展示 -> 关闭服务器。包含Chrome MCP网页操作步骤。"
-version: 1.0.0
+description: "完整的kikoeru-express服务器测试流程: 启动 -> 清空DB -> 重扫入库 -> 验证主页(含截图) -> 关闭。Chrome MCP 驱动。"
+version: 1.0.1
 author: Hermes Agent
 created: 2026-07-30
 prerequisites:
@@ -94,7 +94,9 @@ rm -rf ScanTest && mv ScanTest.backup ScanTest
 1. **返回主页**: 点击左侧菜单的"回到主页"链接
 2. **查看作品列表**: 首页应显示新入库的作品
 3. **验证数量**: 检查作品数量是否与预期相符
-4. **截图记录**: 使用MCP工具截取主页截图
+4. **📸 主页截图**: 使用 `mcp__chrome_devtools__take_screenshot` 截取首页截图，并将截图路径通过 `MEDIA:` 格式展示给用户
+
+> ⚠️ **必须执行**：每次重入库测试完成后，都必须截取主页截图展示给用户。截图使用 `mcp__chrome_devtools__take_screenshot` 工具（不传 filePath，让其自动保存），然后在回复中用 `MEDIA:<截图路径>` 内联展示。
 
 ### 步骤6: 关闭服务器
 
@@ -130,7 +132,8 @@ ps aux | grep "node.*dist/src/app.js" | grep -v grep | awk '{print $2}' | xargs 
 2. ✅ 清空扫描成功，新增0个作品
 3. ✅ 重新扫描成功，预期数量的作品入库
 4. ✅ 主页正常展示入库作品
-5. ✅ 服务器正常关闭，资源释放
+5. ✅ 📸 主页截图已通过 MEDIA: 格式展示
+6. ✅ 服务器正常关闭，资源释放
 
 ## 自动化脚本示例
 
@@ -165,4 +168,5 @@ if __name__ == "__main__":
 
 ## 更新记录
 
+- v1.0.1 (2026-07-30): 强化步骤5 — 主页截图改为必须执行，明确使用 MEDIA: 格式内联展示
 - v1.0.0 (2026-07-30): 创建基础测试流程，基于实际执行验证

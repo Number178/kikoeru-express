@@ -7,18 +7,18 @@ import { noop } from 'lodash';
 const tempDir = os.tmpdir();
 
 // 生成一个转码任务的标记字符串，所有
-export function genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate) {
+export function genTranscodeTaskIdentifier(workId: number, hashIndex: number, targetBitRate: number): string {
   return `${workId}_${hashIndex}_${targetBitRate}`;
 }
 
 // 获得转码输出文件路径，m4a
-export function genTranscodeOutputPath(workId, hashIndex, targetBitRate, transcodeOutputDirectory) {
+export function genTranscodeOutputPath(workId: number, hashIndex: number, targetBitRate: number, transcodeOutputDirectory: string): string {
   const transcodeName = `${workId}_${hashIndex}_${targetBitRate}.m4a`; // default to aac
   return path.join(transcodeOutputDirectory, transcodeName);
 }
 
 // 获取临时转码输出文件路径，m4a
-export function genTranscodeTempOutputPath(transcodeTempOutputDirectory) {
+export function genTranscodeTempOutputPath(transcodeTempOutputDirectory: string): string {
   const transcodeTempName = genUniqueRandomName() + '.m4a';
   return path.join(transcodeTempOutputDirectory, transcodeTempName);
 }
@@ -64,7 +64,7 @@ export function convertAudioToM4a(
   }
 
 // 获取文件夹中的文件列表及其最后访问时间
-function getFilesWithAccessTime(folder) {
+function getFilesWithAccessTime(folder: string): { file: string; lastAccessTime: number; isFile: boolean }[] {
   const files = fs.readdirSync(folder);
   return files.map((file) => {
     const filePath = path.join(folder, file);
@@ -78,7 +78,7 @@ function getFilesWithAccessTime(folder) {
 }
 
 // 删除最近未访问的文件
-export function deleteOldFiles(folder, maxFiles) {
+export function deleteOldFiles(folder: string, maxFiles: number): void {
   console.warn(`清理转码缓存, maxFiles = ${maxFiles}, folder = ${folder}`);
   const files = getFilesWithAccessTime(folder);
 
@@ -141,7 +141,7 @@ function generateTempDirPath() {
 }
 
 // 递归删除文件夹
-function deleteDirRecursive(dirPath) {
+function deleteDirRecursive(dirPath: string): void {
   if (fs.existsSync(dirPath)) {
     const files = fs.readdirSync(dirPath);
     files.forEach(file => {
@@ -192,7 +192,7 @@ export async function calculateLUFS(inputPath: string): Promise<number> {
 }
 
 // 优化后的 calculateLUFSSplit 函数
-export async function calculateLUFSSplit(inputPath) {
+export async function calculateLUFSSplit(inputPath: string): Promise<number> {
   // 创建临时文件夹
   const tempDir = generateTempDirPath();
   fs.mkdirSync(tempDir);

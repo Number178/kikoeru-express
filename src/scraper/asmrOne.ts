@@ -13,7 +13,7 @@ async function updateAsmrOneApiUrl(): Promise<void> {
       headers: { "cookie": 'locale=zh-cn' },
     });
 
-    const $ = cheerio.load(response.data);
+    const $ = cheerio.load(response.data as string);
 
     asmrOneApiUrl = $('link[rel="preconnect"][as="fetch"]').attr('href');
 
@@ -37,10 +37,10 @@ async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string,
     headers: { "cookie": 'locale=zh-cn' },
   });
   // const data = JSON.parse(response.data);
-  const data = response.data;
+  const data = response.data as Record<string, unknown>;
 
   // va的UUID可能和asmrOne不同，这里做一次强制转换
-  data.vas.forEach((va) => {
+  (data.vas as Array<{ id: string; name: string }>).forEach((va) => {
     va.id = nameToUUID(va.name);
   });
 

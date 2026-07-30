@@ -65,7 +65,20 @@ axios.interceptors.request.use(function (config) {
 //   });
 // });
 
-export async function retryGet(url, config) {
+export interface RetryConfig {
+  retry?: {
+    limit?: number;
+    retryCount?: number;
+    retryDelay?: number;
+    timeout?: number;
+  };
+  responseType?: 'arraybuffer' | 'json' | 'text' | 'stream' | 'document' | string;
+  headers?: Record<string, string>;
+  cancelToken?: unknown;
+  [key: string]: unknown;
+}
+
+export async function retryGet(url: string, config: RetryConfig): Promise<any> {
   let defaultLimit = GlobalConfig.retry || 5;
   let defaultRetryDelay = GlobalConfig.retryDelay || 2000;
   let defaultTimeout = 10000;
@@ -91,7 +104,7 @@ export async function retryGet(url, config) {
   config.cancelToken = abort.token;
 
   try {
-    const response = await axios.get(url, config);
+    const response = await axios.get(url, config as any);
     clearTimeout(timeoutId);
     return response;
   } catch (error) {
