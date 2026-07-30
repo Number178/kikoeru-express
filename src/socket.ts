@@ -10,7 +10,7 @@ export function initSocket(server: Server) {
   if (config.auth) {
     io.use(jwtAuth.authenticate({
       secret: config.jwtsecret
-    }, (payload, done) => {
+    }, (payload: any, done: any) => {
       const user = {
         name: payload.name,
         group: payload.group
@@ -24,10 +24,10 @@ export function initSocket(server: Server) {
     }));
   }
 
-  let scanner = null;
+  let scanner: any = null;
 
   // 有新的客户端连接时触发
-  io.on('connection', function (socket) {
+  io.on('connection', function (socket: any) {
     // console.log('connection');
     socket.emit('success', {
       message: '成功登录管理后台.',
@@ -51,14 +51,14 @@ export function initSocket(server: Server) {
     socket.on('PERFORM_SCAN', () => {
       if (!scanner) {
         scanner = child_process.fork(path.join(__dirname, './filesystem/scanner.js'), { silent: false }); // 子进程
-        scanner.on('exit', (code) => {
+        scanner.on('exit', (code: number | null) => {
           scanner = null;
           if (code) {
             io.emit('SCAN_ERROR');
           }
         });
         
-        scanner.on('message', (m) => {
+        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
           if (m.event) {
             io.emit(m.event, m.payload);
           }
@@ -69,14 +69,14 @@ export function initSocket(server: Server) {
     socket.on('PERFORM_UPDATE', () => {
       if (!scanner) {
         scanner = child_process.fork(path.join(__dirname, './filesystem/updater.js'), ['--refreshAll'], { silent: false }); // 子进程
-        scanner.on('exit', (code) => {
+        scanner.on('exit', (code: number | null) => {
           scanner = null;
           if (code) {
             io.emit('SCAN_ERROR');
           }
         });
         
-        scanner.on('message', (m) => {
+        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
           if (m.event) {
             io.emit(m.event, m.payload);
           }
@@ -87,14 +87,14 @@ export function initSocket(server: Server) {
     socket.on('PERFORM_LYRIC_SCAN', () => {
       if (!scanner) {
         scanner = child_process.fork(path.join(__dirname, './filesystem/workFileScanner.js'), { silent: false }); // 子进程
-        scanner.on('exit', (code) => {
+        scanner.on('exit', (code: number | null) => {
           scanner = null;
           if (code) {
             io.emit('SCAN_ERROR');
           }
         });
         
-        scanner.on('message', (m) => {
+        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
           if (m.event) {
             io.emit(m.event, m.payload);
           }
@@ -109,7 +109,7 @@ export function initSocket(server: Server) {
     });
 
     // 发生错误时触发
-    socket.on('error', (err) => {
+    socket.on('error', (err: any) => {
       console.error(err);
     });
   });

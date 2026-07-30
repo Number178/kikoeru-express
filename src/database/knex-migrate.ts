@@ -42,7 +42,7 @@ function knexInit(env: string = 'development') {
   return knex(knexConnectConfig);
 }
 
-function umzugKnex(flags: KnexMigrateFlags, connection: Knex): Umzug {
+function umzugKnex(flags: KnexMigrateFlags, connection: Knex): any {
   return new Umzug({
     storage: join(__dirname, 'storage'),
     storageOptions: { connection },
@@ -50,7 +50,7 @@ function umzugKnex(flags: KnexMigrateFlags, connection: Knex): Umzug {
       params: [connection, Promise],
       path: flags.migrations,
       pattern: /^\d+_.+\.js$/,
-      wrap: fn => (knex, Promise) => {
+      wrap: (fn: any) => (knex: any, Promise: any) => {
         if (flags.skip) {
           // Non standard. Mark as executed without actually executing the migration
           return Promise.resolve();
@@ -58,7 +58,7 @@ function umzugKnex(flags: KnexMigrateFlags, connection: Knex): Umzug {
         if (flags.raw) {
           return Promise.resolve(fn(knex, Promise));
         } else {
-          return knex.transaction(tx => Promise.resolve(fn(tx, Promise)));
+          return knex.transaction((tx: any) => Promise.resolve(fn(tx, Promise)));
         }
       }
     },
@@ -66,7 +66,7 @@ function umzugKnex(flags: KnexMigrateFlags, connection: Knex): Umzug {
   });
 }
 
-async function umzugOptions (command: 'up' | 'skipAll', flags: KnexMigrateFlags, umzug: Umzug) {
+async function umzugOptions (command: 'up' | 'skipAll', flags: KnexMigrateFlags, umzug: any) {
   if (isNil(flags.to) && isNil(flags.from) && !isNil(flags.only)) {
     return flags.only;                                                        
   }  
@@ -81,7 +81,7 @@ async function umzugOptions (command: 'up' | 'skipAll', flags: KnexMigrateFlags,
   return opts;
 }
 
-async function applyStepOption (command: 'up' | 'skipAll', umzug: Umzug, opts: { to?: string, from?: string }, steps) {
+async function applyStepOption (command: 'up' | 'skipAll', umzug: any, opts: { to?: string, from?: string }, steps: any) {
   // Default to 1 step if no number is provided
   if (steps === '') {
     steps = 1;
@@ -91,19 +91,19 @@ async function applyStepOption (command: 'up' | 'skipAll', umzug: Umzug, opts: {
   let migrations =
     command === 'up'
       ? await umzug.pending()
-      : await umzug.executed().then(m => m.reverse());
+      : await umzug.executed().then((m: any) => m.reverse());
 
   // Remove migrations prior to the one used in --from
   // If it isn't in the list, the --from option has no effect
   if (opts.from) {
-    const limit = migrations.find(m => m.file.startsWith(opts.to));
+    const limit = migrations.find((m: any) => m.file.startsWith(opts.to));
     migrations = migrations.slice(Math.min(0, migrations.indexOf(limit)));
   }
 
   // Remove migrations after the one used in --to
   // If it isn't in the list, we remove everything, causing a 'migration not pending' notice to show
   if (opts.to) {
-    const limit = migrations.find(m => m.file.startsWith(opts.to));
+    const limit = migrations.find((m: any) => m.file.startsWith(opts.to));
     migrations = migrations.slice(0, migrations.indexOf(limit) + 1);
   }
 
@@ -128,9 +128,9 @@ export async function knexMigrate (command: 'skipAll' | 'up', to: string, progre
   }
 
   const knex = knexInit(flags.env);
-  const umzug: Umzug = umzugKnex(flags, knex);
+  const umzug: any = umzugKnex(flags, knex);
 
-  const genProgressFunc = action => migration => {
+  const genProgressFunc = (action: any) => (migration: any) => {
     progress({
       action,
       migration: join(flags.migrations, migration),

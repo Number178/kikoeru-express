@@ -12,13 +12,13 @@ const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
 
 const pendingFolderChanges = new Map();
 
-function getDepth(rootPath, targetPath) {
+function getDepth(rootPath: string, targetPath: string) {
   const relative = path.relative(rootPath, targetPath);
   if (relative === targetPath) return 0;
   return relative.split(path.sep).length;
 }
 
-function buildIgnorePatterns(maxDepth) {
+function buildIgnorePatterns(maxDepth: number) {
   return [
     '**/node_modules/**',
     '**/.git/**',
@@ -40,11 +40,11 @@ function isWithinDepthLimit(rootPath: string, absolutePath: string, maxDepth: nu
   return depth <= maxDepth;
 }
 
-function isValidFolderEvent(event) {
+function isValidFolderEvent(event: { type: string; path: string }) {
   return event.type === 'create' || event.type === 'update';
 }
 
-async function handleFolderAdd(rootFolderName, code, codeFolderPath, eventType) {
+async function handleFolderAdd(rootFolderName: string, code: string, codeFolderPath: string, eventType: string) {
   console.log(`[FileWatcher][eventType:${eventType}] 处理作品文件夹: ${codeFolderPath}, Code: ${code}`);
 
   const workId = idConverter.codeToIdNumber(code);
@@ -60,7 +60,7 @@ async function handleFolderAdd(rootFolderName, code, codeFolderPath, eventType) 
   }
 }
 
-async function handleExistingWork(rootFolderName, code, codeFolderPath, existingWork) {
+async function handleExistingWork(rootFolderName: string, code: string, codeFolderPath: string, existingWork: { root_folder: string; dir: string }) {
   const existingWorkFolder = getWorkActualPath(existingWork.root_folder, existingWork.dir);
   const workFolderExists = fs.existsSync(existingWorkFolder);
 
@@ -77,7 +77,7 @@ async function handleExistingWork(rootFolderName, code, codeFolderPath, existing
   }
 }
 
-async function handleNewWork(rootFolderName, code, codeFolderPath) {
+async function handleNewWork(rootFolderName: string, code: string, codeFolderPath: string) {
   console.log(`[FileWatcher] 开始处理新作品: ${code}`);
   const folder = {
     absolutePath: getWorkActualPath(rootFolderName, codeFolderPath),
@@ -88,7 +88,7 @@ async function handleNewWork(rootFolderName, code, codeFolderPath) {
   await processFolder(folder);
 }
 
-function collectFolderChange(rootFolderName, relativePath, eventType) {
+function collectFolderChange(rootFolderName: string, relativePath: string, eventType: string) {
   const key = `${rootFolderName}:${relativePath}`;
 
   pendingFolderChanges.set(key, {
@@ -140,7 +140,7 @@ async function flushPendingChanges() {
   }
 }
 
-let debounceTimer = null;
+let debounceTimer: any = null;
 
 function scheduleDebounceFlush() {
   if (debounceTimer) {
@@ -154,7 +154,7 @@ function scheduleDebounceFlush() {
   }, DEBOUNCE_DELAY_MS);
 }
 
-async function processWatcherEvents(rootFolder, events) {
+async function processWatcherEvents(rootFolder: { name: string; path: string }, events: { type: string; path: string }[]) {
   const maxDepth = config.scannerMaxRecursionDepth;
 
   for (const event of events) {
@@ -176,7 +176,7 @@ async function processWatcherEvents(rootFolder, events) {
   scheduleDebounceFlush();
 }
 
-async function watchRootFolder(rootFolder) {
+async function watchRootFolder(rootFolder: { name: string; path: string }) {
   const ignorePatterns = buildIgnorePatterns(config.scannerMaxRecursionDepth);
   console.log(`[FileWatcher] 监听文件夹: ${rootFolder.path} (${rootFolder.name})`);
   console.log(`[FileWatcher] depthIgnorePattern: ${ignorePatterns[ignorePatterns.length - 1]}`);
@@ -221,4 +221,3 @@ export {
   startWatcher,
   stopWatcher
 };
-

@@ -286,7 +286,7 @@ function getDynamicWorkData(
 ): DLSiteDynamicWorkData | undefined {
   const raw = response as unknown as Record<string, unknown>;
   // KikoeruMeta 格式: response.data[code]
-  return raw.data?.[code] as DLSiteDynamicWorkData | undefined
+  return (raw.data as Record<string, unknown>)?.[code] as DLSiteDynamicWorkData | undefined
     // DLsite raw 格式: response[code]
     ?? raw?.[code] as DLSiteDynamicWorkData | undefined;
 }

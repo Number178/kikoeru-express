@@ -268,7 +268,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
-      let lrc = [];
+      let lrc: any[] = [];
       let extension = path.extname(fileName);
       switch(extension) {
         case ".lrc": 
@@ -457,7 +457,7 @@ router.get('/check-lrc/:id/:index',
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
-      let lrc = [];
+      let lrc: any[] = [];
       switch(bestLrcTrack.ext) {
         case ".lrc": 
           lrc = parseLrc(fileContent);
@@ -489,7 +489,7 @@ router.get('/check-lrc/:id/:index',
 // 本文件不负责处理
 // 返回一个可以被发送的本地文件路径
 // 如果readOnly == true，标识仅检查转码文件是否存在，如果存在，返回转码文件的路径，如果不存在，则抛异常
-async function doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, readOnly=false) {
+async function doTranscodeOrReadFromCache(workId: any, hashIndex: any, targetBitRate: any, readOnly=false) {
   const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
   const work = await db.knex('t_work')
@@ -531,7 +531,7 @@ async function doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, read
   transcodeTaskStatus.set(transcodeTaskIdentifier, {
     percent: 0,
   });
-  function onProgress(progressObj) {
+  function onProgress(progressObj: any) {
     // 更新转码状态，状态来自fluent-ffmpeg直接输出的进度信息，包含percent/timemark等内容
     transcodeTaskStatus.set(transcodeTaskIdentifier, progressObj);
   }

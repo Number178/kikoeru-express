@@ -1,6 +1,6 @@
 import { validationResult } from 'express-validator';
 
-export const isValidRequest = (req, res, sendMessage = true) => {
+export const isValidRequest = (req: any, res: any, sendMessage = true) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
     if (sendMessage) {

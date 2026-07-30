@@ -158,7 +158,8 @@ function runServer(app: express.Express) {
 
   if (config.httpsEnabled && httpsSuccess) {
     httpsServer.on('listening', () => {
-      console.log('Express server started on port %s at %s', httpsServer.address().port, httpsServer.address().address);
+      const addr = httpsServer.address() as import('net').AddressInfo;
+      console.log('Express server started on port %s at %s', addr.port, addr.address);
     });
   };
 }

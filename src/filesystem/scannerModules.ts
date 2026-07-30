@@ -36,13 +36,13 @@ type ProcessResult = 'added' | 'skipped' | 'failed';
 
 // ====================
 
-const tasks = [];
-const failedTasks = [];
-const mainLogs = [];
-const results = [];
+const tasks: any[] = [];
+const failedTasks: any[] = [];
+const mainLogs: any[] = [];
+const results: any[] = [];
 
 const LOG = {
-  finish(message) {
+  finish(message: any) {
     console.log(` * ${message}`);
     process.send?.({
       event: 'SCAN_FINISHED',
@@ -50,30 +50,30 @@ const LOG = {
     }); 
   },
   main: {
-    __internal__(level, message) {
-      console[level]("main log", message);
+    __internal__(level: string, message: string) {
+      (console as any)[level]("main log", message);
 
       mainLogs.push({level, message });
       process.send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
     },
-    log(msg) { // default log at level info
+    log(msg: any) { // default log at level info
       this.__internal__("info", msg);
     },
-    debug(msg) {
+    debug(msg: any) {
       this.__internal__("debug", msg);
     },
-    info(msg) {
+    info(msg: any) {
       this.__internal__("info", msg);
     },
-    error(msg) {
+    error(msg: any) {
       this.__internal__("error", msg);
     },
-    warn(msg) {
+    warn(msg: any) {
       this.__internal__("warn", msg);
     }
   },
   result: {
-    add(rjcode, result, count) {
+    add(rjcode: any, result: any, count: any) {
       results.push({
         rjcode,
         result,
@@ -87,7 +87,7 @@ const LOG = {
   },
   task: {
     // 添加作品专门的log记录
-    add(taskId) { // taskId == rjcode, e.g. "443322" or "01134321"
+    add(taskId: string) { // taskId == rjcode, e.g. "443322" or "01134321"
       console.log(`LOG.task.add '${taskId}'`);
       console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
       tasks.push({
@@ -98,7 +98,7 @@ const LOG = {
     },
 
     // 移除作品的专属log，如果该作品的对应任务失败，则发送相应的失败消息
-    remove(taskId, result) {
+    remove(taskId: string, result: string) {
       console.log(`LOG.task.remove '${taskId}'`);
       const index = tasks.findIndex(task => task.rjcode === taskId);
       if (index == -1) {
@@ -116,9 +116,9 @@ const LOG = {
         process.send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
       }
     },
-    __internal_task__(taskId, level, msg) {
+    __internal_task__(taskId: string, level: string, msg: string) {
       console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
-      console[level](`task[${taskId}] log`, msg);
+      (console as any)[level](`task[${taskId}] log`, msg);
 
       const task = tasks.find(task => task.rjcode === taskId);
       if (task) {
@@ -126,19 +126,19 @@ const LOG = {
         process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
       }
     },
-    log(taskId, msg) { // default log at level info
+    log(taskId: any, msg: any) { // default log at level info
       this.__internal_task__(taskId, "info", msg);
     },
-    debug(taskId, msg) {
+    debug(taskId: any, msg: any) {
       this.__internal_task__(taskId, "debug", msg);
     },
-    info(taskId, msg) {
+    info(taskId: any, msg: any) {
       this.__internal_task__(taskId, "info", msg);
     },
-    error(taskId, msg) {
+    error(taskId: any, msg: any) {
       this.__internal_task__(taskId, "error", msg);
     },
-    warn(taskId, msg) {
+    warn(taskId: any, msg: any) {
       this.__internal_task__(taskId, "warn", msg);
     }
 
@@ -168,8 +168,8 @@ process.on('message', (m: { emit: string, exit?: boolean }) => {
  * @param {Array} arr 
  */
 function uniqueFolderListSeparate(arr: Array<ScanFolder>): { uniqueList: Array<ScanFolder>, duplicateSet: Record<string, Array<ScanFolder>> } {
-  const uniqueList = [];
-  const duplicateSet = {};
+  const uniqueList: Array<ScanFolder> = [];
+  const duplicateSet: Record<string, Array<ScanFolder>> = {};
 
   for (let i=0; i<arr.length; i++) {
     for (let j=i+1; j<arr.length; j++) {
@@ -265,11 +265,11 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, tagL
 // 如果插入失败，返回null
 async function insertCustomMetadata(code: string, productAbsoluteFolder: string, rootFolderName: string, dir: string, hasLyric: boolean): Promise<WorkMetadata | null> {
   const initCustomCodeRegex = /CC\d{6,}/g;
-  const initMeta = {
-    "tags": [],
+  const initMeta: Record<string, any> = {
+    "tags": [] as any[],
     "vas": [
       defaultNVA,
-    ],
+    ] as any[],
     "title": path.basename(dir).replace(initCustomCodeRegex, ""), // 用文件夹名作为初始名字
     "circle": {
         "id": 0,
@@ -284,12 +284,12 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
     "dl_count": 0,
     "rate_average_2dp": 0,
     "rate_count": 0,
-    "rate_count_detail": [],
+    "rate_count_detail": [] as any[],
     "review_count": 0,
     "price": 100,
     "original_work_id": 0,
-    "translation_lang": null,
-    "rank": [],
+    "translation_lang": null as any,
+    "rank": [] as any[],
     code: "",
   };
   await db.fillNewCustomMetaInfo(initMeta);
@@ -460,7 +460,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
   } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
     // 已经成功写入元数据
     // 检查音声封面图片是否缺失
-    const lostCoverTypes = [];
+    const lostCoverTypes: any[] = [];
     coverTypes.forEach(type => {
       const coverPath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
       if (!fs.existsSync(coverPath)) {
@@ -776,16 +776,16 @@ async function updateMetadata(id: number, options: UpdateMetadataOption = {}): P
   }
 };
 
-async function updateMetadataLimited(id, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
+async function updateMetadataLimited(id: any, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
   return limitP.call(updateMetadata, id, options);
 }
-async function updateVoiceActorLimited(id): ReturnType<typeof updateMetadata> {
+async function updateVoiceActorLimited(id: any): ReturnType<typeof updateMetadata> {
   return limitP.call(updateMetadata, id, { includeVA: true });
 }
  
 async function performUpdate(options: UpdateMetadataOption) {
   const baseQuery = db.knex('t_work').select('id');
-  const processor = (id) => updateMetadataLimited(id, options);
+  const processor = (id: any) => updateMetadataLimited(id, options);
 
   const counts = await refreshWorks(baseQuery, 'id', processor);
 
@@ -797,8 +797,8 @@ async function performUpdate(options: UpdateMetadataOption) {
 
 async function fixVoiceActorBug() {
   const baseQuery = db.knex('r_va_work').select('va_id', 'work_id');
-  const filter = (query) => query.where('va_id', nameToUUID('かの仔')).orWhere('va_id', nameToUUID('こっこ'));
-  const processor = (id) => updateVoiceActorLimited(id);
+  const filter = (query: any) => query.where('va_id', nameToUUID('かの仔')).orWhere('va_id', nameToUUID('こっこ'));
+  const processor = (id: any) => updateVoiceActorLimited(id);
   return await refreshWorks(filter(baseQuery), 'work_id', processor);
 };
 
@@ -811,7 +811,7 @@ async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, proc
     failed: 0,
   }; 
 
-  await Promise.all(works.map(async (work) => {
+  await Promise.all(works.map(async (work: any) => {
     const workid = work[idColumnName];
     const rjcode = idConverter.idNumberToCode(workid);
     
@@ -830,7 +830,7 @@ async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, proc
 
 // 扫描一个作品的文件夹中的文件信息
 // 例如音频时长、是否包含歌词文件等
-async function scanWorkFile(work, index, total) {
+async function scanWorkFile(work: any, index: any, total: any) {
   const rjcode = idConverter.idNumberToCode(work.id);
 
   LOG.main.info(`扫描进度：${index+1}/${total}`);
@@ -864,7 +864,7 @@ async function scanWorkFile(work, index, total) {
     return "failed";
   }
 }
-async function scanWorkFileLimited(work, index, total): ReturnType<typeof scanWorkFile> {
+async function scanWorkFileLimited(work: any, index: any, total: any): ReturnType<typeof scanWorkFile> {
   return limitP.call(scanWorkFile, work, index, total);
 }
 async function performWorkFileScan() {

@@ -29,7 +29,7 @@ export class PersistentCache<T> {
     this.load();
   }
 
-  ensureCacheDirectory() {
+  ensureCacheDirectory(): void {
     const dir = path.dirname(this.cacheFile);
     try {
       fs.mkdirSync(dir, { recursive: true });
@@ -38,7 +38,7 @@ export class PersistentCache<T> {
     }
   }
 
-  load() {
+  load(): void {
     try {
       const data = fs.readFileSync(this.cacheFile, 'utf8');
       const cachedEntries = JSON.parse(data) as Record<string, T>;
@@ -64,7 +64,7 @@ export class PersistentCache<T> {
     }
   }
 
-  set(key, obj: T) {
+  set(key: string, obj: T): void {
     if (typeof key !== 'string') {
       throw new Error('Key must be a string');
     }
@@ -88,15 +88,15 @@ export class PersistentCache<T> {
     this.schedulePersist();
   }
 
-  get(key) {
+  get(key: string): T | undefined {
     return this.cache.get(key);
   }
 
-  has(key) {
+  has(key: string): boolean {
     return this.cache.has(key);
   }
 
-  delete(key) {
+  delete(key: string): boolean {
     const deleted = this.cache.delete(key);
     if (deleted) {
       this.schedulePersist();
@@ -104,12 +104,12 @@ export class PersistentCache<T> {
     return deleted;
   }
 
-  clear() {
+  clear(): void {
     this.cache.clear();
     return this.persist();
   }
 
-  schedulePersist() {
+  schedulePersist(): void {
     const now = Date.now();
     const timeSinceLastPersist = now - this.lastPersistTime;
     
@@ -131,10 +131,10 @@ export class PersistentCache<T> {
     }, delay);
   }
 
-  persist() {
+  persist(): void {
     try {
       // 转换为普通对象以便JSON序列化
-      const cacheObject = {};
+      const cacheObject: Record<string, T> = {};
       for (const [key, obj] of this.cache) {
         cacheObject[key] = obj;
       }
@@ -151,7 +151,7 @@ export class PersistentCache<T> {
     }
   }
 
-  size() {
+  size(): number {
     return this.cache.size;
   }
 }

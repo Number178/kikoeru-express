@@ -23,7 +23,7 @@ import { AnyFunction } from '../utils/types';
 import child_process from 'child_process';
 const execFile = util.promisify(child_process.execFile);
 
-async function recursiveReaddirWithFilter(dir): Promise<string[]> {
+async function recursiveReaddirWithFilter(dir: string): Promise<string[]> {
   const files = await recursiveReaddir(dir);
   if (!config.excludeFolderGlobs) {
     return files;
@@ -36,7 +36,7 @@ async function recursiveReaddirWithFilter(dir): Promise<string[]> {
   return filteredFiles;
 }
 
-async function getAudioFileDuration(filePath) {
+async function getAudioFileDuration(filePath: string) {
   try {
     // 默认环境中已经安装了ffprobe命令
     const { stdout } = await execFile('ffprobe', [
@@ -55,11 +55,11 @@ async function getAudioFileDuration(filePath) {
   }
   return NaN;
 }
-const getAudioFileDurationLimited = (filePath) => limitP.call(getAudioFileDuration, filePath);
+const getAudioFileDurationLimited = (filePath: string) => limitP.call(getAudioFileDuration, filePath);
 
 // 是否包含字幕
 // @param {String} dir Work directory (absolute).
-async function isContainLyric(dir) {
+async function isContainLyric(dir: string) {
   console.log("isContainLyric check dir: ", dir);
   const files = await recursiveReaddirWithFilter(dir);
   const lyricFiles = files.filter((file) => {
@@ -84,12 +84,12 @@ async function isContainLyric(dir) {
 //      'relative/directory/to/audio2.wav': 34.23, // seconds
 //    }
 //  }
-async function scrapeWorkMemo(dir, oldMemo) {
+async function scrapeWorkMemo(dir: string, oldMemo: Record<string, any>) {
   const files = await recursiveReaddirWithFilter(dir);
   // Filter out any files not matching these extensions
-  const oldMemoMtime = oldMemo.mtime || {};
-  const oldMemoDuration = oldMemo.duration || {};
-  const memo = { duration: {}, isContainLyric: false, mtime: {} };
+  const oldMemoMtime: Record<string, number> = oldMemo.mtime || {};
+  const oldMemoDuration: Record<string, number> = oldMemo.duration || {};
+  const memo: { duration: Record<string, number>; isContainLyric: boolean; mtime: Record<string, number> } = { duration: {}, isContainLyric: false, mtime: {} };
   await Promise.all(files
     .filter((file) => {
       const ext = path.extname(file).toLowerCase();
@@ -175,7 +175,7 @@ const getTrackList = async function (id: number, dir: string, readMemo: { durati
         ext: file.ext,
         fullPath: file.fullPath, // 给后面获取音频时长提供文件的全路径
         shortFilePath: file.shortFilePath,
-        duration: undefined,
+        duration: undefined as number | undefined,
       }),
     );
 
@@ -201,7 +201,7 @@ const getTrackList = async function (id: number, dir: string, readMemo: { durati
 };
 
 // 切分文件夹路径，"a/b/c\d\f" => ["a", "b", "c", "d", "f"]
-function splitPathFolders(path) {
+function splitPathFolders(path: string) {
   return path ? path.split(/\/|\\/) : [];
 }
 
@@ -210,14 +210,14 @@ function splitPathFolders(path) {
  * @param {Array} tracks 
  * @param {String} workTitle 
  */
-const toTree = (tracks, workTitle, workDir, rootFolder) => {
-  const tree = [];
+const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: string; ext: string; duration?: number }>, workTitle: string, workDir: string, rootFolder: { name: string; path: string }) => {
+  const tree: any[] = [];
 
   // 插入文件夹
-  tracks.forEach(track => {
+  tracks.forEach((track: any) => {
     let fatherFolder = tree;
     const folderList = splitPathFolders(track.subtitle);
-    folderList.forEach(folderName => {
+    folderList.forEach((folderName: any) => {
       const index = fatherFolder.findIndex(item => item.type === 'folder' && item.title === folderName);
       if (index === -1) {
         fatherFolder.push({
@@ -231,10 +231,10 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
   });
 
   // 插入文件
-  tracks.forEach(track => {
+  tracks.forEach((track: any) => {
     let fatherFolder = tree;
     const folderList = splitPathFolders(track.subtitle);
-    folderList.forEach(folderName => {
+    folderList.forEach((folderName: any) => {
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
     });
 
@@ -309,8 +309,8 @@ const toTree = (tracks, workTitle, workDir, rootFolder) => {
 };
 
 // 将全角数字转换为半角数字
-function fullWidthToHalfWidth(str) {
-  return str.replace(/[\uFF10-\uFF19]/g, (char) =>
+function fullWidthToHalfWidth(str: string) {
+  return str.replace(/[\uFF10-\uFF19]/g, (char: string) =>
       String.fromCharCode(char.charCodeAt(0) - 0xfee0)
   );
 }
@@ -320,11 +320,11 @@ function fullWidthToHalfWidth(str) {
 // 解决类似 audio_1、audio_2、audio_11 的自然排序问题，
 //   默认排序成：audio_1、audio_11、audio_2
 //   使其变成：audio_1、audio_2、audio_11
-function naturalSortTree(tree) {
-  const folders = tree.filter(item => item.type === 'folder');
-  const files = tree.filter(item => item.type !== 'folder');
+function naturalSortTree(tree: Array<{ type: string; title: string; children?: Array<unknown> }>) {
+  const folders = tree.filter((item: any) => item.type === 'folder');
+  const files = tree.filter((item: any) => item.type !== 'folder');
 
-  function naturalSortItem(itemA, itemB) {
+  function naturalSortItem(itemA: { title: string }, itemB: { title: string }) {
     return naturalCompare(fullWidthToHalfWidth(itemA.title), fullWidthToHalfWidth(itemB.title));
   }
 
@@ -332,7 +332,7 @@ function naturalSortTree(tree) {
   files.sort(naturalSortItem);
 
   // 递归处理自文件夹
-  folders.forEach(item => naturalSortTree(item.children));
+  folders.forEach((item: any) => naturalSortTree(item.children));
 
   tree.splice(0, tree.length, ...folders, ...files);
 }
@@ -342,7 +342,7 @@ function naturalSortTree(tree) {
 // importantOption: 'off', 'time:mp3,wav,mp4', 'count:mp3,wav,mp4,flac'
 // memo: { duration: {"path/a.mp3": 34, "path_another/b.mp3": 10.3 }} // seconds of each path file
 // return pathArr
-function getMaxAudioFileFolderForExtensions(tree, importantOption) {
+function getMaxAudioFileFolderForExtensions(tree: any[], importantOption: string) {
 
   if (importantOption == 'off') {
     // option is off, just return empty
@@ -368,7 +368,7 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption) {
     console.error("重要文件夹配置正则匹配创建失败，", importantOption, e);
     return [];
   }
-  const keyMetric = (fileItem) => { // 计算文件权重
+  const keyMetric = (fileItem: { subtitle: string | null; title: string; duration?: number }) => { // 计算文件权重
     // 路径匹配时，保证被测试路径统一用 /
     if (fileRegex.test(path.join(fileItem.subtitle || "", fileItem.title).replaceAll('\\', '/'))) {
       if (mode == 'count') return 1;
@@ -387,16 +387,16 @@ function getMaxAudioFileFolderForExtensions(tree, importantOption) {
 // 找到以一个extension结尾的文件数量最多的文件夹，返回path路径，如果没有对应文件，则返回null
 // keyMetric，传入文件的路径，包含上层文件夹，到作品根目录
 // return newMaxPathArr, count
-function getMaxAudioFileFolder(tree, keyMetric): [string[], number] {
-  let returnPathArr = [];
+function getMaxAudioFileFolder(tree: any[], keyMetric: (item: any) => number): [string[], number] {
+  let returnPathArr: string[] = [];
 
   let localMetric = 0;
-  for (const item of tree.filter(item => item.type != 'folder')) {
+  for (const item of tree.filter((item: any) => item.type != 'folder')) {
     localMetric += keyMetric(item);
   }
 
   let maxCount = localMetric;
-  for (const subFolderTree of tree.filter((item) => item.type == 'folder')) {
+  for (const subFolderTree of tree.filter((item: any) => item.type == 'folder')) {
     if (!subFolderTree.children) break;
     const [subTreePathArr, subCount] = getMaxAudioFileFolder(subFolderTree.children, keyMetric);
     if (subCount > maxCount) {
@@ -410,9 +410,9 @@ function getMaxAudioFileFolder(tree, keyMetric): [string[], number] {
 // 给toTree返回的数据，设置关键文件夹路径标识，
 // 如果是关键文件夹，就加上important key = true，
 // 用于快速展示音频数量最多的文件夹属性。
-function assignImportantPathFlag(tree, importantPathArr) {
+function assignImportantPathFlag(tree: any[], importantPathArr: string[]) {
   if (importantPathArr.length <= 0) return;
-  for (const subTree of tree.filter(item => item.type == 'folder')) {
+  for (const subTree of tree.filter((item: any) => item.type == 'folder')) {
     if (subTree.title == importantPathArr[0]) {
       subTree.important = true;
       assignImportantPathFlag(subTree.children, importantPathArr.slice(1));
@@ -422,7 +422,7 @@ function assignImportantPathFlag(tree, importantPathArr) {
 
 // 修复rawCode，正确番号应该是8或6位，有的时候番号出现7位，尝试修复这些位数不对的番号
 const fixRegex = /^([a-zA-Z]{2})(\d*)$/;
-function tryNormalizeCode(rawCode) {
+function tryNormalizeCode(rawCode: string) {
   const result = fixRegex.exec(rawCode);
   if (!result) throw new Error(`${rawCode} is not a valide code for dlsite`);
 
@@ -445,15 +445,15 @@ function tryNormalizeCode(rawCode) {
  * @param {Object} rootFolder 根文件夹对象 { name: '别名', path: '绝对路径' }
  */
 const codeRegex = /((RJ|BJ|VJ|CC)\d+)/i;
-function isWorkFolderName(folderName) {
+function isWorkFolderName(folderName: string) {
   return codeRegex.test(folderName);
 }
-function matchWorkCode(folderName) {
+function matchWorkCode(folderName: string) {
   const match = folderName.match(codeRegex);
   return match ? match[1].toUpperCase() : null;
 }
 // 结合 isWorkFolderName和matchWorkCode对一个连续的路径进行匹配，返回第一个匹配到的RJ号或CC号
-function tryMatchWorkCodeFromTopPath(relativePath) {
+function tryMatchWorkCodeFromTopPath(relativePath: string) {
   const parts = relativePath.split(path.sep);
   for (const part of parts) {
     if (isWorkFolderName(part)) {
@@ -467,7 +467,7 @@ function tryMatchWorkCodeFromTopPath(relativePath) {
 }
 
 // 根据 root_folder name 获取作品的绝对路径
-function getWorkActualPath(rootFolderName, relativePath) {
+function getWorkActualPath(rootFolderName: string, relativePath: string) {
   const rootFolder = config.rootFolders.find(rf => rf.name === rootFolderName);
   if (!rootFolder) {
     throw new Error(`找不到对应的 rootFolder: ${rootFolderName}`);
@@ -488,7 +488,7 @@ interface MiniConsole {
   warn: AnyFunction;
   error: AnyFunction;
 }
-async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
+async function* getFolderList(rootFolder: any, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
   // 浅层遍历
   const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
 
@@ -529,7 +529,7 @@ async function* getFolderList(rootFolder, current = '', depth = 0, logger: MiniC
  * Deletes a work's cover image from disk.
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  */
-function deleteCoverImageFromDisk(rjcode) {
+function deleteCoverImageFromDisk(rjcode: string) {
   const types = ['main', 'sam', '240x240', '360x360'];
   types.forEach(type => {
     fs.unlinkSync(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`));
@@ -542,7 +542,7 @@ function deleteCoverImageFromDisk(rjcode) {
  * @param {String} rjcode Work RJ code (only the 6 digits, zero-padded).
  * @param {String} types img type: ('main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360').
  */
-const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise<void>((resolve, reject) => {
+const saveCoverImageToDisk = (buffer: Buffer, rjcode: string, type: string) => new Promise<void>((resolve, reject) => {
   // TODO: don't assume image is a jpg?
   try {
     // 确保目录存在
@@ -564,7 +564,7 @@ const saveCoverImageToDisk = (buffer, rjcode, type) => new Promise<void>((resolv
 });
 
 // workDir the directory to be fixed
-async function fixGBKShiftJISEncodingBug(workDir) {
+async function fixGBKShiftJISEncodingBug(workDir: string) {
   // console.log("fix gbk shift-jis encoding bug dir: ", workDir)
   const subItems = await fsPromises.readdir(workDir);
   for (let item of subItems) {
@@ -583,7 +583,7 @@ async function fixGBKShiftJISEncodingBug(workDir) {
 }
 
 
-function editDistance(s1, s2) {
+function editDistance(s1: string, s2: string) {
   s1 = s1.toLowerCase();
   s2 = s2.toLowerCase();
 
@@ -611,7 +611,7 @@ function editDistance(s1, s2) {
 }
 
 // return [similarity in 0.0~1.0, editDistance]
-function similarity(s1, s2): [number, number] {
+function similarity(s1: string, s2: string): [number, number] {
   let longer = s1;
   let shorter = s2;
   if (s1.length < s2.length) {
@@ -624,10 +624,10 @@ function similarity(s1, s2): [number, number] {
   }
 
   const ed = editDistance(longer, shorter);
-  return [(longerLength - ed) / parseFloat(longerLength), ed];
+  return [(longerLength - ed) / parseFloat(String(longerLength)), ed];
 }
 
-function bidirectionSimilarity(s1, s2) {
+function bidirectionSimilarity(s1: string, s2: string) {
   let longer = s1;
   let shorter = s2;
   if (s1.length < s2.length) {
@@ -656,7 +656,7 @@ function bidirectionSimilarity(s1, s2) {
 // audioName: 无扩展明的音频文件名
 // lyricName: 无扩展明的歌词文件名
 // return -1 表示肯定不匹配
-function audioLyricMatchLevel(audioName, lyricName) {
+function audioLyricMatchLevel(audioName: string, lyricName: string) {
   if (audioName === lyricName) return 0; // 完全相等
   else if (audioName.includes(lyricName)) return 1;
 
@@ -690,7 +690,7 @@ function audioLyricMatchLevel(audioName, lyricName) {
 // 数据库中的json数据，在sqlite、mysql中处理不一致，
 // sqlite返回的是json字符串，mysql返回结果则是parse号的js object，
 // 这里统一处理，如果是字符串，则parse成object，否则直接返回
-function ensureIsJsonObject(stringOrObject) {
+function ensureIsJsonObject(stringOrObject: any): Record<string, any> {
   const t = typeof(stringOrObject);
   if (t === "string") {
     return JSON.parse(stringOrObject);
@@ -702,7 +702,7 @@ function ensureIsJsonObject(stringOrObject) {
   return stringOrObject;
 }
 
-function formatSeconds(seconds, showMillis = false) {
+function formatSeconds(seconds: number, showMillis = false) {
   const hours = Math.floor(seconds / 3600);
   const h = `${hours}`;
   const m = `${Math.floor(seconds / 60) % 60}`.padStart(2, "0");
@@ -718,7 +718,7 @@ function formatSeconds(seconds, showMillis = false) {
 
 // type: 'main', 'sam', '240x240', '360x360'
 // currentUsing: 用以区分原始图像和现在正在使用的图像，用户自定义封面图像后，可以通过currentUsing=false来获取原本的封面图像，方便恢复
-function getCoverPath(workId, type, currentUsing=true) {
+function getCoverPath(workId: number | string, type: string, currentUsing=true) {
   const rjcode = idNumberToCode(workId);
   const usingTag = currentUsing ? "" : "_origin";
   return path.join(config.coverFolderDir, `${rjcode}_img_${type}${usingTag}.jpg`);
@@ -727,7 +727,7 @@ function getCoverPath(workId, type, currentUsing=true) {
 // return false if mkdir failed
 // if already exists, just return true
 // if mkdir success, return true
-function ensureDir(dirPath) {
+function ensureDir(dirPath: string) {
   if (!fs.existsSync(dirPath)) {
     try {
       fs.mkdirSync(dirPath, { recursive: true });
@@ -743,7 +743,7 @@ function genUniqueRandomName() {
   return `${crypto.randomBytes(6).toString('hex')}_${Date.now()}`;
 }
 
-function parseSafeInt(strOrAnyThing, defaultValue=0) {
+function parseSafeInt(strOrAnyThing: string, defaultValue=0) {
   if (typeof(strOrAnyThing) !== 'string') {
     return defaultValue;
   }
@@ -756,7 +756,7 @@ function parseSafeInt(strOrAnyThing, defaultValue=0) {
 }
 
 // async sleep ms
-async function asleep(ms) {
+async function asleep(ms: number) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
@@ -768,7 +768,7 @@ async function asleep(ms) {
  * @param {number} decimals - 小数点后位数，默认2位
  * @returns {string} 格式化后的字符串
  */
-function formatBytes(bytes, decimals = 0) {
+function formatBytes(bytes: number, decimals = 0) {
   if (bytes === 0) return '0 Bytes';
   
   const k = 1024;

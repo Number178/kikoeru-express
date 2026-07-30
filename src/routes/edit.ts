@@ -13,7 +13,7 @@ const upload = multer({ dest: os.tmpdir() });
 
 router.post('/work/:id',
   param('id').isInt(),
-  async function (req, res) {
+  async function (req: express.Request, res: express.Response) {
     if (!isValidRequest(req, res)) return;
 
     const work_id = parseInt(req.params.id);
@@ -33,7 +33,7 @@ router.post('/work/:id',
 router.post('/img/:id',
   param('id').isInt(),
   upload.single('file'),
-  async (req: express.Request & { file?: multer.MulterFile }, res) => {
+  async (req: express.Request & { file?: Express.Multer.File }, res) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
     const imgFile = req.file;
@@ -63,7 +63,7 @@ router.post('/img/:id',
 router.post('/recover/img/:id',
   param('id').isInt(),
   upload.single('file'),
-  async (req, res) => {
+  async (req: express.Request, res: express.Response) => {
     if(!isValidRequest(req, res)) return;
     const work_id = req.params.id;
     const coverType = req.body.type;

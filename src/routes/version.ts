@@ -9,15 +9,15 @@ import compareVersions from 'compare-versions';
 // Last connection time to GitHub
 // Not specific to a user
 // Prevent API throttling
-let lastGitHubCheck = null;
-let lastGitHubResponse = {
+let lastGitHubCheck: number | null = null;
+let lastGitHubResponse: { latest_stable: string | null; latest_release: string | null; update_available: boolean | null } = {
   latest_stable: null,
   latest_release: null,
   update_available: null
 };
 
  
-router.get('/', (req, res) => {
+router.get('/', (req: express.Request, res: express.Response) => {
   const lockReason = '新版解决了旧版扫描时将かの仔和こっこ识别为同一个人的问题，建议进行扫描以自动修复这一问题';
 
   const throttledResponse = {
@@ -81,7 +81,7 @@ router.get('/', (req, res) => {
       }
     }))
     .catch(function () {
-      res.send({throttledResponse});
+      res.send(throttledResponse);
       // next(error);
     });
 });

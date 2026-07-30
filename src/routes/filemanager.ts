@@ -9,7 +9,7 @@ import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, ensureIsJsonObject } from '../filesystem/utils';
 
 // 获取作品的绝对路径
-async function getWorkPath(workId) {
+async function getWorkPath(workId: any) {
   const work = await db.knex('t_work')
     .select('root_folder', 'dir')
     .where('id', '=', workId)
@@ -32,7 +32,7 @@ async function getWorkPath(workId) {
 }
 
 // 验证路径是否在作品目录内（防止目录遍历攻击）
-function isPathWithinWork(workPath, targetPath) {
+function isPathWithinWork(workPath: string, targetPath: string) {
   const resolvedWorkPath = path.resolve(workPath);
   const resolvedTargetPath = path.resolve(targetPath);
   return resolvedTargetPath.startsWith(resolvedWorkPath + path.sep) ||
@@ -40,14 +40,14 @@ function isPathWithinWork(workPath, targetPath) {
 }
 
 // 安全地解析相对路径
-function safeJoin(basePath, relativePath) {
+function safeJoin(basePath: string, relativePath: string) {
   // 移除开头的 ./ 或 ../
   const normalized = path.normalize(relativePath).replace(/^(\.\.(\/|\\|$))+/, '');
   return path.join(basePath, normalized);
 }
 
 // 刷新作品memo（在文件操作后调用）
-async function refreshWorkMemo(workId, workPath, work) {
+async function refreshWorkMemo(workId: any, workPath: string, work: any) {
   try {
     const memo = await scrapeWorkMemo(workPath, ensureIsJsonObject(work.memo || {}));
     await db.setWorkMemo(workId, memo);

@@ -4,20 +4,20 @@ import { ensureIsJsonObject } from '../../filesystem/utils';
 // 数据库查询的 va/tag/related_work数据，并没有使用数据库sql的json_object聚合函数聚合id和name，
 // 因为sql的json_object效率太差，因此将这部分实现放到js代码中实现，
 // sql数据库只需要聚合成json_array即可（这个的执行速度很快）。
-function joinNameAndId(names, ids) {
+function joinNameAndId(names: any, ids: any) {
   if (names === null || ids === null) return [];
 
   const nameArr = ensureIsJsonObject(names);
   const idArr = ensureIsJsonObject(ids);
-  return idArr.map((id, index) => ({
+  return idArr.map((id: any, index: number) => ({
     id,
     name: nameArr[index],
   }));
 }
 
 // Normalize API endpoints
-export default function normalize(works, options: { dateOnly?: boolean } = {}) {
-  return works.map(record => {
+export default function normalize(works: any[], options: { dateOnly?: boolean } = {}) {
+  return works.map((record: any) => {
     record.nsfw = Boolean(record.nsfw);
     record.circle = ensureIsJsonObject(record.circleObj);
     record.rate_count_detail = JSON.parse(record.rate_count_detail);
@@ -53,4 +53,3 @@ export default function normalize(works, options: { dateOnly?: boolean } = {}) {
     return record;
   });
 }
-

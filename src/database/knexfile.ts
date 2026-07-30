@@ -70,11 +70,11 @@ export const knexConnections: Record<string, KnexConnectionConfig> = {
     pool: {
       afterCreate: (conn, done) => {
         if (sqlite_type === 'sqlite3') {
-          conn.run('PRAGMA foreign_keys = ON;', function (err) {
+          conn.run('PRAGMA foreign_keys = ON;', function (err: any) {
             if (err) {
               done(err, conn);
             } else {
-              conn.run(`PRAGMA busy_timeout = ${config.dbBusyTimeout};`, function (err) {
+              conn.run(`PRAGMA busy_timeout = ${config.dbBusyTimeout};`, function (err: any) {
                 done(err, conn);
               });
             }

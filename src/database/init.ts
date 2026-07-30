@@ -11,7 +11,7 @@ import { createSchema } from './schema';
 // return false if mkdir failed
 // if already exists, just return true
 // if mkdir success, return true
-function ensureDir(dirPath) {
+function ensureDir(dirPath: any) {
   if (!fs.existsSync(dirPath)) {
     try {
       fs.mkdirSync(dirPath, { recursive: true });

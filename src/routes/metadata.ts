@@ -179,7 +179,7 @@ router.get('/:field(circle|tag|va)s/:id',
             'tag': `标签${req.params.id}不存在`,
             'va': `声优${req.params.id}不存在`
           };
-          res.status(404).send({error: errorMessage[req.params.field]});
+          res.status(404).send({error: errorMessage[req.params.field as 'circle' | 'tag' | 'va']});
         }
       })
       .catch(err => next(err));
@@ -407,7 +407,7 @@ router.delete('/work/:id',
 
       // 删除封面图片
       try {
-        deleteCoverImageFromDisk(work_id);
+        deleteCoverImageFromDisk(String(work_id));
       } catch (e) {
         console.warn(`删除封面失败: ${(e as any).message}`);
       }

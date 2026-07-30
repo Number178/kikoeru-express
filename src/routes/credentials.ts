@@ -21,7 +21,7 @@ router.post('/user', [
       }
       return true;
     })
-], (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+], (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   // Finds the validation errors in this request and wraps them in an object with handy functions
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -61,7 +61,7 @@ router.put('/user', [
   check('newPassword')
     .isLength({ min: 5 })
     .withMessage('密码长度至少为 5')
-], (req, res, next) => {
+], (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   // Finds the validation errors in this request and wraps them in an object with handy functions
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
@@ -89,11 +89,11 @@ router.put('/user', [
 });
 
 // 删除用户 (仅 admin 账号拥有权限)
-router.delete('/user', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+router.delete('/user', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   const users = req.body.users;
 
   if (!config.auth || req.user.name === 'admin') {
-    if (!users.find(user => user.name === 'admin')) {
+    if (!users.find((user: any) => user.name === 'admin')) {
       db.deleteUser(users)
         .then(() => {
           res.send({ message: '删除成功.' });  
@@ -110,7 +110,7 @@ router.delete('/user', (req: express.Request & { user?: { name: string, group: s
 });
 
 // 获取所有用户
-router.get('/users', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+router.get('/users', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
     db.knex('t_user')
     .select('name', 'group')

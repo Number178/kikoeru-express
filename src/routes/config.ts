@@ -3,7 +3,7 @@ import express from 'express';
 const router = express.Router();
 import { config, setNewConfigValue, getSharedConfig } from '../config';
 
-const filterConfig = (_config, option = 'read') => {
+const filterConfig = (_config: any, option = 'read') => {
   const currentConfig = config;
   const configClone = _.cloneDeep(_config);
   delete configClone.md5secret;
@@ -18,7 +18,7 @@ const filterConfig = (_config, option = 'read') => {
 };
 
 // 修改配置文件
-router.put('/admin', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+router.put('/admin', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
     try {
       // Note: setNewConfigValue uses Object.assign to merge new configs
@@ -33,7 +33,7 @@ router.put('/admin', (req: express.Request & { user?: { name: string, group: str
 });
 
 // 获取配置文件
-router.get('/admin', (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+router.get('/admin', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
     try {
       res.send({ config: filterConfig(config, 'read') });
@@ -45,7 +45,7 @@ router.get('/admin', (req: express.Request & { user?: { name: string, group: str
   }
 });
 
-router.get('/shared', (req, res, next) => {
+router.get('/shared', (req: express.Request, res: express.Response, next: express.NextFunction) => {
   try {
     res.send({ sharedConfig: getSharedConfig() });
   } catch(err) {

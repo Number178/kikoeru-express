@@ -15,10 +15,10 @@ import knexMaker from 'knex';
 const environment = process.env.KNEX_ENV || process.env.NODE_ENV || 'development';
 const knex = knexMaker(knexConnections[environment]);
 
-function mysqlCheckTableExists(connection, tableName) {
+function mysqlCheckTableExists(connection: any, tableName: any) {
   return new Promise((resolve, reject) => {
     const query = `show tables like ?`;
-    connection.query(query, [tableName], (err, results) => {
+    connection.query(query, [tableName], (err: any, results: any) => {
       if (err) {
         console.error('Error executing query:', err);
         reject(err);
@@ -77,7 +77,7 @@ async function fixDatabase(){
  * @param {Object} work Work object.
  */
 // Using trx as a query builder:
-const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
+const insertWorkMetadata = (work: any) => knex.transaction(trx => trx.raw(
   trx('t_circle')
     .insert({
       id: work.circle.id,
@@ -147,7 +147,7 @@ const insertWorkMetadata = work => knex.transaction(trx => trx.raw(
  * 更新音声的动态元数据
  * @param {Object} work Work object.
  */
-const updateWorkMetadata = (work, options: { includeVA?: boolean, includeTags?: boolean, purgeTags?: boolean, refreshAll?: boolean, includeNSFW?: boolean } = {}) => knex.transaction(async (trx) => {
+const updateWorkMetadata = (work: any, options: { includeVA?: boolean, includeTags?: boolean, purgeTags?: boolean, refreshAll?: boolean, includeNSFW?: boolean } = {}) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', work.id)
     .update({
@@ -209,7 +209,7 @@ const updateWorkMetadata = (work, options: { includeVA?: boolean, includeTags?: 
   }
 });
 
-const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx) => {
+const customWorkMetadata = (workId: any, someMetadata: any) => knex.transaction(async (trx) => {
   // 修改标题
   if (someMetadata.title) {
     await trx('t_work').where('id', '=', workId).update({title: someMetadata.title});
@@ -289,7 +289,7 @@ const customWorkMetadata = (workId, someMetadata) => knex.transaction(async (trx
 });
 
 // 为新的自定义社团，分配社团id和作品id
-const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => {
+const fillNewCustomMetaInfo = (someMetadata: any) => knex.transaction(async (trx) => {
   // 插入默认自定义社团
   // 检查默认自定义社团是否存在
   const existingRow = await trx('t_circle').where("name", "=", someMetadata.circle.name).first();
@@ -332,7 +332,7 @@ const fillNewCustomMetaInfo = (someMetadata) => knex.transaction(async (trx) => 
   }
 });
 
-const updateWorkLyricStatus = (workId, new_status) => knex.transaction(async (trx) => {
+const updateWorkLyricStatus = (workId: any, new_status: any) => knex.transaction(async (trx) => {
   await trx('t_work')
     .where('id', '=', workId)
     .update({
@@ -340,7 +340,7 @@ const updateWorkLyricStatus = (workId, new_status) => knex.transaction(async (tr
     });
 });
 
-async function updateWorkLocalLyricStatus(isContainLocalLyric, currentStatus, workId) {
+async function updateWorkLocalLyricStatus(isContainLocalLyric: any, currentStatus: any, workId: any) {
   let toStatus = currentStatus;
   if (isContainLocalLyric && !currentStatus.includes("local")) {
     toStatus = currentStatus.includes("ai") ? "ai_local" : "local";
@@ -355,7 +355,7 @@ async function updateWorkLocalLyricStatus(isContainLocalLyric, currentStatus, wo
   return false;
 }
 
-async function updateWorkAILyricStatus(isContainAILyric, currentStatus, workId) {
+async function updateWorkAILyricStatus(isContainAILyric: any, currentStatus: any, workId: any) {
   let toStatus = currentStatus;
   if (isContainAILyric && !currentStatus.includes("ai")) {
     toStatus = currentStatus.includes("local") ? "ai_local" : "ai";
@@ -374,7 +374,7 @@ async function updateWorkAILyricStatus(isContainAILyric, currentStatus, workId) 
  * @param {Number} id Work identifier.
  * @param {String} username 'admin' or other usernames for current user
  */
-const getWorkMetadata = async (id, username) => {
+const getWorkMetadata = async (id: any, username: any) => {
   // TODO: do this all in a single transaction?
   // <= Yes, WTF is this
   // I think we are done.
@@ -411,7 +411,7 @@ const getWorkMetadata = async (id, username) => {
  * @param {*} tags Array of tag ids to check.
  * @param {*} vas Array of VA ids to check.
  */
-const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
+const cleanupOrphans = async (trxProvider: any, circle: any, tags: any, vas: any)  => {
   const trx = await trxProvider();
   const getCount = (tableName: string, colName: string, colValue: unknown) => new Promise<number>((resolveCount, rejectCount) => {
     trx(tableName)
@@ -419,9 +419,9 @@ const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
       .where(colName, '=', colValue)
       .count()
       .first()
-      .then(res => res['count(*)'])
-      .then(count => resolveCount(count))
-      .catch(err => rejectCount(err));
+      .then((res: any) => res['count(*)'])
+      .then((count: any) => resolveCount(count))
+      .catch((err: any) => rejectCount(err));
   });
 
   const promises = [];
@@ -433,7 +433,7 @@ const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
             .del()
             .where('id', '=', circle)
             .then(() => resolveCircle())
-            .catch(err => rejectCircle(err));
+            .catch((err: any) => rejectCircle(err));
         } else {
           resolveCircle();
         }
@@ -472,7 +472,7 @@ const cleanupOrphans = async (trxProvider, circle, tags, vas)  => {
 /**
  * Delete work related lyrics and the lyric files if exists
  */
-const deleteWorkTranslateTasks = async (work_id, trxProvider) => {
+const deleteWorkTranslateTasks = async (work_id: any, trxProvider: any) => {
   const trx = await trxProvider();
   const tasks = await trx('t_translate_task').select('id').where('work_id', '=', work_id);
 
@@ -490,7 +490,7 @@ const deleteWorkTranslateTasks = async (work_id, trxProvider) => {
  * Removes a work and then its orphaned circles, tags & VAs from the database.
  * @param {Integer} id Work id.
  */
-const removeWork = async (id, trxProvider) => {
+const removeWork = async (id: any, trxProvider: any) => {
   const trx = await trxProvider();
   // Save circle, tags and VAs to array for later testing
     const circle = await trx('t_work').select('circle_id').where('id', '=', id).first();
@@ -508,15 +508,15 @@ const removeWork = async (id, trxProvider) => {
     await cleanupOrphans(
       trxProvider,
       circle.circle_id,
-      tags.map(tag => tag.tag_id),
-      vas.map(va => va.va_id),
+      tags.map((tag: any) => tag.tag_id),
+      vas.map((va: any) => va.va_id),
     );
 };
 
 /**
  * @param {Number} nsfw 0所有年龄分级，1仅全年龄，2仅十八禁
  */
-function nsfwFilter(nsfw, knexQuery) {
+function nsfwFilter(nsfw: any, knexQuery: any) {
   switch(nsfw) {
     case 1: return knexQuery.where('nsfw', '=', false); // 全年龄
     case 2: return knexQuery.where('nsfw', '=', true); // 仅R18
@@ -529,14 +529,14 @@ function nsfwFilter(nsfw, knexQuery) {
  * lyricFilter should be string of options, like "ai_local", "local", "local_no", "ai_local_no"
  * condition is OR
  */
-function lyricFilter(lyricFilter, knexQuery) {
+function lyricFilter(lyricFilter: any, knexQuery: any) {
 
   const raw = lyricFilter
     .trim()
     .split("_")
-    .filter(x => x.length > 0)
-    .filter(x => ["local", "ai", "no"].includes(x))
-    .map(x => x === "no"
+    .filter((x: any) => x.length > 0)
+    .filter((x: any) => ["local", "ai", "no"].includes(x))
+    .map((x: any) => x === "no"
       ? `lyric_status = ''`
       : `lyric_status LIKE '%${x}%'`)
     .join(" OR ");
@@ -594,7 +594,7 @@ const AdvanceSearchCondType = {
   CODE: 5,
 };
 // 高级搜索功能，支持多关键字聚合搜索
-function advanceSearch(conditions, username) {
+function advanceSearch(conditions: any, username: any) {
   const intersectQueryList = [];
   for (let cond of conditions) {
     const data = cond.d;
@@ -723,7 +723,7 @@ const getWorksByKeyWord = (username = 'admin', keyword: string) => {
  * 获取所有社团/标签/声优的元数据列表
  * @param {Starting} field ['circle', 'tag', 'va'] 中的一个
  */
-const getLabels = (field) => {
+const getLabels = (field: any) => {
   if (field === 'circle') {
     return knex('t_work')
       .join(`t_${field}`, `${field}_id`, '=', `t_${field}.id`)
@@ -743,7 +743,7 @@ const getLabels = (field) => {
  * 创建一个新用户
  * @param {Object} user User object.
  */
-const createUser = user => knex.transaction(trx => trx('t_user')
+const createUser = (user: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
   .then((res) => {
@@ -759,7 +759,7 @@ const createUser = user => knex.transaction(trx => trx('t_user')
  * @param {Object} user User object.
  * @param {String} newPassword new password
  */
-const updateUserPassword = (user, newPassword) => knex.transaction(trx => trx('t_user')
+const updateUserPassword = (user: any, newPassword: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
   .then((res) => {
@@ -777,7 +777,7 @@ const updateUserPassword = (user, newPassword) => knex.transaction(trx => trx('t
  * 重置用户密码为 "password"
  * @param {Object} user User object.
  */
-const resetUserPassword = (user) => knex.transaction(trx => trx('t_user')
+const resetUserPassword = (user: any) => knex.transaction(trx => trx('t_user')
   .where('name', '=', user.name)
   .first()
   .then((res) => {
@@ -795,13 +795,13 @@ const resetUserPassword = (user) => knex.transaction(trx => trx('t_user')
  * 删除用户
  * @param {Object} user User object.
  */
-const deleteUser = users => knex.transaction(trx => trx('t_user')
-  .where('name', 'in', users.map(user => user.name))
+const deleteUser = (users: any) => knex.transaction(trx => trx('t_user')
+  .where('name', 'in', users.map((user: any) => user.name))
   .del());
 
 
 // 添加星标或评语或进度
-const updateUserReview = async (username, workid, rating, review_text = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
+const updateUserReview = async (username: any, workid: any, rating: any, review_text = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
     //UPSERT
     if (starOnly) {
       await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workid]);
@@ -816,7 +816,7 @@ const updateUserReview = async (username, workid, rating, review_text = '', prog
 });
 
 // 删除星标、评语及进度
-const deleteUserReview = (username, workid) => knex.transaction(trx => trx('t_review')
+const deleteUserReview = (username: any, workid: any) => knex.transaction(trx => trx('t_review')
   .where('user_name', '=', username)
   .andWhere('work_id', '=', workid)
   .del());
@@ -882,12 +882,12 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
   return {works, totalCount};
 };
 
-const updatePlayHistroy = async (username, work_id, state) => knex.transaction(async(trx) => {
+const updatePlayHistroy = async (username: any, work_id: any, state: any) => knex.transaction(async(trx) => {
   await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state]);
   await trx.raw('UPDATE t_play_histroy SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [state, username, work_id]);
 });
 
-async function deletePlayHistroy(username, work_id) {
+async function deletePlayHistroy(username: any, work_id: any) {
   await knex('t_play_histroy').select('*').where('work_id', '=', work_id).where('user_name', '=', username).first().del();
 }
 
@@ -900,7 +900,7 @@ const getMetadata = ({field = 'circle', id}: {field?: "circle" | "tag" | "va", i
     .first();
 };
 
-const createTranslateTask = async (work_id, audio_path) => {
+const createTranslateTask = async (work_id: any, audio_path: any) => {
   console.log('createTranslateTask', work_id, audio_path);
   
   let query = () => knex('t_translate_task')
@@ -931,7 +931,7 @@ const createTranslateTask = async (work_id, audio_path) => {
  * @param {String} file_name Which audio of this work
  * @param {Array} array of constants of AILyricTaskStatus
  */
-const getTranslateTasks = (work_id, file_name, status_arr) => {
+const getTranslateTasks = (work_id: any, file_name: any, status_arr: any) => {
   let query = knex('t_translate_task')
     .select([
       't_translate_task.id',
@@ -959,14 +959,14 @@ const getTranslateTasks = (work_id, file_name, status_arr) => {
   return query;
 };
 
-async function markWorkAILyricStatus(work_id, username, hasLyric) {
+async function markWorkAILyricStatus(work_id: any, username: any, hasLyric: any) {
   const workList = await getWorkMetadata(work_id, username);
   const work = workList[0];
 
   await updateWorkAILyricStatus(hasLyric, work.lyric_status, work.id);
 }
 
-async function getWorkMemo(work_id) {
+async function getWorkMemo(work_id: any) {
   const work = await knex('t_work')
     .select('id', 'memo')
     .where('id', '=', work_id)
@@ -975,7 +975,7 @@ async function getWorkMemo(work_id) {
   return ensureIsJsonObject(work.memo);
 }
 
-async function setWorkMemo(work_id, memo) {
+async function setWorkMemo(work_id: any, memo: any) {
   await knex('t_work')
     .where('id', '=', work_id)
     .update({
@@ -987,7 +987,7 @@ async function setWorkMemo(work_id, memo) {
 async function uncensorDlsiteTags() {
   const language = config.tagLanguage;
   for (let tagId in dlsite_tag_uncensored_lut) {
-    const uncensorTagName = dlsite_tag_uncensored_lut[tagId][language].name;
+    const uncensorTagName = dlsite_tag_uncensored_lut[tagId as keyof typeof dlsite_tag_uncensored_lut][language as keyof typeof dlsite_tag_uncensored_lut[keyof typeof dlsite_tag_uncensored_lut]].name;
     if (!uncensorTagName) {
       console.warn(`uncensor tag id[${tagId}], get name failed: ${uncensorTagName}, skip it`);
       continue;
@@ -1000,7 +1000,7 @@ async function uncensorDlsiteTags() {
 }
 
 // count rows
-async function countQuery(query, column) {
+async function countQuery(query: any, column: any) {
   return (await knex.from(query.as("temp")).count(column, {as: "count"}))[0].count;
 }
 

@@ -10,9 +10,9 @@
  */
 export const ID_TYPE_LIST: string[] = ["RJ", "BJ", "VJ", "CC"];
 // usage ID_TYPE_NUMBER.RJ == 1
-export const ID_TYPE_TO_NUMBER: Record<string, number> = ID_TYPE_LIST.reduce(
+export const ID_TYPE_TO_NUMBER: Record<string, number> = ID_TYPE_LIST.reduce<Record<string, number>>(
   (d, e) => (d[e] = ID_TYPE_LIST.indexOf(e), d),
-  {}
+  {} as Record<string, number>
 );
 export const idSplitter: number = 1e12;
 
@@ -85,9 +85,9 @@ export function getIDTypeString(idNumberOrCode: number | string): string {
 
 export const CIRCLE_ID_TYPE_LIST: string[] = ["RG", "BG", "VG"];
 // usage ID_TYPE_NUMBER.RJ == 1
-export const CIRCLE_ID_TYPE_TO_NUMBER: Record<string, number> = CIRCLE_ID_TYPE_LIST.reduce(
+export const CIRCLE_ID_TYPE_TO_NUMBER: Record<string, number> = CIRCLE_ID_TYPE_LIST.reduce<Record<string, number>>(
   (d, e) => (d[e] = CIRCLE_ID_TYPE_LIST.indexOf(e), d),
-  {}
+  {} as Record<string, number>
 );
 export const circleIdSplitter: number = 1000 * 1000 * 1000;
 // RG01105 =>       1105

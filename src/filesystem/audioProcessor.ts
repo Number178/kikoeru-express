@@ -48,14 +48,14 @@ export function convertAudioToM4a(
           console.log('transcode finished');
           resolve();
         })
-        .on('progress', (progress) => {
+        .on('progress', (progress: ProgressCallbackParam) => {
           console.log(` transcoding progress: ${JSON.stringify(progress)}`);
           if (onProgress) {
             // progress like {"frames":null,"currentFps":null,"currentKbps":0,"targetSize":0,"timemark":"00:02:11.58","percent":60.87035700630925}
             onProgress(progress);
           }
         })
-        .on('error', (err) => {
+        .on('error', (err: Error) => {
           console.error(`转换失败: ${err.message}`);
           reject(err);
         })
@@ -120,7 +120,7 @@ export function deleteOldFiles(folder: string, maxFiles: number): void {
 // 获取音频文件时长
 function getAudioDuration(inputPath: string) {
   return new Promise<number>((resolve, reject) => {
-    ffmpeg.ffprobe(inputPath, (err, metadata) => {
+    ffmpeg.ffprobe(inputPath, (err: any, metadata: any) => {
       if (err) {
         reject(err);
       } else {
@@ -167,7 +167,7 @@ export async function calculateLUFS(inputPath: string): Promise<number> {
 
     // 捕获FFmpeg输出
     let stderr = '';
-    command.on('stderr', (line) => {
+    command.on('stderr', (line: string) => {
       console.log(line);
       stderr += line;
     });
@@ -246,10 +246,10 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
           // 提取音频片段
           await new Promise<void>((resolve, reject) => {
             ffmpeg(inputPath)
-              .inputOptions('-ss', actualStart.toString())
-              .inputOptions('-t', (actualEnd - actualStart).toString())
+              .inputOptions(['-ss', actualStart.toString()])
+              .inputOptions(['-t', (actualEnd - actualStart).toString()])
               .output(tempFile)
-              .on('end', resolve)
+              .on('end', () => resolve())
               .on('error', reject)
               .run();
           });
@@ -272,10 +272,10 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
       await new Promise<void>((resolve, reject) => {
         ffmpeg()
           .input(fileListPath)
-          .inputOptions('-f', 'concat')
-          .inputOptions('-safe', '0')
+          .inputOptions(['-f', 'concat'])
+          .inputOptions(['-safe', '0'])
           .output(concatenatedFile)
-          .on('end', resolve)
+          .on('end', () => resolve())
           .on('error', reject)
           .run();
       });
@@ -341,8 +341,8 @@ export async function getAudioPeaks(inputPath: string, frameInterval = 20): Prom
       .outputOptions('-f', 'null')
       .output('-');
 
-      const datas = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
-      command.on('stderr', (line) => {
+      const datas: any[] = []; // [{pts_time: 10.0, Peak_level: -37.3}, ...]
+      command.on('stderr', (line: string) => {
         // console.log(line); // 电平统计的这个日志太多了，给他关掉
         if (!line.includes("Parsed_ametadata")) {
           return;

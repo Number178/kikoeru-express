@@ -14,13 +14,13 @@ import filemanager from './filemanager';
 import metadata from './metadata';
 
 // Health check endpoint
-router.get('/health', (req, res) => {
+router.get('/health', (req: express.Request, res: express.Response) => {
   res.send('OK');
 });
 
 // Eliminate error message from old PWA
 // Will be deleted in the future
-router.get('/me', (req, res) => {
+router.get('/me', (req: express.Request, res: express.Response) => {
   res.redirect('/api/auth/me');
 });
 

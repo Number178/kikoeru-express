@@ -13,7 +13,7 @@ const axios = originAxios.create();
 // });
 
 // 代理设置
-const TUNNEL_OPTIONS = {
+const TUNNEL_OPTIONS: { proxy: { host: string | undefined; port: number } } = {
   proxy: {
     host: undefined,
     port: GlobalConfig.httpProxyPort

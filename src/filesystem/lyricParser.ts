@@ -1,4 +1,4 @@
-function parseLrc(textContent, isRemoveBlankLine = true) {
+function parseLrc(textContent: string, isRemoveBlankLine = true) {
   const timeFieldExp = /^\[((\d+):)?(\d+):(\d+)\.(\d+)\]/;
   // x = /^\[((\d*):)?(\d+):(\d{2})\.(\d{2})\]/.exec("[23:33.43]")
   // (6) ['[23:33.43]', undefined, undefined, '23', '33', '43', index: 0, input: '[23:33.43]', groups: undefined]
@@ -8,8 +8,8 @@ function parseLrc(textContent, isRemoveBlankLine = true) {
   // console.log("parseLrc content = \n", textContent)
   const lines = textContent
     .split(/\r\n|\n|\r/)
-    .map(line => line.trim())
-    .map(line => {
+    .map((line: string) => line.trim())
+    .map((line: string) => {
       let timeMatch = timeFieldExp.exec(line);
       if (!timeMatch) return null;
 
@@ -26,10 +26,10 @@ function parseLrc(textContent, isRemoveBlankLine = true) {
       return {
         time: hour * 60 * 60 * 1000 + minute * 60 * 1000 + seconds * 1000 + hundredSeconds * 10,
         text,
-        extLrc: [],
+        extLrc: [] as any[],
       };
     })
-    .filter(line => line !== null);
+    .filter((line): line is Exclude<typeof line, null> => line !== null);
 
   lines.sort((a, b) => {
     return a.time - b.time;
@@ -37,8 +37,8 @@ function parseLrc(textContent, isRemoveBlankLine = true) {
   return lines;
 }
 
-function parseSrtOrVtt(text) {
-  let lines = text.split("\n").map(l => l.trim());
+function parseSrtOrVtt(text: string) {
+  let lines = text.split("\n").map((l: string) => l.trim());
   let isVtt = lines[0] == 'WEBVTT';
   if (isVtt) { // 去掉vtt格式顶部的WEBVTT标记
     lines = lines.slice(1);
@@ -46,9 +46,9 @@ function parseSrtOrVtt(text) {
 
   const timeParseRe = /((\d*):)?(\d*):(\d*)(\.|,)(\d*)\s*-->\s*((\d*):)?(\d*):(\d*)(\.|,)(\d*)/;
   const numberRe = /^\d*$/;
-  const chunks = [[]];
+  const chunks: string[][] = [[]];
   // 按照空行分隔区块
-  lines.forEach((line) => {
+  lines.forEach((line: string) => {
     if (line !== "") {
       chunks[chunks.length - 1].push(line);
     } else {
@@ -74,7 +74,7 @@ function parseSrtOrVtt(text) {
         time,
         timeEnd,
         text,
-        extLrc: [],
+        extLrc: [] as any[],
       };
     })
     .filter(c => c !== null);

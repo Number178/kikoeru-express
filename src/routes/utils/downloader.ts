@@ -52,7 +52,7 @@ class ResilientDownloader extends EventEmitter {
    * @param {string} outputPath 最终输出路径
    * @param {string} tempFileName 临时文件名（可选）
    */
-  async download(url, outputPath, tempFileName = null) {
+  async download(url: string, outputPath: string, tempFileName: string | null = null) {
     const tempFile = tempFileName || this._generateTempName(url);
     const tempFilePath = path.join(this.tempDir, tempFile);
     
@@ -103,7 +103,7 @@ class ResilientDownloader extends EventEmitter {
   /**
    * 带断点续传的下载实现
    */
-  async _downloadWithResume(url, tempFilePath) {
+  async _downloadWithResume(url: any, tempFilePath: any) {
     // 获取已下载的字节数
     const existingSize = this._getExistingSize(tempFilePath);
     let startByte = existingSize;
@@ -133,7 +133,7 @@ class ResilientDownloader extends EventEmitter {
     let totalSize: number;
 
     try {
-      const headers = {};
+      const headers: Record<string, string> = {};
       if (supportsRange && startByte > 0) {
         headers['Range'] = `bytes=${startByte}-`;
       }
@@ -167,7 +167,7 @@ class ResilientDownloader extends EventEmitter {
       return new Promise<void>((resolve, reject) => {
         let lastProgressUpdate = Date.now();
         
-        response.data.on('data', (chunk) => {
+        response.data.on('data', (chunk: any) => {
           downloadedBytes += chunk.length;
 
           if (this.taskInfo.stop) {
@@ -204,7 +204,7 @@ class ResilientDownloader extends EventEmitter {
           reject(new Error(`文件写入失败: ${err.message}`));
         });
 
-        response.data.on('error', (err) => {
+        response.data.on('error', (err: any) => {
           console.error('数据流错误:', err);
           reject(new Error(`下载流错误: ${err.message}`));
         });
@@ -222,7 +222,7 @@ class ResilientDownloader extends EventEmitter {
   /**
    * 获取已存在的文件大小
    */
-  _getExistingSize(filePath) {
+  _getExistingSize(filePath: string) {
     try {
       if (fs.existsSync(filePath)) {
         const stats = fs.statSync(filePath);
@@ -237,7 +237,7 @@ class ResilientDownloader extends EventEmitter {
   /**
    * 生成临时文件名
    */
-  _generateTempName(url) {
+  _generateTempName(url: string) {
     const timestamp = Date.now();
     const urlHash = Buffer.from(url).toString('base64').replace(/[^a-zA-Z0-9]/g, '').substring(0, 10);
     return `download_${urlHash}_${timestamp}.tmp`;
@@ -246,14 +246,14 @@ class ResilientDownloader extends EventEmitter {
   /**
    * 等待函数
    */
-  _wait(ms) {
+  _wait(ms: number) {
     return new Promise(resolve => setTimeout(resolve, ms));
   }
 
   /**
    * 格式化字节显示
    */
-  _formatBytes(bytes) {
+  _formatBytes(bytes: number) {
     if (bytes === 0) return '0 Bytes';
     const k = 1024;
     const sizes = ['Bytes', 'KB', 'MB', 'GB'];
