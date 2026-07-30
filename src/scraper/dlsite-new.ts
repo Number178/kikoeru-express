@@ -21,6 +21,8 @@ import { config } from '../config';
 import type {
   DLSiteStaticResponse,
   DLSiteDynamicResponse,
+  DLSiteStaticWorkData,
+  DLSiteDynamicWorkData,
   DLSiteRateCountDetail,
   DLSiteRankItem,
 } from './dlsite-interface';
@@ -94,11 +96,13 @@ function getDefaultDynamicUrlTemplates(): string[] {
  * @param code      作品番号 (如 "RJ128949")
  * @param urlTemplates  URL 模板列表，使用 {code} 占位
  * @param requestConfig  额外 axios 配置（headers 等）
+ * @param skipEmptyCheck  dynamic API 返回 []/{} 属于正常（无数据），不应跳 URL；static 才需要
  */
 async function fetchWithMultiUrlRetry<T>(
   code: string,
   urlTemplates: string[],
   requestConfig?: Record<string, unknown>,
+  skipEmptyCheck?: boolean,
 ): Promise<T> {
   if (urlTemplates.length === 0) {
     throw new Error(`[${code}] 未提供任何 URL 模板`);
@@ -114,9 +118,23 @@ async function fetchWithMultiUrlRetry<T>(
         retry: {},
         ...(requestConfig || {}),
       });
-      const data = decryptDataIfNeed(response.data, globalKeyAndIv);
+      const data = decryptDataIfNeed(response.data, globalKeyAndIv) as T;
+
+      // dynamic API 返回 [] / {} 属于正常（无数据由调用方 parent 回退处理），static 才跳
+      if (!skipEmptyCheck) {
+        if (data === null || data === undefined) {
+          throw new Error(`响应内容为空 (null/undefined)`);
+        }
+        if (Array.isArray(data) && (data as unknown[]).length === 0) {
+          throw new Error(`响应内容为空数组 []`);
+        }
+        if (typeof data === 'object' && !Array.isArray(data) && Object.keys(data as object).length === 0) {
+          throw new Error(`响应内容为空对象 {}`);
+        }
+      }
+
       console.log(`[${code}] URL 请求成功: ${url}`);
-      return data as T;
+      return data;
     } catch (error: unknown) {
       const err = error as { response?: { status?: number }; message?: string };
       const msg = err.response?.status
@@ -176,7 +194,7 @@ export async function newDLSiteDynamic(
     ...getDefaultDynamicUrlTemplates(),
     ...(extraUrlTemplates || []),
   ];
-  return fetchWithMultiUrlRetry<DLSiteDynamicResponse>(code, templates, requestConfig);
+  return fetchWithMultiUrlRetry<DLSiteDynamicResponse>(code, templates, requestConfig, true /* skipEmptyCheck */);
 }
 
 // ============================================================
@@ -192,11 +210,8 @@ function extractStaticWorkMetadata(
   rjcode: string,
   response: DLSiteStaticResponse,
 ): DLSiteStaticWorkMetadata {
-  if (!response.data || response.data.length === 0) {
-    throw new Error(`[${rjcode}] Static API 返回数据为空`);
-  }
-
-  const data = response.data[0];
+  const arr = getStaticWorkDataArray(response);
+  const data = arr[0];
 
   const work: DLSiteStaticWorkMetadata = {
     id,
@@ -236,7 +251,8 @@ async function getTranslationInfo(
 
   try {
     const response = await newDLSiteStatic(rjcode, extraStaticUrlTemplates);
-    const info = response.data?.[0];
+    const arr = getStaticWorkDataArray(response);
+    const info = arr[0];
     if (!info) return result;
 
     if (info.translation_info?.is_original) {
@@ -256,7 +272,41 @@ async function getTranslationInfo(
 }
 
 // ============================================================
-// newDLSiteStaticExtended — static + 后处理
+// 响应格式规范化
+// DLsite 原始 API 和 KikoeruMeta API 返回格式不同：
+//   DLsite raw:    dynamic → {"RJxxxxx": {...}}, static → [{...}]
+//   KikoeruMeta:   dynamic → {"data": {"RJxxxxx": {...}}, "debug": {...}}, static → {"data": [{...}], "debug": {...}}
+// 以下 helper 统一处理两种格式
+// ============================================================
+
+/** 从 dynamic API 响应中提取作品数据，兼容 DLsite raw 和 KikoeruMeta 两种格式 */
+function getDynamicWorkData(
+  response: DLSiteDynamicResponse,
+  code: string,
+): DLSiteDynamicWorkData | undefined {
+  const raw = response as unknown as Record<string, unknown>;
+  // KikoeruMeta 格式: response.data[code]
+  return raw.data?.[code] as DLSiteDynamicWorkData | undefined
+    // DLsite raw 格式: response[code]
+    ?? raw?.[code] as DLSiteDynamicWorkData | undefined;
+}
+
+/** 从 static API 响应中提取作品数据数组，兼容 DLsite raw 和 KikoeruMeta 两种格式 */
+function getStaticWorkDataArray(
+  response: DLSiteStaticResponse,
+): DLSiteStaticWorkData[] {
+  const raw = response as unknown as Record<string, unknown>;
+  const rawData = raw.data;
+  if (Array.isArray(rawData) && rawData.length > 0) {
+    return rawData as DLSiteStaticWorkData[];
+  }
+  // DLsite raw 格式: response 本身就是数组
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw as unknown as DLSiteStaticWorkData[];
+  }
+  throw new Error('Static API 返回数据为空或格式无法识别');
+}
+
 // ============================================================
 
 /**
@@ -322,19 +372,20 @@ export async function newDLSiteDynamicExtended(
   const rjcode = idNumberToCode(id);
 
   // 1. 获取 dynamic 数据
-  let response = await newDLSiteDynamic(rjcode, extraDynamicUrlTemplates);
-  let data = response.data?.[rjcode];
+  const response = await newDLSiteDynamic(rjcode, extraDynamicUrlTemplates);
+  let data = getDynamicWorkData(response, rjcode);
 
   // 2. 找不到本作品数据时，尝试通过 static API 查找 parent 作品
   if (data === undefined) {
     console.log(`[${rjcode}] 无法获取到动态元数据，尝试读取 parent 作品数据`);
     try {
       const staticResponse = await newDLSiteStatic(rjcode, extraStaticUrlTemplates);
-      const parentWorkno = staticResponse.data?.[0]?.translation_info?.parent_workno;
+      const staticArr = getStaticWorkDataArray(staticResponse);
+      const parentWorkno = staticArr[0]?.translation_info?.parent_workno;
       if (parentWorkno) {
         console.log(`[${rjcode}] parent 作品为 ${parentWorkno}，尝试获取动态元数据`);
         const parentResponse = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
-        data = parentResponse.data?.[parentWorkno];
+        data = getDynamicWorkData(parentResponse, parentWorkno);
         if (data === undefined) {
           console.log(`[${rjcode}] 读取 parent 作品动态元数据失败`);
         }
@@ -350,16 +401,27 @@ export async function newDLSiteDynamicExtended(
     try {
       console.log(`[${rjcode}] 翻译作品缺少评分，从 parent ${parentWorkno} 获取`);
       const parentResponse = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
-      data.rate_average_2dp = parentResponse.data?.[parentWorkno]?.rate_average_2dp || 0.0;
+      data.rate_average_2dp = getDynamicWorkData(parentResponse, parentWorkno)?.rate_average_2dp || 0.0;
     } catch (err) {
       console.error(`[${rjcode}] 从 parent 获取 rate_average_2dp 失败:`, err);
       data.rate_average_2dp = 0.0;
     }
   }
 
-  // 4. 最终检查
+  // 4. dynamic 数据缺失时返回默认值（对应旧 HTML scraper 对空页面的默认处理）
   if (!data) {
-    throw new Error(`[${rjcode}] 无法获取动态元数据（所有回退路径均失败）`);
+    console.log(`[${rjcode}] 无法获取动态元数据，使用默认值`);
+    return {
+      dl_count: '0',
+      rate_average_2dp: 0.0,
+      rate_count: 0,
+      rate_count_detail: [],
+      review_count: 0,
+      price: 0,
+      rank: undefined,
+      translation_lang: null,
+      original_work_id: id,
+    };
   }
 
   // 5. 获取翻译关联信息
@@ -379,5 +441,50 @@ export async function newDLSiteDynamicExtended(
   };
 
   console.log(`[${rjcode}] Dynamic 元数据提取完成`);
+  return work;
+}
+
+// ============================================================
+// newScrapeWorkMetadataFromDLsite — 合并 static + dynamic 元数据
+// ============================================================
+
+/**
+ * 抓取作品完整元数据（static + dynamic），对等替换旧的 scrapeWorkMetadataFromDLsite。
+ *
+ * 相比旧版改进：
+ * 1. 底层使用 newDLSiteStaticExtended / newDLSiteDynamicExtended，自带多 URL 重试
+ * 2. 内部已处理 DLsite + KikoeruMeta 数据源回退，无需外部多次调用
+ * 3. 翻译作品自动修正社团信息（使用原始作品的 circle）
+ *
+ * @param id  作品内部 id（数字）
+ */
+export async function newScrapeWorkMetadataFromDLsite(
+  id: number,
+): Promise<DLSiteStaticWorkMetadata & DLSiteDynamicWorkMetadata> {
+  const rjcode = idNumberToCode(id);
+
+  // 1. 获取 dynamic 元数据
+  const dynamicData = await newDLSiteDynamicExtended(id);
+
+  // 2. 获取 static 元数据
+  const staticData = await newDLSiteStaticExtended(id);
+
+  // 3. 翻译作品修正社团信息
+  //    翻译作品的 circle 是翻译者，需要替换成原始作品的社团
+  if (staticData.id !== dynamicData.original_work_id) {
+    console.log(
+      `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicData.original_work_id!)})，用原始作品社团信息替换`,
+    );
+    try {
+      const originalStaticData = await newDLSiteStaticExtended(dynamicData.original_work_id!);
+      staticData.circle = originalStaticData.circle;
+    } catch (err) {
+      console.error(`[${rjcode}] 获取原始作品社团信息失败:`, err);
+    }
+  }
+
+  // 4. 合并 static + dynamic（dynamic 属性覆盖同名 static 属性）
+  const work = Object.assign({}, staticData, dynamicData);
+  console.log(`[${rjcode}] 完整元数据抓取完成`);
   return work;
 }

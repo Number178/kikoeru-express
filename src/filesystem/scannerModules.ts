@@ -3,6 +3,7 @@ import path from 'path';
 import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
 import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
+import { newScrapeWorkMetadataFromDLsite } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
@@ -175,30 +176,23 @@ function uniqueFolderListSeparate(arr: Array<ScanFolder>): { uniqueList: Array<S
 async function retryScrapeWorkMetadata(id, tagLanguage) {
   const rjcode = idConverter.idNumberToCode(id);
 
+  // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
   try {
-    // dlsite json api 抓取
-    console.log(`[${rjcode}] 从 DLSite 数据源抓取元数据...`);
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix);
+    console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据...`);
+    return await newScrapeWorkMetadataFromDLsite(id);
   } catch(error) {
-    LOG.task.warn(rjcode, `DLSite json api获取元数据失败: ${error.message}`);
+    LOG.task.warn(rjcode, `DLSite 获取元数据失败: ${error.message}`);
   }
+  // ===== 新版结束 =====
 
+  // ===== HTML 回退：dynamic 数据缺失的作品，从 HTML 页面抓取 =====
   try {
-    if (config.kikoeruMetaServerUrl) {
-      console.log(`[${rjcode}] 从 KikoeruMeta 数据源抓取元数据...`);
-      return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "json", kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
-    }
-  } catch(error) {
-      LOG.task.warn(rjcode, `KikoeruMeta json api获取元数据失败: ${error.message}`);
-  }
-
-  try {
-    // dlsite html 抓取
     console.log(`[${rjcode}] 从 DLSite html 数据源抓取元数据...`);
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix); // html 形式下，还是有几个api要用到json，这里还是传入prefix url
+    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix);
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite html 获取元数据失败: ${error.message}`);
   }
+  // ===== HTML 回退结束 =====
 
   try {
     // asmr one 抓取
@@ -493,7 +487,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
     
     // 不要在乎图片是否下载成功，dlsite上一些老作品已经没有图片了，会下载失败
     // 只要元数据插入成功就行
-    coverResult = await getCoverImageForTranslated(folder.code, coverTypes);
+    coverResult = await getCoverImageForTranslated(folder.code, coverTypes, true /*skip failed*/);
   }
 
   // 到这一步其实都已经插入了元数据
