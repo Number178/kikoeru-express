@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
-import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
+import { scrapeDynamicWorkMetadataFromDLsite, defaultNVA } from '../scraper/dlsite';
 import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite } from '../scraper/dlsite-new';
 import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
@@ -19,7 +19,7 @@ const isCustomCode = idConverter.isCustomCode;
 const kikoeruMetaDynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
 const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
 
-const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
+// const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
 const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
 
 // ===== 类型定义 =====
@@ -193,7 +193,9 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
   // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
   try {
     console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据...`);
-    return await newScrapeWorkMetadataFromDLsite(id) as unknown as WorkMetadata;
+    const data = await newScrapeWorkMetadataFromDLsite(id) as unknown as WorkMetadata;
+    console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据成功`);
+    return data;
   } catch(error) {
     LOG.task.warn(rjcode, `DLSite 获取元数据失败: ${error.message}`);
   }
@@ -202,7 +204,9 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
   try {
     // asmr one 抓取
     console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据...`);
-    return await scrapeWorkMetadataFromAsmrOne(id);
+    const data = await scrapeWorkMetadataFromAsmrOne(id);
+    console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据成功`);
+    return data;
   } catch(error) {
     LOG.task.warn(rjcode, `ASMR ONE获取元数据失败: ${error.message}`);
   }
