@@ -205,12 +205,13 @@ export async function newDLSiteDynamic(
   code: string,
   extraUrlTemplates?: string[],
   requestConfig?: Record<string, unknown>,
-): Promise<Record<string, DLSiteDynamicWorkData>> {
+): Promise<DLSiteDynamicWorkData> {
   const templates = [
     ...getDefaultDynamicUrlTemplates(),
     ...(extraUrlTemplates || []),
   ];
-  return fetchWithMultiUrlRetry<Record<string, DLSiteDynamicWorkData>>(code, templates, requestConfig, true /* skipEmptyCheck */);
+  const dict = await fetchWithMultiUrlRetry<Record<string, DLSiteDynamicWorkData>>(code, templates, requestConfig, true);
+  return dict[code];
 }
 
 // ============================================================
@@ -366,12 +367,11 @@ export async function newDLSiteDynamicExtended(
   id: number,
   extraDynamicUrlTemplates?: string[],
   extraStaticUrlTemplates?: string[],
-): Promise<DLSiteDynamicWorkMetadata> {
+): Promise<DLSiteDynamicWorkData> {
   const rjcode = idNumberToCode(id);
 
   // 1. 获取 dynamic 数据
-  const fullResp = await newDLSiteDynamic(rjcode, extraDynamicUrlTemplates);
-  let data = fullResp[rjcode];
+  let data = await newDLSiteDynamic(rjcode, extraDynamicUrlTemplates).catch(() => undefined as DLSiteDynamicWorkData | undefined);
 
   // 2. 找不到本作品数据时，尝试通过 static API 查找 parent 作品
   if (data === undefined) {
@@ -381,11 +381,7 @@ export async function newDLSiteDynamicExtended(
       const parentWorkno = staticData.translation_info?.parent_workno;
       if (parentWorkno) {
         console.log(`[${rjcode}] parent 作品为 ${parentWorkno}，尝试获取动态元数据`);
-        const parentResp = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
-        data = parentResp[parentWorkno];
-        if (data === undefined) {
-          console.log(`[${rjcode}] 读取 parent 作品动态元数据失败`);
-        }
+        data = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
       }
     } catch (err) {
       console.error(`[${rjcode}] 尝试通过 parent 作品获取动态元数据失败:`, err);
@@ -397,48 +393,22 @@ export async function newDLSiteDynamicExtended(
     const parentWorkno = data.translation_info.parent_workno;
     try {
       console.log(`[${rjcode}] 翻译作品缺少评分，从 parent ${parentWorkno} 获取`);
-      const parentResp = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
-      data.rate_average_2dp = parentResp[parentWorkno]?.rate_average_2dp || 0.0;
+      const parentData = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
+      data.rate_average_2dp = parentData?.rate_average_2dp || 0.0;
     } catch (err) {
       console.error(`[${rjcode}] 从 parent 获取 rate_average_2dp 失败:`, err);
       data.rate_average_2dp = 0.0;
     }
   }
 
-  // 4. dynamic 数据缺失时返回默认值（对应旧 HTML scraper 对空页面的默认处理）
+  // 4. 数据完全缺失时返回空数据（由 newScrapeWorkMetadataFromDLsite 补默认值）
   if (!data) {
-    console.log(`[${rjcode}] 无法获取动态元数据，使用默认值`);
-    return {
-      dl_count: '0',
-      rate_average_2dp: 0.0,
-      rate_count: 0,
-      rate_count_detail: [],
-      review_count: 0,
-      price: 0,
-      rank: undefined,
-      translation_lang: null,
-      original_work_id: id,
-    };
+    console.log(`[${rjcode}] 无法获取动态元数据，返回空数据`);
+    return {} as DLSiteDynamicWorkData;
   }
 
-  // 5. 获取翻译关联信息
-  const translationInfo = await getTranslationInfo(id, extraStaticUrlTemplates);
-
-  // 6. 构建结果
-  const work: DLSiteDynamicWorkMetadata = {
-    dl_count: data.dl_count ? String(data.dl_count) : '0',
-    rate_average_2dp: data.rate_average_2dp ?? 0.0,
-    rate_count: data.rate_count ?? 0,
-    rate_count_detail: data.rate_count_detail ?? [],
-    review_count: data.review_count ?? 0,
-    price: data.price ?? 0,
-    rank: data.rank?.length ? data.rank : undefined,
-    translation_lang: translationInfo.translation_lang,
-    original_work_id: translationInfo.original_work_id,
-  };
-
   console.log(`[${rjcode}] Dynamic 元数据提取完成`);
-  return work;
+  return data;
 }
 
 // ============================================================
@@ -461,7 +431,31 @@ export async function newScrapeWorkMetadataFromDLsite(
   const rjcode = idNumberToCode(id);
 
   // 1. 获取 dynamic 元数据
-  const dynamicData = await newDLSiteDynamicExtended(id);
+  const rawDynamic = await newDLSiteDynamicExtended(id);
+  const translationInfo = await getTranslationInfo(id);
+  const dynamicMeta: DLSiteDynamicWorkMetadata = rawDynamic
+    ? {
+      dl_count: rawDynamic.dl_count ? String(rawDynamic.dl_count) : '0',
+      rate_average_2dp: rawDynamic.rate_average_2dp ?? 0.0,
+      rate_count: rawDynamic.rate_count ?? 0,
+      rate_count_detail: rawDynamic.rate_count_detail ?? [],
+      review_count: rawDynamic.review_count ?? 0,
+      price: rawDynamic.price ?? 0,
+      rank: rawDynamic.rank?.length ? rawDynamic.rank : undefined,
+      translation_lang: translationInfo.translation_lang,
+      original_work_id: translationInfo.original_work_id,
+    }
+    : {
+      dl_count: '0',
+      rate_average_2dp: 0.0,
+      rate_count: 0,
+      rate_count_detail: [],
+      review_count: 0,
+      price: 0,
+      rank: undefined,
+      translation_lang: null,
+      original_work_id: id,
+    };
 
   // 2. 获取 static 元数据
   const staticData = await newDLSiteStaticExtended(id);
@@ -485,13 +479,13 @@ export async function newScrapeWorkMetadataFromDLsite(
   console.log(`[${rjcode}] Static 元数据提取完成`);
 
   // 4. 翻译作品修正社团信息
-  if (staticMeta.id !== dynamicData.original_work_id && dynamicData.original_work_id) {
+  if (staticMeta.id !== dynamicMeta.original_work_id && dynamicMeta.original_work_id) {
     console.log(
-      `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicData.original_work_id)})，用原始作品社团信息替换`,
+      `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicMeta.original_work_id)})，用原始作品社团信息替换`,
     );
     try {
-      const originalStaticResp = await newDLSiteStaticExtended(dynamicData.original_work_id);
-      const originalStaticData = extractStaticWorkMetadata(dynamicData.original_work_id, idNumberToCode(dynamicData.original_work_id), originalStaticResp);
+      const originalStaticResp = await newDLSiteStaticExtended(dynamicMeta.original_work_id);
+      const originalStaticData = extractStaticWorkMetadata(dynamicMeta.original_work_id, idNumberToCode(dynamicMeta.original_work_id), originalStaticResp);
       staticMeta.circle = originalStaticData.circle;
     } catch (err) {
       console.error(`[${rjcode}] 获取原始作品社团信息失败:`, err);
@@ -499,7 +493,7 @@ export async function newScrapeWorkMetadataFromDLsite(
   }
 
   // 5. 合并 static + dynamic
-  const work = Object.assign({}, staticMeta, dynamicData);
+  const work = Object.assign({}, staticMeta, dynamicMeta);
   console.log(`[${rjcode}] 完整元数据抓取完成`);
   return work;
 }
