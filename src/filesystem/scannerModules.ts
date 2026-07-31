@@ -32,6 +32,9 @@ type WorkMetadata = Record<string, unknown>;
 /** 封面下载结果 */
 type CoverResult = 'added' | 'skipped' | 'failed';
 
+/** 封面类型 */
+type CoverType = 'main' | 'sam' | '240x240';
+
 // ====================
 
 const tasks: { rjcode: string; logs: Array<{ level: string; message: string }>; result?: string | null }[] = [];
@@ -326,7 +329,7 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
  * @param {number} id work id
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImageForTranslated(code: string, types: string[], skipFailed = false): Promise<CoverResult> {
+async function getCoverImageForTranslated(code: string, types: CoverType[], skipFailed = false): Promise<CoverResult> {
   const rjcode = code;
   let coverFromCode = rjcode; // 默认就使用原始的作品id
   let isNoImgMain = false;
@@ -354,7 +357,7 @@ async function getCoverImageForTranslated(code: string, types: string[], skipFai
 }
 
 // 获取作品番号对应的图像下载前缀，RJ、BJ作品的图像下载url有稍许不同
-function buildCoverUrl(code: string, type: string, id2Padding: string): string {
+function buildCoverUrl(code: string, type: CoverType, id2Padding: string): string {
   const idType = idConverter.getIdType(code);
   let key1, key2, key3;
   if (idType === "RJ") {
@@ -365,7 +368,7 @@ function buildCoverUrl(code: string, type: string, id2Padding: string): string {
     key2 = "professional";
   }
 
-  if (type === '240x240'|| type === '360x360') { 
+  if (type === '240x240') { 
     key1 = "resize";
     key3 = "_img_main_";
   } else { // main, sam, ...
@@ -383,7 +386,7 @@ function buildCoverUrl(code: string, type: string, id2Padding: string): string {
  * @param {string} coverFromCode download cover from work id, since some translated work are using non-translated work's cover resource
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
-async function getCoverImage(coverForCode: string, coverFromCode: string, types: string[]): Promise<'added' | 'failed'> {
+async function getCoverImage(coverForCode: string, coverFromCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
   const coverFromIdDigit = parseInt(idConverter.getIdDigitFromString(coverFromCode));
   const id2 = (coverFromIdDigit % 1000 === 0) ? coverFromIdDigit : Math.floor(coverFromIdDigit / 1000) * 1000 + 1000;
   const id2Padding = idConverter.formatID(id2); // zero-pad to 6 or 8 digits
@@ -428,7 +431,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
     .first();
 
   const rjcode = folder.code; // zero-pad to 6 digits
-  const coverTypes = ['main', 'sam', '240x240'];
+  const coverTypes: CoverType[] = ['main', 'sam', '240x240'];
   const count = res['count(*)'];
 
   let coverResult: string;
@@ -460,7 +463,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
   } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
     // 已经成功写入元数据
     // 检查音声封面图片是否缺失
-    const lostCoverTypes: string[] = [];
+    const lostCoverTypes: CoverType[] = [];
     coverTypes.forEach(type => {
       const coverPath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
       if (!fs.existsSync(coverPath)) {
