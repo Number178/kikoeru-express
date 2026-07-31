@@ -248,7 +248,8 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, tagL
   metadata.lyric_status = hasLyric ? "local" : "";
 
   try {
-    await db.insertWorkMetadata(metadata);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await db.insertWorkMetadata(metadata as any);
   } catch(error) {
     LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
     return 'failed';
@@ -308,7 +309,8 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
   LOG.task.info(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
 
   try {
-    await db.insertWorkMetadata(initMeta);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await db.insertWorkMetadata(initMeta as any);
   } catch(error) {
     LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
     return null;
@@ -451,7 +453,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
         return 'failed';
       }
       folder.code = insertedMetaOrNull.code as string;
-      await db.setWorkMemo(insertedMetaOrNull.id, memo);
+      await db.setWorkMemo(insertedMetaOrNull.id as number, memo);
 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
     }
@@ -764,7 +766,8 @@ async function updateMetadata(id: number, options: UpdateMetadataOption = {}): P
     LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`);
     metadata.id = id;
 
-    await db.updateWorkMetadata(metadata, options);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await db.updateWorkMetadata(metadata as any, options);
     LOG.task.log(rjcode, `元数据更新成功`);
     return 'updated';
   } catch(err) {

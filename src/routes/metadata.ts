@@ -41,7 +41,7 @@ router.get('/work/:id',
     if (config.auth) {
       username = req.user.name;
     }
-    db.getWorkMetadata(req.params.id, username)
+    db.getWorkMetadata(Number(req.params.id), username)
       .then(work => {
         // work is an Array of length 1
         normalize(work);
@@ -129,7 +129,7 @@ router.get('/works',
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy(username)));
+      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username)));
       const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
@@ -141,7 +141,7 @@ router.get('/works',
         // 随心听专用，不支持分页
         works = await query().limit(1).orderBy(db.knex.raw('random()'));
       } else {
-        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order, sort)
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
       }
 
@@ -208,12 +208,12 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
       // 临时测试，如果keyword是json字符串，则强制进入高级测试内容
       const conditions = JSON.parse(keyword);
       // console.warn(`in advance mode(page = ${currentPage}), search for: `, conditions)
-      query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, 
+      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, 
         db.advanceSearch(conditions, username)
       ));
     } else {
       // console.warn("normal keyword search, keyword = ", keyword)
-      query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksByKeyWord(username, keyword)));
+      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksByKeyWord(username, keyword)));
     }
 
     const totalCount = await db.countQuery(query(), 'id');
@@ -223,7 +223,7 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
     if (order === 'random') {
       works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
     } else {
-      works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order, sort)
+      works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
     }
 
@@ -264,7 +264,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric, db.nsfwFilter(nsfw, db.getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
+      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
       const totalCount = await db.countQuery(query(), 'id');
 
       let works = null;
@@ -272,7 +272,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
       if (order === 'random') {
         works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
       } else {
-        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order, sort)
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
       }
 
@@ -413,7 +413,7 @@ router.delete('/work/:id',
       }
 
       // 删除数据库记录
-      await db.knex.transaction(async (trx) => { await db.removeWork(work_id, trx); });
+      await db.knex.transaction(async (trx) => { await db.removeWork(work_id, async () => trx); });
 
       res.send({ success: true, message: `作品 "${work.title}" 已删除` });
     } catch (err) {
