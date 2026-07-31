@@ -169,7 +169,7 @@ async function fetchWithMultiUrlRetry<T>(
 
   throw new Error(
     `[${code}] 所有 ${urlTemplates.length} 个 URL 模板请求均失败:\n` +
-    errors.map((e, i) => `  ${i + 1}. ${e.template} → ${e.message}`).join('\n'),
+    errors.map((e, i) => `  ${i + 1} → ${e.message}`).join('\n'),
   );
 }
 

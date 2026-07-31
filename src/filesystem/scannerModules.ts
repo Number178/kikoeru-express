@@ -199,15 +199,6 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
   }
   // ===== 新版结束 =====
 
-  // ===== HTML 回退：dynamic 数据缺失的作品，从 HTML 页面抓取 =====
-  try {
-    console.log(`[${rjcode}] 从 DLSite html 数据源抓取元数据...`);
-    return await scrapeWorkMetadataFromDLsite(id, tagLanguage, "html", dlsiteDynamicUrlPrefix, dlsiteStaticUrlPrefix) as unknown as WorkMetadata;
-  } catch(error) {
-    LOG.task.warn(rjcode, `DLSite html 获取元数据失败: ${error.message}`);
-  }
-  // ===== HTML 回退结束 =====
-
   try {
     // asmr one 抓取
     console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据...`);
@@ -329,24 +320,10 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
  */
 async function getCoverImageForTranslated(code: string, types: CoverType[], skipFailed = false): Promise<CoverResult> {
   const rjcode = code;
-  let coverFromCode = rjcode; // 默认就使用原始的作品id
-  let isNoImgMain = false;
-  try {
-    // 抓取一次网页，检查当前作品封面到底使用的哪一个id
-    // 因为有些翻译作品id自身没有封面文件，而是使用原版日文作品id对应的封面
-    const tryScrapResult = await scrapeCoverIdForTranslatedWorkFromDLsite(rjcode, config.tagLanguage, [dlsiteStaticUrlPrefix, kikoeruMetaStaticUrlPrefix]);
-    coverFromCode = tryScrapResult.coverFromCode;
-    isNoImgMain = tryScrapResult.isNoImgMain;
-    if (coverFromCode != rjcode) {
-      LOG.task.info(rjcode, `当前作品${rjcode}似乎不包含封面资源，例如一些翻译作品。从 DLsite 对应的原始作品${coverFromCode}下载封面...`);
-    }
-  } catch (err) {
-    LOG.task.error(rjcode, `在获取真实的封面id（适配那些翻译作品的封面问题） 过程中出错: ${err.message}`);
-  }
 
-  const result = await getCoverImage(rjcode, coverFromCode, types);
+  const result = await getCoverImage(rjcode, types);
 
-  if (result === 'failed' && (isNoImgMain || skipFailed)) {
+  if (result === 'failed' && skipFailed) {
     LOG.main.warn(`${rjcode} 作品本身在DlSite上缺失部分图片，忽略这些问题`);
     return 'skipped';
   }
@@ -354,13 +331,12 @@ async function getCoverImageForTranslated(code: string, types: CoverType[], skip
   return result;
 }
 
-async function getCoverImage(coverForCode: string, coverFromCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
-  const coverFromCodeNum = idConverter.codeToIdNumber(coverFromCode);
-
+async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
   LOG.task.info(coverForCode, '从 DLsite 下载封面...');
 
-  const coverUrls = await getCoverUrlsFromDLsite(coverFromCodeNum);
-  const results = await Promise.all(types.map(async (type) => {
+  const id = idConverter.codeToIdNumber(coverForCode);
+  const coverUrls = await getCoverUrlsFromDLsite(id);
+  const results:(CoverType|null)[] = await Promise.all(types.map(async (type): Promise<CoverType | null> => {
     const url = coverUrls?.[type];
     if (!url) {
       LOG.task.warn(coverForCode, `封面 ${type} 无 URL，跳过`);
@@ -371,19 +347,20 @@ async function getCoverImage(coverForCode: string, coverFromCode: string, types:
 
     try {
       const imageRes = await retryGet(url, { retry: {}, responseType: 'arraybuffer' });
-      LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg network response got`);
+      LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg network response got`);
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
-      LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg 下载成功.`);
-      return `added_${type}`;
+      LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg 下载成功.`);
+      return type;
     } catch (err) {
-      LOG.task.warn(coverForCode, `在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
-      LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
+      const msg = type === "main" ? "主图失败" : "非主图或缩略图下载失败请忽略";
+      LOG.task.warn(coverForCode, `在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
+      LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
       return null;
     }
   }));
 
   const success = results.filter(Boolean);
-  return (success.includes('added_main') || success.includes('added_240x240'))
+  return (success.includes('main') || success.includes('240x240'))
     ? 'added'
     : 'failed';
 }
