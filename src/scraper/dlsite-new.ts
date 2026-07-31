@@ -328,9 +328,9 @@ function getStaticWorkDataArray(
  * 当作品自身 static 数据获取失败时，尝试通过 parent 作品（id-1）回退。
  * 必须通过 child_worknos 确认父子关系后才使用。
  *
- * @returns parent 的 static 数据（id 已修正为孩子 id），失败返回 null
+ * @returns parent 的原始 static 响应，失败返回 null
  */
-async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkMetadata | null> {
+async function tryParentStaticFallback(id: number): Promise<DLSiteStaticResponse | null> {
   const rjcode = idNumberToCode(id);
   const parentId = id - 1;
   const parentRjcode = idNumberToCode(parentId);
@@ -339,17 +339,15 @@ async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkMeta
 
   try {
     const response = await newDLSiteStatic(parentRjcode);
-    const parentStaticData = extractStaticWorkMetadata(parentId, parentRjcode, response);
-
-    const childWorknos: string[] = parentStaticData.translation_info?.child_worknos ?? [];
+    const arr = getStaticWorkDataArray(response);
+    const childWorknos: string[] = arr[0]?.translation_info?.child_worknos ?? [];
     if (!childWorknos.includes(rjcode)) {
       console.log(`[${rjcode}] parent ${parentRjcode} 的 child_worknos 不包含 ${rjcode}，放弃回退`);
       return null;
     }
 
     console.log(`[${rjcode}] ✅ 确认是 ${parentRjcode} 的 child 作品，使用 parent static 数据`);
-    parentStaticData.id = id;
-    return parentStaticData;
+    return response;
   } catch (err) {
     console.log(`[${rjcode}] parent ${parentRjcode} static 数据获取也失败:`, err);
     return null;
@@ -372,35 +370,12 @@ async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkMeta
 export async function newDLSiteStaticExtended(
   id: number,
   extraUrlTemplates?: string[],
-): Promise<DLSiteStaticWorkMetadata> {
+): Promise<DLSiteStaticResponse> {
   const rjcode = idNumberToCode(id);
 
-  // 1. 直接请求
   try {
-    const response = await newDLSiteStatic(rjcode, extraUrlTemplates);
-    const work = extractStaticWorkMetadata(id, rjcode, response);
-
-    // vas 回退逻辑：先从 HVDB 补足，再不行用默认 N/A
-    if (work.vas.length === 0) {
-      const idTypeString = getIDTypeString(rjcode);
-      // HVDB 仅有 RJ 作品的声优数据
-      if (idTypeString === 'RJ') {
-        try {
-          const hvdbMetadata = await scrapeWorkMetadataFromHVDB(id);
-          work.vas = hvdbMetadata.vas;
-        } catch (e) {
-          console.log(`[${rjcode}] HVDB 声优抓取失败，假定无 VA，error:`, e);
-        }
-      }
-      if (work.vas.length === 0) {
-        work.vas.push(defaultNVA);
-      }
-    }
-
-    console.log(`[${rjcode}] Static 元数据提取完成`);
-    return work;
+    return await newDLSiteStatic(rjcode, extraUrlTemplates);
   } catch (directErr) {
-    // 2. 直接请求失败，通过 parent 作品 (id-1) 回退
     console.log(`[${rjcode}] Static 元数据获取失败，尝试 parent 作品 (id-1) 回退...`);
     const parentData = await tryParentStaticFallback(id);
     if (parentData) return parentData;
@@ -526,24 +501,42 @@ export async function newScrapeWorkMetadataFromDLsite(
   // 1. 获取 dynamic 元数据
   const dynamicData = await newDLSiteDynamicExtended(id);
 
-  // 2. 获取 static 元数据
-  const staticData = await newDLSiteStaticExtended(id);
+  // 2. 获取 static 原始响应并提取元数据
+  const staticResponse = await newDLSiteStaticExtended(id);
+  const staticData = extractStaticWorkMetadata(id, rjcode, staticResponse);
 
-  // 3. 翻译作品修正社团信息
-  //    翻译作品的 circle 是翻译者，需要替换成原始作品的社团
-  if (staticData.id !== dynamicData.original_work_id) {
+  // 3. vas 回退：HVDB 补足 → N/A 默认
+  if (staticData.vas.length === 0) {
+    if (getIDTypeString(rjcode) === 'RJ') {
+      try {
+        const hvdbMetadata = await scrapeWorkMetadataFromHVDB(id);
+        staticData.vas = hvdbMetadata.vas;
+      } catch (e) {
+        console.log(`[${rjcode}] HVDB 声优抓取失败，假定无 VA，error:`, e);
+      }
+    }
+    if (staticData.vas.length === 0) {
+      staticData.vas.push(defaultNVA);
+    }
+  }
+
+  console.log(`[${rjcode}] Static 元数据提取完成`);
+
+  // 4. 翻译作品修正社团信息
+  if (staticData.id !== dynamicData.original_work_id && dynamicData.original_work_id) {
     console.log(
-      `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicData.original_work_id!)})，用原始作品社团信息替换`,
+      `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicData.original_work_id)})，用原始作品社团信息替换`,
     );
     try {
-      const originalStaticData = await newDLSiteStaticExtended(dynamicData.original_work_id!);
+      const originalStaticResp = await newDLSiteStaticExtended(dynamicData.original_work_id);
+      const originalStaticData = extractStaticWorkMetadata(dynamicData.original_work_id, idNumberToCode(dynamicData.original_work_id), originalStaticResp);
       staticData.circle = originalStaticData.circle;
     } catch (err) {
       console.error(`[${rjcode}] 获取原始作品社团信息失败:`, err);
     }
   }
 
-  // 4. 合并 static + dynamic（dynamic 属性覆盖同名 static 属性）
+  // 5. 合并 static + dynamic
   const work = Object.assign({}, staticData, dynamicData);
   console.log(`[${rjcode}] 完整元数据抓取完成`);
   return work;
