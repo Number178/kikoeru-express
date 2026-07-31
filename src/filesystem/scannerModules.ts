@@ -187,7 +187,7 @@ function uniqueFolderListSeparate(arr: Array<ScanFolder>): { uniqueList: Array<S
   };
 };
 
-async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise<WorkMetadata | null> {
+async function retryScrapeWorkMetadata(id: number): Promise<WorkMetadata | null> {
   const rjcode = idConverter.idNumberToCode(id);
 
   // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
@@ -224,12 +224,12 @@ async function retryScrapeWorkMetadata(id: number, tagLanguage: string): Promise
  * @param {string} tagLanguage 标签语言，'ja-jp', 'zh-tw' or 'zh-cn'，默认'zh-cn'
  * @param {boolean} hasLyric 当前作品是否拥有本地字幕
  */
-async function getMetadata(id: number, rootFolderName: string, dir: string, tagLanguage: string, hasLyric: boolean): Promise<'added' | 'failed'> {
+async function getMetadata(id: number, rootFolderName: string, dir: string, hasLyric: boolean): Promise<'added' | 'failed'> {
   const rjcode = idConverter.idNumberToCode(id);
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...');
       
-  const metadata = await retryScrapeWorkMetadata(id, tagLanguage);
+  const metadata = await retryScrapeWorkMetadata(id);
 
   if (metadata === null) {
     LOG.task.error(rjcode, `元数据获取失败`);
@@ -445,7 +445,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
     );
     
     const work_id = idConverter.codeToIdNumber(folder.code);
-    const result = await getMetadata(work_id, folder.rootFolderName, folder.relativePath, config.tagLanguage, hasLyric); // 获取元数据
+    const result = await getMetadata(work_id, folder.rootFolderName, folder.relativePath, hasLyric); // 获取元数据
 
     // 如果获取元数据失败，跳过封面图片下载
     if (result === 'failed') {
@@ -702,7 +702,7 @@ async function updateMetadata(id: number, options: UpdateMetadataOption = {}): P
   };
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
     // static + dynamic
-    scrapeProcessor = () => retryScrapeWorkMetadata(id, config.tagLanguage);
+    scrapeProcessor = () => retryScrapeWorkMetadata(id);
   }
 
   const rjcode = idConverter.idNumberToCode(id); // zero-pad to 6 or 8 digits

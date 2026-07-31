@@ -89,16 +89,16 @@ const RELEASE_PATTERN = /\d{4}-\d{2}-\d{2}/;
 /** 构建默认 static URL 模板列表 */
 function getDefaultStaticUrlTemplates(): string[] {
   return [
-    `https://www.dlsite.com/maniax/api/=/product.json?workno={code}`,
-    `${config.kikoeruMetaServerUrl}/api/static/{code}`,
+    `https://www.dlsite.com/maniax/api/=/product.json?workno={code}&locale=${config.tagLanguage}`,
+    `${config.kikoeruMetaServerUrl}/api/static/{code}?locale=${config.tagLanguage}`,
   ];
 }
 
 /** 构建默认 dynamic URL 模板列表 */
 function getDefaultDynamicUrlTemplates(): string[] {
   return [
-    `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id={code}`,
-    `${config.kikoeruMetaServerUrl}/api/dynamic/{code}`,
+    `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id={code}&locale=${config.tagLanguage}`,
+    `${config.kikoeruMetaServerUrl}/api/dynamic/{code}?locale=${config.tagLanguage}`,
   ];
 }
 
