@@ -26,6 +26,13 @@ import type {
 } from './dlsite-interface';
 
 // ============================================================
+// 封面类型
+// ============================================================
+
+export type CoverType = 'main' | 'sam' | '240x240';
+export type CoverUrls = Record<CoverType, string>;
+
+// ============================================================
 // 处理后的元数据类型
 // ============================================================
 
@@ -366,25 +373,38 @@ export async function newDLSiteStaticExtended(
 export async function newDLSiteDynamicExtended(
   id: number,
   extraDynamicUrlTemplates?: string[],
-  extraStaticUrlTemplates?: string[],
 ): Promise<DLSiteDynamicWorkData> {
   const rjcode = idNumberToCode(id);
 
   // 1. 获取 dynamic 数据
   let data = await newDLSiteDynamic(rjcode, extraDynamicUrlTemplates).catch(() => undefined as DLSiteDynamicWorkData | undefined);
 
-  // 2. 找不到本作品数据时，尝试通过 static API 查找 parent 作品
+  // 2. 找不到本作品数据时，通过 newDLSiteStaticExtended 获取 static（自带 parent 回退），
+  //    然后依次尝试 workno → original_workno → parent_workno → child_worknos 回退查 dynamic
   if (data === undefined) {
-    console.log(`[${rjcode}] 无法获取到动态元数据，尝试读取 parent 作品数据`);
+    console.log(`[${rjcode}] 无法获取到动态元数据，尝试通过 static Extended 回退`);
     try {
-      const staticData = await newDLSiteStatic(rjcode, extraStaticUrlTemplates);
-      const parentWorkno = staticData.translation_info?.parent_workno;
-      if (parentWorkno) {
-        console.log(`[${rjcode}] parent 作品为 ${parentWorkno}，尝试获取动态元数据`);
-        data = await newDLSiteDynamic(parentWorkno, extraDynamicUrlTemplates);
+      const staticData = await newDLSiteStaticExtended(id);
+      const ti = staticData.translation_info;
+      const candidates: string[] = [
+        staticData.workno,
+        ti?.original_workno,
+        ti?.parent_workno,
+        ...(ti?.child_worknos ?? []),
+      ].filter((c): c is string => !!c && c !== rjcode);
+
+      for (const candidate of candidates) {
+        try {
+          console.log(`[${rjcode}] 尝试用 workno ${candidate} 查询 dynamic`);
+          data = await newDLSiteDynamic(candidate, extraDynamicUrlTemplates);
+          if (data) {
+            console.log(`[${rjcode}] ✅ 通过 workno ${candidate} 获取 dynamic 成功`);
+            break;
+          }
+        } catch { /* 继续下一个 */ }
       }
     } catch (err) {
-      console.error(`[${rjcode}] 尝试通过 parent 作品获取动态元数据失败:`, err);
+      console.error(`[${rjcode}] static Extended 回退失败:`, err);
     }
   }
 
@@ -496,4 +516,35 @@ export async function newScrapeWorkMetadataFromDLsite(
   const work = Object.assign({}, staticMeta, dynamicMeta);
   console.log(`[${rjcode}] 完整元数据抓取完成`);
   return work;
+}
+
+// ============================================================
+// 封面 URL 提取
+// ============================================================
+
+/** 从 raw static API 数据中提取封面 URL */
+function extractCoverUrls(rawItem: Record<string, unknown>): CoverUrls | undefined {
+  const imageMain = rawItem.image_main as Record<string, string> | undefined;
+  const imageThum = rawItem.image_thum as Record<string, string> | undefined;
+
+  const result: Partial<CoverUrls> = {};
+  if (imageMain?.url) result.main = `https:${imageMain.url}`;
+  if (imageThum?.url) result.sam = `https:${imageThum.url}`;
+  if (imageMain?.resize_url) result['240x240'] = `https://img.dlsite.jp/${imageMain.resize_url}_240x240.jpg`;
+
+  return Object.keys(result).length > 0 ? (result as CoverUrls) : undefined;
+}
+
+/** 从 static API 获取封面 URL，自带 parent 回退 */
+export async function getCoverUrlsFromDLsite(id: number): Promise<CoverUrls | null> {
+  const rjcode = idNumberToCode(id);
+  try {
+    const staticData = await newDLSiteStaticExtended(id);
+    const urls = extractCoverUrls(staticData as unknown as Record<string, unknown>);
+    if (urls) console.log(`[${rjcode}] 封面 URL 提取完成:`, urls);
+    return urls ?? null;
+  } catch (err) {
+    console.log(`[${rjcode}] 获取封面 URL 失败:`, err);
+    return null;
+  }
 }

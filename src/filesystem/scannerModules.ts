@@ -3,7 +3,8 @@ import path from 'path';
 import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
 import { scrapeWorkMetadataFromDLsite, scrapeDynamicWorkMetadataFromDLsite, scrapeCoverIdForTranslatedWorkFromDLsite, defaultNVA } from '../scraper/dlsite';
-import { newScrapeWorkMetadataFromDLsite } from '../scraper/dlsite-new';
+import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite } from '../scraper/dlsite-new';
+import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
@@ -31,9 +32,6 @@ type WorkMetadata = Record<string, unknown>;
 
 /** 封面下载结果 */
 type CoverResult = 'added' | 'skipped' | 'failed';
-
-/** 封面类型 */
-type CoverType = 'main' | 'sam' | '240x240';
 
 // ====================
 
@@ -356,67 +354,39 @@ async function getCoverImageForTranslated(code: string, types: CoverType[], skip
   return result;
 }
 
-// 获取作品番号对应的图像下载前缀，RJ、BJ作品的图像下载url有稍许不同
-function buildCoverUrl(code: string, type: CoverType, id2Padding: string): string {
-  const idType = idConverter.getIdType(code);
-  let key1, key2, key3;
-  if (idType === "RJ") {
-    key2 = "doujin";
-  } else if (idType === "BJ") {
-    key2 = "books";
-  } else if (idType === "VJ") {
-    key2 = "professional";
-  }
-
-  if (type === '240x240') { 
-    key1 = "resize";
-    key3 = "_img_main_";
-  } else { // main, sam, ...
-    key1 = "modpub";
-    key3 = "_img_";
-  }
-
-  return `https://img.dlsite.jp/${key1}/images2/work/${key2}/${idType}${id2Padding}/${code}${key3}${type}.jpg`;
-}
-
-/**
- * 从 DLsite 下载封面图片，并保存到 Images 文件夹，
- * 返回一个 Promise 对象，处理结果: 'added' or 'failed'
- * @param {string} coverForCode download cover for this work id
- * @param {string} coverFromCode download cover from work id, since some translated work are using non-translated work's cover resource
- * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
- */
 async function getCoverImage(coverForCode: string, coverFromCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
-  const coverFromIdDigit = parseInt(idConverter.getIdDigitFromString(coverFromCode));
-  const id2 = (coverFromIdDigit % 1000 === 0) ? coverFromIdDigit : Math.floor(coverFromIdDigit / 1000) * 1000 + 1000;
-  const id2Padding = idConverter.formatID(id2); // zero-pad to 6 or 8 digits
+  const coverFromCodeNum = idConverter.codeToIdNumber(coverFromCode);
 
-  LOG.task.info(coverForCode, `从 DLsite 下载封面...`);
+  LOG.task.info(coverForCode, '从 DLsite 下载封面...');
+
+  const coverUrls = await getCoverUrlsFromDLsite(coverFromCodeNum);
   const results = await Promise.all(types.map(async (type) => {
-    let url = buildCoverUrl(coverFromCode, type, id2Padding);
+    const url = coverUrls?.[type];
+    if (!url) {
+      LOG.task.warn(coverForCode, `封面 ${type} 无 URL，跳过`);
+      return null;
+    }
 
-    LOG.task.info(coverForCode, `从 DLsite 下载封面${type}, url: ${url}`);
+    LOG.task.info(coverForCode, `从 DLsite 下载封面 ${type}, url: ${url}`);
 
     try {
-      // 不要用streaming下载，外网服务器不稳定，pipe容易出问题，会导致网络异常漏到retryGet外面，
-      // 网络下载要么成功要么失败，不要把异常状态漏到外面，屏蔽责任。
-      // 几百K的图像搞什么流式下载呀？？？徒增复杂性
       const imageRes = await retryGet(url, { retry: {}, responseType: 'arraybuffer' });
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg network response got`);
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
       LOG.task.info(coverForCode, `封面 ${coverFromCode}_img_${type}.jpg 下载成功.`);
       return `added_${type}`;
-    } catch(err) {
+    } catch (err) {
       LOG.task.warn(coverForCode, `在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
       LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverFromCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}`);
-      return `failed_${type}`;
+      return null;
     }
   }));
 
-  return (results.includes('added_main')  || results.includes('added_240x240'))
-      ? "added" 
-      : "failed";
-};
+  const success = results.filter(Boolean);
+  return (success.includes('added_main') || success.includes('added_240x240'))
+    ? 'added'
+    : 'failed';
+}
 
 /**
  * 获取音声元数据，获取音声封面图片，
