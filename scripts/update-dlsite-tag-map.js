@@ -3,9 +3,12 @@
  * 更新 dlsite-tag-map.ts 的自动化脚本（二方维护脚本，不随服务器代码运行）。
  *
  * 用法:
- *   node scripts/update-dlsite-tag-map.js                      # 同步全部数据源
+ *   node scripts/update-dlsite-tag-map.js                      # 同步全部数据源、全部语言
  *   node scripts/update-dlsite-tag-map.js --source=asmr        # 只同步 asmr.one
  *   node scripts/update-dlsite-tag-map.js --source=dlsite      # 只同步 DLsite genre
+ *   node scripts/update-dlsite-tag-map.js --locale=zh-cn       # 只对 zh-cn 语言增量更新
+ *   node scripts/update-dlsite-tag-map.js --force              # 强制覆盖已有名称（不只补缺失）
+ *   node scripts/update-dlsite-tag-map.js --locale=zh-tw --source=dlsite  # 组合使用
  *
  * 数据源:
  *   1. asmr.one tags API  (https://api.asmr.one/api/tags/)      → en-us / ja-jp / zh-cn
@@ -14,7 +17,8 @@
  * 行为:
  *   1. 读取现有 src/scraper/dlsite-tag-map.ts 的 id → 语言名称映射
  *   2. 拉取各数据源，按 id 合并：新 id 新增条目；已有 id 只补齐缺失的语言（不覆盖已有值）
- *   3. 写回 dlsite-tag-map.ts
+ *   3. 指定 --locale 时只更新该语言字段，其余语言不动
+ *   4. 写回 dlsite-tag-map.ts
  */
 
 const fs = require('fs');
@@ -55,7 +59,7 @@ function readExistingMap(content) {
 }
 
 /** 拉取 asmr.one tags API */
-async function fetchAsmrTags() {
+async function fetchAsmrTags(localeFilter) {
   console.log(`[update-dlsite-tag-map] 请求 asmr.one: ${ASMR_URL}`);
   const resp = await fetch(ASMR_URL);
   if (!resp.ok) throw new Error(`asmr.one HTTP ${resp.status}`);
@@ -63,25 +67,31 @@ async function fetchAsmrTags() {
   if (!Array.isArray(tags)) throw new Error('asmr.one 响应不是数组，API 结构可能已变更');
   console.log(`[update-dlsite-tag-map] asmr.one 共 ${tags.length} 个 tag`);
 
+  const locales = localeFilter ? [localeFilter] : ['en-us', 'ja-jp', 'zh-cn'];
   const out = {};
   for (const tag of tags) {
     const i18n = tag.i18n || {};
-    const locales = {};
-    for (const locale of ['en-us', 'ja-jp', 'zh-cn']) {
+    const entry = {};
+    for (const locale of locales) {
       const name = (i18n[locale] || {}).name;
-      if (name) locales[locale] = name;
+      if (name) entry[locale] = name;
     }
-    // i18n 全空时用顶层 name 兜底填入 ja-jp（回退链终点）
-    if (Object.keys(locales).length === 0 && tag.name) locales['ja-jp'] = tag.name;
-    if (Object.keys(locales).length > 0) out[tag.id] = locales;
+    // i18n 全空时用顶层 name 兜底填入 ja-jp（回退链终点）；仅当未指定 locale 过滤或过滤的就是 ja-jp 时生效
+    if (Object.keys(entry).length === 0 && tag.name && (!localeFilter || localeFilter === 'ja-jp')) {
+      entry['ja-jp'] = tag.name;
+    }
+    if (Object.keys(entry).length > 0) out[tag.id] = entry;
   }
   return out;
 }
 
-/** 拉取 DLsite genre list 并解析 4 种 locale 的名称 */
-async function fetchDlsiteGenres() {
+/** 拉取 DLsite genre list 并解析指定 locale 的名称 */
+async function fetchDlsiteGenres(localeFilter) {
+  const locales = localeFilter
+    ? DLsite_LOCALES.filter((l) => l.key === localeFilter)
+    : DLsite_LOCALES;
   const out = {};
-  for (const { cookie, key } of DLsite_LOCALES) {
+  for (const { cookie, key } of locales) {
     console.log(`[update-dlsite-tag-map] 请求 DLsite genre list (locale=${cookie})`);
     const resp = await fetch(DLsite_GENRE_URL, { headers: { cookie: `locale=${cookie}` } });
     if (!resp.ok) throw new Error(`DLsite genre list HTTP ${resp.status}`);
@@ -105,10 +115,11 @@ async function fetchDlsiteGenres() {
   return out;
 }
 
-/** 把数据源合并进现有 map：新 id 新增，已有 id 补缺失语言（不覆盖） */
-function mergeIntoMap(map, source) {
-  let added = 0;      // 新增条目数
-  let filled = 0;     // 补齐语言字段数
+/** 把数据源合并进现有 map：新 id 新增，已有 id 补缺失语言；force 时覆盖已有值 */
+function mergeIntoMap(map, source, localeFilter, force) {
+  let added = 0;       // 新增条目数
+  let filled = 0;      // 补齐缺失语言字段数
+  let overridden = 0;  // 强制覆盖已有语言字段数
   for (const [idStr, locales] of Object.entries(source)) {
     const id = Number(idStr);
     if (!map[id]) {
@@ -116,13 +127,17 @@ function mergeIntoMap(map, source) {
       added += 1;
     }
     for (const [locale, name] of Object.entries(locales)) {
+      if (localeFilter && locale !== localeFilter) continue;
       if (map[id][locale] === undefined) {
         map[id][locale] = name;
         filled += 1;
+      } else if (force && map[id][locale] !== name) {
+        map[id][locale] = name;
+        overridden += 1;
       }
     }
   }
-  return { added, filled };
+  return { added, filled, overridden };
 }
 
 /** 序列化 map 回 ts 文件内容 */
@@ -186,19 +201,29 @@ async function main() {
     process.exit(1);
   }
 
+  const localeArg = args.find((a) => a.startsWith('--locale='));
+  const localeFilter = localeArg ? localeArg.split('=')[1] : undefined;
+  if (localeFilter !== undefined && !['en-us', 'ja-jp', 'zh-cn', 'zh-tw'].includes(localeFilter)) {
+    console.error('[update-dlsite-tag-map] 无效 --locale，可选: en-us / ja-jp / zh-cn / zh-tw');
+    process.exit(1);
+  }
+  if (localeFilter) console.log(`[update-dlsite-tag-map] 仅增量更新语言: ${localeFilter}`);
+  const force = args.includes('--force');
+  if (force) console.log('[update-dlsite-tag-map] 强制模式: 将覆盖已有名称（不覆盖的字段为空时同样补齐）');
+
   const existing = fs.readFileSync(MAP_FILE, 'utf-8');
   const map = readExistingMap(existing);
   console.log(`[update-dlsite-tag-map] 现有映射 ${Object.keys(map).length} 个`);
 
   if (source === 'all' || source === 'asmr') {
-    const asmr = await fetchAsmrTags();
-    const { added, filled } = mergeIntoMap(map, asmr);
-    console.log(`[update-dlsite-tag-map] asmr.one: 新增 ${added} 个，补齐 ${filled} 个语言字段`);
+    const asmr = await fetchAsmrTags(localeFilter);
+    const { added, filled, overridden } = mergeIntoMap(map, asmr, localeFilter, force);
+    console.log(`[update-dlsite-tag-map] asmr.one: 新增 ${added} 个，补齐 ${filled} 个，覆盖 ${overridden} 个`);
   }
   if (source === 'all' || source === 'dlsite') {
-    const dlsite = await fetchDlsiteGenres();
-    const { added, filled } = mergeIntoMap(map, dlsite);
-    console.log(`[update-dlsite-tag-map] DLsite genre: 新增 ${added} 个，补齐 ${filled} 个语言字段`);
+    const dlsite = await fetchDlsiteGenres(localeFilter);
+    const { added, filled, overridden } = mergeIntoMap(map, dlsite, localeFilter, force);
+    console.log(`[update-dlsite-tag-map] DLsite genre: 新增 ${added} 个，补齐 ${filled} 个，覆盖 ${overridden} 个`);
   }
 
   const newContent = serializeMap(map);
