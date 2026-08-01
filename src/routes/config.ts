@@ -63,6 +63,21 @@ router.put('/admin', async (req: express.Request & { user?: { name: string, grou
   }
 });
 
+// 强制按当前 config.tagLanguage 刷新 t_tag 表中的标签名
+// 用于修复历史数据中标签名异常的情况
+router.post('/admin/refresh-tags', async (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
+  if (!config.auth || req.user.name === 'admin') {
+    try {
+      const updated = await renameTagsToLanguage(config.tagLanguage);
+      res.send({ message: `已根据 tagLanguage=${config.tagLanguage} 刷新 ${updated} 个标签名称.` });
+    } catch(err) {
+      next(err);
+    }
+  } else {
+    res.status(403).send({ error: '只有 admin 账号能修改配置文件.' });
+  }
+});
+
 // 获取配置文件
 router.get('/admin', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
