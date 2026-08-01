@@ -79,6 +79,7 @@ export interface DLSiteDynamicWorkMetadata {
 
 const globalKeyAndIv = getKeyAndIV(config.metaCryptoKey);
 const defaultNVA = { id: nameToUUID('N/A'), name: 'N/A' };
+export { defaultNVA };
 const TITLE_PATTERN = / \[.+\] \| DLsite$/;
 const RELEASE_PATTERN = /\d{4}-\d{2}-\d{2}/;
 

@@ -23,7 +23,7 @@ const argv = yargs(hideBin(process.argv))
       description: 'Refresh dynamic metadata and voice actors',
       type: 'boolean',
     })
-    .parseSync();
+    .argv as Record<string, boolean | undefined>;
 
 const updateOptions: { refreshAll?: boolean, includeNSFW?: boolean, includeTags?: boolean, includeVA?: boolean } = {};
 if (argv.refreshAll) updateOptions.refreshAll = true;

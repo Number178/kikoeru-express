@@ -2,6 +2,8 @@ import _ from 'lodash';
 import express from 'express';
 const router = express.Router();
 import { config, setNewConfigValue, getSharedConfig } from '../config';
+import { resolveTagName } from '../scraper/dlsite-tag-map';
+import { knex } from '../database/db';
 
 const filterConfig = (_config: unknown, option = 'read') => {
   const currentConfig = config;
@@ -17,13 +19,42 @@ const filterConfig = (_config: unknown, option = 'read') => {
   return configClone;
 };
 
+/**
+ * 根据 tagLanguage 重命名 t_tag 表中的标签名。
+ * tag id 来自 DLsite 服务器（全球统一），通过 dlsiteTagMap 映射到目标语言名称。
+ * @returns 更新的标签数量
+ */
+async function renameTagsToLanguage(tagLanguage: string): Promise<number> {
+  const tags = await knex('t_tag').select('id', 'name');
+  let updated = 0;
+  for (const tag of tags) {
+    const newName = resolveTagName(tag.id, tagLanguage);
+    if (newName && newName !== tag.name) {
+      await knex('t_tag').where({ id: tag.id }).update({ name: newName });
+      updated += 1;
+    }
+  }
+  return updated;
+}
+
 // 修改配置文件
-router.put('/admin', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
+router.put('/admin', async (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
     try {
+      const newConfigValues = filterConfig(req.body.config, 'write') as Record<string, unknown>;
+      const oldTagLanguage = config.tagLanguage;
+      const newTagLanguage = newConfigValues.tagLanguage as string | undefined;
+
       // Note: setNewConfigValue uses Object.assign to merge new configs
-      setNewConfigValue(filterConfig(req.body.config, 'write'));
-      res.send({ message: '保存成功.' });
+      setNewConfigValue(newConfigValues);
+
+      // tagLanguage 变化时，同步更新 t_tag 表中的标签名
+      if (newTagLanguage && newTagLanguage !== oldTagLanguage) {
+        const updated = await renameTagsToLanguage(newTagLanguage);
+        res.send({ message: `保存成功，已根据 tagLanguage=${newTagLanguage} 更新 ${updated} 个标签名称.` });
+      } else {
+        res.send({ message: '保存成功.' });
+      }
     } catch(err) {
       next(err);
     }

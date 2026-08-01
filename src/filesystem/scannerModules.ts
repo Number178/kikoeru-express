@@ -2,8 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
-import { scrapeDynamicWorkMetadataFromDLsite, defaultNVA } from '../scraper/dlsite';
-import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite } from '../scraper/dlsite-new';
+import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite, newDLSiteDynamicExtended, defaultNVA } from '../scraper/dlsite-new';
 import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
@@ -14,13 +13,6 @@ import { updateLock } from '../upgrade';
 import * as idConverter from './idConverter';
 import { Knex } from 'knex';
 const isCustomCode = idConverter.isCustomCode;
-
-// kikoeru-meta api 抓取
-const kikoeruMetaDynamicUrlPrefix = `${config.kikoeruMetaServerUrl}/api/dynamic/`;
-const kikoeruMetaStaticUrlPrefix = `${config.kikoeruMetaServerUrl}/api/static/`;
-
-// const dlsiteDynamicUrlPrefix = "https://www.dlsite.com/maniax-touch/product/info/ajax?product_id=";
-const dlsiteStaticUrlPrefix = "https://www.dlsite.com/maniax/api/=/product.json?workno=";
 
 // ===== 类型定义 =====
 
@@ -690,14 +682,9 @@ interface UpdateMetadataOption {
 async function updateMetadata(id: number, options: UpdateMetadataOption = {}): Promise<"failed" | "updated"> {
   let scrapeProcessor: () => Promise<Record<string, unknown> | undefined> = () => {
     try {
-      return scrapeDynamicWorkMetadataFromDLsite(id, dlsiteStaticUrlPrefix, dlsiteStaticUrlPrefix);
-    } catch(error) {
-      LOG.task.warn(rjcode, `DLSite json api获取动态元数据失败: ${error.message}`);
-    }
-    try {
-      return scrapeDynamicWorkMetadataFromDLsite(id, kikoeruMetaDynamicUrlPrefix, kikoeruMetaStaticUrlPrefix);
-    } catch(error) {
-      LOG.task.warn(rjcode, `kikoeru-meta json api获取动态元数据失败: ${error.message}`);
+      return newDLSiteDynamicExtended(id) as unknown as Promise<Record<string, unknown> | undefined>;
+    } catch (error) {
+      LOG.task.warn(rjcode, `获取动态元数据失败: ${error.message}`);
     }
   };
   if (options.includeVA || options.includeTags || options.includeNSFW || options.refreshAll) {
@@ -715,7 +702,11 @@ async function updateMetadata(id: number, options: UpdateMetadataOption = {}): P
       return 'failed';
     }
 
-    const metadata = await scrapeProcessor() as Record<string, unknown>; // 抓取该音声的元数据
+    const metadata = await scrapeProcessor() as Record<string, unknown> | null | undefined; // 抓取该音声的元数据
+    if (!metadata) {
+      LOG.task.warn(rjcode, `获取元数据失败，跳过更新`);
+      return 'failed';
+    }
     // 将抓取到的元数据插入到数据库
     LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`);
     metadata.id = id;
