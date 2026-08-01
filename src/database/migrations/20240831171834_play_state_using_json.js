@@ -1,4 +1,4 @@
-const { dbSqlImpl } = require('../knexfile');
+const { dbSpecifiedFunctionName } = require('../knexfile');
 
 // this migration will only affect on sqlite,
 // the migrations in the future will affect both mysql and sqlite
@@ -24,8 +24,8 @@ exports.up = async function(knex) {
     workWithVa AS (
       SELECT
         r_va_work.work_id AS va_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(t_va.name) AS vaNames,
-        ${dbSqlImpl.jsonArrayAgg}(t_va.id) AS vaIds
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_va.name) AS vaNames,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_va.id) AS vaIds
       from r_va_work
       JOIN t_va ON r_va_work.va_id = t_va.id 
       GROUP BY r_va_work.work_id
@@ -33,17 +33,17 @@ exports.up = async function(knex) {
     workWithTag AS (
       SELECT 
         r_tag_work.work_id AS tag_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(t_tag.name) AS tagNames,
-        ${dbSqlImpl.jsonArrayAgg}(t_tag.id) AS tagIds 
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_tag.name) AS tagNames,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(t_tag.id) AS tagIds 
       from r_tag_work
       JOIN t_tag ON r_tag_work.tag_id = t_tag.id
       GROUP BY r_tag_work.work_id
     ),
     relatedWorks AS (
-      SELECT 
-        tw.id AS source_work_id,
-        ${dbSqlImpl.jsonArrayAgg}(stw.id) AS related_work_ids,
-        ${dbSqlImpl.jsonArrayAgg}(stw.title) AS related_work_titles
+      SELECT
+        stw.original_work_id AS source_original_work_id,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.id) AS related_work_ids,
+        ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.title) AS related_work_titles
       from t_work AS tw
       JOIN t_work AS stw ON stw.original_work_id = tw.original_work_id
       GROUP BY source_work_id
@@ -97,13 +97,13 @@ exports.down = async function(knex) {
   await knex.raw(`DROP VIEW IF EXISTS staticMetadata;`)
   await knex.raw(`CREATE VIEW staticMetadata AS
   SELECT baseQueryWithVaTag.* , 
-    json_object('related_works', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_work.id, 'name', t_work.title))) AS relatedWorkObj
+    json_object('related_works', ${dbSpecifiedFunctionName.jsonArrayAgg}(json_object('id', t_work.id, 'name', t_work.title))) AS relatedWorkObj
   FROM (
     SELECT baseQueryWithVA.*,
-      json_object('tags', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_tag.id, 'name', t_tag.name))) AS tagObj
+      json_object('tags', ${dbSpecifiedFunctionName.jsonArrayAgg}(json_object('id', t_tag.id, 'name', t_tag.name))) AS tagObj
     FROM (
       SELECT baseQuery.*,
-        json_object('vas', ${dbSqlImpl.jsonArrayAgg}(json_object('id', t_va.id, 'name', t_va.name))) AS vaObj
+        json_object('vas', ${dbSpecifiedFunctionName.jsonArrayAgg}(json_object('id', t_va.id, 'name', t_va.name))) AS vaObj
       FROM (
         SELECT t_work.id, 
           t_work.created_at,

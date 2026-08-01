@@ -174,13 +174,13 @@ const createSchema = () => knex.schema
       GROUP BY r_tag_work.work_id
     ),
     relatedWorks AS (
-      SELECT 
-        tw.id AS source_work_id,
+      SELECT
+        stw.original_work_id AS source_original_work_id,
         ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.id) AS related_work_ids,
         ${dbSpecifiedFunctionName.jsonArrayAgg}(stw.title) AS related_work_titles
-      from t_work AS tw
-      JOIN t_work AS stw ON stw.original_work_id = tw.original_work_id
-      GROUP BY source_work_id
+      FROM t_work AS stw
+      WHERE stw.original_work_id IS NOT NULL
+      GROUP BY stw.original_work_id
     )
 
     SELECT 
@@ -213,7 +213,7 @@ const createSchema = () => knex.schema
     LEFT JOIN workWithVa ON workWithVa.va_work_id = t_work.id
     LEFT JOIN workWithTag ON workWithTag.tag_work_id = t_work.id
     LEFT JOIN t_circle ON t_circle.id = t_work.circle_id
-    LEFT JOIN relatedWorks ON relatedWorks.source_work_id = t_work.original_work_id
+    LEFT JOIN relatedWorks ON relatedWorks.source_original_work_id = t_work.original_work_id
     ;
   `)
   .then(() => {

@@ -2,13 +2,21 @@
 * https://github.com/sheerun/knex-migrate
 * https://github.com/kikoeru-project/kikoeru-express/wiki/%E6%95%B0%E6%8D%AE%E5%BA%93
 
-```
-cd database/
-npx knex-migrate list # 列出所有的migration
+```bash
+# 编译后（TS 化后目录结构变化，migration 在 dist/src/database/ 下）
+cd dist/src/database/
+npx knex-migrate list # 列出所有已执行的migration
+npx knex-migrate pending # 列出待执行的migration
 npx knex-migrate generate name_for_migration # 创建migration
 npx knex-migrate up # 向上迁移到最近改动
 npx knex-migrate down # 向下迁移一个改动
 ```
+
+> 注意：
+> * 项目对 knex-migrate 有魔改（自定义 knex-migrate.js + storage.js），`knexfile.ts` 顶层已按标准格式导出各 env 配置（development/upgrade/testConfig），CLI 可直接使用。
+> * 若执行报 `Required configuration option 'client' is missing`，说明 `dist/` 是旧编译产物，先重新 `npm run build`。
+> * 若报 `Could not find migration method: up`，说明 `dist/` 残留了 `.d.ts` 声明文件（CLI 的 pattern 会误匹配），执行 `find dist -name "*.d.ts" -delete` 清理后重试。
+> * migration 默认使用 `upgrade` env（外键关闭），与服务器启动时的迁移行为一致。
 
 
 数据库cli操作

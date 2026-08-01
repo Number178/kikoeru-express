@@ -119,3 +119,8 @@ export const knexConnections: Record<string, KnexConnectionConfig> = {
     pool: {},
   },
 };
+
+// 兼容第三方 knex-migrate CLI（alpha 版直接顶层导出各 env 配置 + dbSqlImpl）
+// 供 npx knex-migrate list/up/down/generate 使用：CLI 按 config[env] 取标准 knex 配置
+Object.assign(module.exports, knexConnections);
+module.exports.dbSqlImpl = dbSpecifiedFunctionName;
