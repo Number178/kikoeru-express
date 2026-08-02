@@ -8,7 +8,7 @@ import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
-import { codeToIdNumber } from '../filesystem/idConverter';
+import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -407,7 +407,7 @@ router.delete('/work/:id',
 
       // 删除封面图片
       try {
-        deleteCoverImageFromDisk(String(work_id));
+        deleteCoverImageFromDisk(idNumberToCode(work_id));
       } catch (e) {
         console.warn(`删除封面失败: ${(e as Error).message}`);
       }

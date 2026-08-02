@@ -555,7 +555,8 @@ async function* getFolderList(rootFolder: { name: string; path: string }, curren
 function deleteCoverImageFromDisk(rjcode: string) {
   const types = ['main', 'sam', '240x240', '360x360'];
   types.forEach(type => {
-    fs.unlinkSync(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`));
+    // force: true 表示文件不存在时静默忽略，避免对未保存过该尺寸封面的作品抛 ENOENT
+    fs.rmSync(path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`), { force: true });
   });
 }
 
