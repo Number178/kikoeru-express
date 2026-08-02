@@ -939,7 +939,7 @@ const getPlayHistroy = async ({username = '', sortOption = 'desc', limit = 1000,
   return {works, totalCount};
 };
 
-const updatePlayHistroy = async (username: string, work_id: number, state: number) => knex.transaction(async(trx) => {
+const updatePlayHistroy = async (username: string, work_id: number, state: string) => knex.transaction(async(trx) => {
   await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_play_histroy (user_name, work_id, state) VALUES (?, ?, ?);`, [username, work_id, state]);
   await trx.raw('UPDATE t_play_histroy SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [state, username, work_id]);
 });
