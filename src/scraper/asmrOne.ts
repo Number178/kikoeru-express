@@ -1,6 +1,7 @@
 import { retryGet } from './axios';
 import { nameToUUID } from './utils';
 import { idNumberToCode, getIdDigitFromString } from '../filesystem/idConverter';
+import type { CoverUrls } from './dlsite-new';
 
 // ===== ASMR ONE 多 URL 轮换 =====
 
@@ -58,7 +59,8 @@ async function selectWorkingUrl(): Promise<string> {
 
 // ===== 抓取逻辑 =====
 
-async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string, unknown>> {
+/** 获取 workInfo 原始数据（自动在候选镜像中挑选可用地址） */
+async function fetchWorkInfo(id: number): Promise<Record<string, unknown>> {
   const baseUrl = await selectWorkingUrl();
 
   const rjcode = idNumberToCode(id);
@@ -68,7 +70,11 @@ async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string,
     retry: {},
     headers: { cookie: 'locale=zh-cn' },
   });
-  const data = response.data as Record<string, unknown>;
+  return response.data as Record<string, unknown>;
+}
+
+async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string, unknown>> {
+  const data = await fetchWorkInfo(id);
 
   // va的UUID可能和asmrOne不同，这里做一次强制转换
   (data.vas as Array<{ id: string; name: string }>).forEach((va) => {
@@ -80,4 +86,30 @@ async function scrapeWorkMetadataFromAsmrOne(id: number): Promise<Record<string,
   return data;
 }
 
-export { scrapeWorkMetadataFromAsmrOne };
+/**
+ * 从 ASMR ONE workInfo 接口获取封面 URL（DLsite 封面缺失时的补充来源）。
+ * 返回结构与 DLsite 的 getCoverUrlsFromDLsite 一致：{ main, sam, '240x240' }。
+ * @param {number} id work id
+ */
+async function getCoverUrlsFromAsmrOne(id: number): Promise<CoverUrls | null> {
+  const rjcode = idNumberToCode(id);
+  try {
+    const data = await fetchWorkInfo(id);
+
+    const result: Partial<CoverUrls> = {};
+    if (typeof data.mainCoverUrl === 'string' && data.mainCoverUrl) result.main = data.mainCoverUrl;
+    if (typeof data.samCoverUrl === 'string' && data.samCoverUrl) result.sam = data.samCoverUrl;
+    if (typeof data.thumbnailCoverUrl === 'string' && data.thumbnailCoverUrl) result['240x240'] = data.thumbnailCoverUrl;
+
+    if (Object.keys(result).length > 0) {
+      console.log(`[${rjcode}] ASMR ONE 封面 URL 提取完成:`, result);
+      return result as CoverUrls;
+    }
+    return null;
+  } catch (err) {
+    console.log(`[${rjcode}] 从 ASMR ONE 获取封面 URL 失败:`, err);
+    return null;
+  }
+}
+
+export { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne };

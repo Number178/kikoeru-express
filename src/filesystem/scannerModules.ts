@@ -4,7 +4,7 @@ import LimitPromise from 'limit-promise';
 import { retryGet } from '../scraper/axios';
 import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite, newDLSiteDynamicExtended, defaultNVA } from '../scraper/dlsite-new';
 import type { CoverType } from '../scraper/dlsite-new';
-import { scrapeWorkMetadataFromAsmrOne } from '../scraper/asmrOne';
+import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
 import { nameToUUID } from '../scraper/utils';
@@ -332,28 +332,57 @@ async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<
 
   const id = idConverter.codeToIdNumber(coverForCode);
   const coverUrls = await getCoverUrlsFromDLsite(id);
-  const results:(CoverType|null)[] = await Promise.all(types.map(async (type): Promise<CoverType | null> => {
-    const url = coverUrls?.[type];
-    if (!url) {
-      LOG.task.warn(coverForCode, `封面 ${type} 无 URL，跳过`);
-      return null;
-    }
 
-    LOG.task.info(coverForCode, `从 DLsite 下载封面 ${type}, url: ${url}`);
-
+  // 从给定 URL 下载某类型封面，成功返回 true（实际的网络请求结果才是判断封面是否缺失的依据）
+  const download = async (type: CoverType, url: string): Promise<boolean> => {
     try {
       const imageRes = await retryGet(url, { retry: {}, responseType: 'arraybuffer' });
       LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg network response got`);
       await saveCoverImageToDisk(imageRes.data, coverForCode, type);
       LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg 下载成功.`);
-      return type;
+      return true;
     } catch (err) {
       const msg = type === "main" ? "主图失败" : "非主图或缩略图下载失败请忽略";
       LOG.task.warn(coverForCode, `在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
       LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
+      return false;
+    }
+  };
+
+  // 先请求 DLsite 网络数据下载封面，无 URL 或下载失败的类型才是真正缺失的
+  const failedTypes: CoverType[] = [];
+  const results:(CoverType|null)[] = await Promise.all(types.map(async (type): Promise<CoverType | null> => {
+    const url = coverUrls?.[type];
+    if (!url) {
+      LOG.task.warn(coverForCode, `封面 ${type} 无 URL，跳过`);
+      failedTypes.push(type);
       return null;
     }
+
+    LOG.task.info(coverForCode, `从 DLsite 下载封面 ${type}, url: ${url}`);
+    const ok = await download(type, url);
+    if (!ok) failedTypes.push(type);
+    return ok ? type : null;
   }));
+
+  // 缺失的封面类型，再请求 ASMR ONE 网络数据补充 URL，继续尝试下载
+  if (failedTypes.length) {
+    LOG.task.info(coverForCode, `封面类型 [${failedTypes.join(', ')}] 缺失，尝试从 ASMR ONE 获取...`);
+    const asmrOneCoverUrls = await getCoverUrlsFromAsmrOne(id);
+    if (asmrOneCoverUrls) {
+      const retried:(CoverType|null)[] = await Promise.all(failedTypes.map(async (type): Promise<CoverType | null> => {
+        const url = asmrOneCoverUrls[type];
+        if (!url) {
+          LOG.task.warn(coverForCode, `ASMR ONE 也没有封面 ${type} 的 URL，跳过`);
+          return null;
+        }
+
+        LOG.task.info(coverForCode, `从 ASMR ONE 下载封面 ${type}, url: ${url}`);
+        return (await download(type, url)) ? type : null;
+      }));
+      results.push(...retried);
+    }
+  }
 
   const success = results.filter(Boolean);
   return (success.includes('main') || success.includes('240x240'))
