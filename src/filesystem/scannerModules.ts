@@ -153,6 +153,21 @@ process.on('message', (m: { emit: string, exit?: boolean }) => {
   }
 });
 
+/**
+ * 等待 IPC 消息 flush 后再退出进程。
+ * process.send 是异步的，海量 SCAN_TASKS/SCAN_MAIN_LOGS 消息积压时，
+ * SCAN_FINISHED 可能排在 IPC 队列尾部未写入管道就被 process.exit 截断，
+ * 导致前端永远停留在"扫描中"。这里发送一条哨兵消息，等其 send 回调
+ * （回调触发即已写入管道，FIFO 保证 SCAN_FINISHED 在其之前）后再退出。
+ */
+async function waitIpcFlush(): Promise<void> {
+  if (!process.send) return;
+  await new Promise<void>((resolve) => {
+    // 第 4 参为 send 回调：触发即消息已写入 IPC 管道（FIFO 保证 SCAN_FINISHED 已在其前）
+    process.send({ event: 'SCAN_FLUSH_ACK' }, undefined, undefined, (_err: Error | null) => resolve());
+  });
+}
+
 
 /**
  * 通过数组 arr 中每个对象的 code 属性来对数组去重
@@ -679,6 +694,7 @@ async function performScan() {
 
   const message = folderResult.updated ?  `扫描完成: 更新 ${folderResult.updated} 个，新增 ${folderResult.added} 个，跳过 ${folderResult.skipped} 个，失败 ${folderResult.failed} 个.` : `扫描完成: 新增 ${folderResult.added} 个，跳过 ${folderResult.skipped} 个，失败 ${folderResult.failed} 个.`;
   LOG.finish(message);
+  await waitIpcFlush();
 
   db.knex.destroy();
   if (!fixVADatabaseSuccess) {
@@ -757,6 +773,7 @@ async function performUpdate(options: UpdateMetadataOption) {
 
   const message = `扫描完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个.`;
   LOG.finish(message);
+  await waitIpcFlush();
   db.knex.destroy();
   if (counts.failed) process.exit(1);
 };
@@ -848,6 +865,7 @@ async function performWorkFileScan() {
 
   const message = `扫描完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个，跳过 ${counts.skipped} 个.`;
   LOG.finish(message);
+  await waitIpcFlush();
   db.knex.destroy();
   if (counts.failed) process.exit(1);
   process.exit(0);
@@ -945,6 +963,7 @@ export async function performCoverScan(workId?: number) {
 
   const message = `扫描完成: 补齐 ${counts.added} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
   LOG.finish(message);
+  await waitIpcFlush();
   db.knex.destroy();
   // 封面补齐失败（DLsite/ASMR ONE 无可用封面）属于预期结果，不视为扫描错误
   process.exit(0);

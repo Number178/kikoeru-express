@@ -52,76 +52,52 @@ export function initSocket(server: Server) {
       }
     });
 
-    socket.on('PERFORM_SCAN', () => {
-      if (!scanner) {
-        scanner = child_process.fork(path.join(__dirname, './filesystem/scanner.js'), { silent: false }); // 子进程
-        scanner.on('exit', (code: number | null) => {
-          scanner = null;
+    // fork 扫描子进程并转发其 IPC 消息；子进程结束但未收到 SCAN_FINISHED 时补发事件，
+    // 避免海量 IPC 消息积压导致 SCAN_FINISHED 丢失、前端永远停留在"扫描中"
+    const forkScanProcess = (moduleName: string, args: string[] = []) => {
+      if (scanner) return;
+
+      scanner = child_process.fork(path.join(__dirname, moduleName), args, { silent: false }); // 子进程
+      let finished = false;
+
+      scanner.on('message', (m: { event?: string; payload?: unknown }) => {
+        if (m.event === 'SCAN_FINISHED') {
+          finished = true;
+        }
+        if (m.event) {
+          io.emit(m.event, m.payload);
+        }
+      });
+
+      scanner.on('exit', (code: number | null) => {
+        scanner = null;
+        if (!finished) {
+          // 子进程已结束但 SCAN_FINISHED 未到达（IPC 消息在 process.exit 时可能丢失）
           if (code) {
             io.emit('SCAN_ERROR');
+          } else {
+            io.emit('SCAN_FINISHED', { message: '扫描进程已结束' });
           }
-        });
-        
-        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
-          if (m.event) {
-            io.emit(m.event, m.payload);
-          }
-        });
-      }   
+        } else if (code) {
+          io.emit('SCAN_ERROR');
+        }
+      });
+    };
+
+    socket.on('PERFORM_SCAN', () => {
+      forkScanProcess('./filesystem/scanner.js');
     });
 
     socket.on('PERFORM_UPDATE', () => {
-      if (!scanner) {
-        scanner = child_process.fork(path.join(__dirname, './filesystem/updater.js'), ['--refreshAll'], { silent: false }); // 子进程
-        scanner.on('exit', (code: number | null) => {
-          scanner = null;
-          if (code) {
-            io.emit('SCAN_ERROR');
-          }
-        });
-        
-        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
-          if (m.event) {
-            io.emit(m.event, m.payload);
-          }
-        });
-      }   
+      forkScanProcess('./filesystem/updater.js', ['--refreshAll']);
     });
 
     socket.on('PERFORM_LYRIC_SCAN', () => {
-      if (!scanner) {
-        scanner = child_process.fork(path.join(__dirname, './filesystem/workFileScanner.js'), { silent: false }); // 子进程
-        scanner.on('exit', (code: number | null) => {
-          scanner = null;
-          if (code) {
-            io.emit('SCAN_ERROR');
-          }
-        });
-        
-        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
-          if (m.event) {
-            io.emit(m.event, m.payload);
-          }
-        });
-      }   
+      forkScanProcess('./filesystem/workFileScanner.js');
     });
 
     socket.on('PERFORM_COVER_SCAN', () => {
-      if (!scanner) {
-        scanner = child_process.fork(path.join(__dirname, './filesystem/coverScanner.js'), { silent: false }); // 子进程
-        scanner.on('exit', (code: number | null) => {
-          scanner = null;
-          if (code) {
-            io.emit('SCAN_ERROR');
-          }
-        });
-        
-        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
-          if (m.event) {
-            io.emit(m.event, m.payload);
-          }
-        });
-      }   
+      forkScanProcess('./filesystem/coverScanner.js');
     });
 
     socket.on('KILL_SCAN_PROCESS', () => {
