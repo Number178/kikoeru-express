@@ -8,6 +8,7 @@ import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
 
 const PAGE_SIZE = config.pageSize || 12;
@@ -339,6 +340,29 @@ router.post('/work/scan/:id',
       res.status(500).send({error: "刷新作品本地文件失败：" + err.message});
     }
   } 
+);
+
+// 抓取单个作品的缺失封面（作品详情页「抓取封面」按钮）
+router.post('/work/:id/cover',
+  param('id').isInt(),
+  async function(req, res) {
+    if(!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+    try {
+      const result = await fetchCoverForWork(work_id);
+      if (result === 'added') {
+        res.send({ result, message: '封面抓取完成' });
+      } else if (result === 'skipped') {
+        res.send({ result, message: '封面已完整，或 DLsite/ASMR ONE 无可用封面' });
+      } else {
+        res.status(500).send({ error: '封面抓取失败（DLsite/ASMR ONE 均无可用封面）' });
+      }
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: "抓取封面失败：" + err.message });
+    }
+  }
 );
 
 router.post('/work/fix/gbk/:id',

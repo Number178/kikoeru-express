@@ -373,7 +373,7 @@ async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<
       const retried:(CoverType|null)[] = await Promise.all(failedTypes.map(async (type): Promise<CoverType | null> => {
         const url = asmrOneCoverUrls[type];
         if (!url) {
-          LOG.task.warn(coverForCode, `ASMR ONE 也没有封面 ${type} 的 URL，跳过`);
+          LOG.task.warn(coverForCode, `ASMR ONE 没有封面 ${type} 的 URL，跳过`);
           return null;
         }
 
@@ -381,13 +381,20 @@ async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<
         return (await download(type, url)) ? type : null;
       }));
       results.push(...retried);
+    } else {
+      // getCoverUrlsFromAsmrOne 返回 null：workInfo 请求失败（404/429/超时）或该作品无封面 URL 字段
+      LOG.task.warn(coverForCode, 'ASMR ONE 获取封面 URL 失败（作品未收录、请求出错或无封面数据），无法补齐');
+      LOG.main.warn(`[${coverForCode}] ASMR ONE 获取封面 URL 失败，详见服务器 main log`);
     }
   }
 
   const success = results.filter(Boolean);
-  return (success.includes('main') || success.includes('240x240'))
-    ? 'added'
-    : 'failed';
+  // 请求类型中包含主图(main/240x240)时，按主图是否成功判定（新增作品必须有大图）；
+  // 只请求非主图类型（如仅缺 sam）时，任一类型下载成功即视为补齐成功
+  const hasPrimaryType = types.includes('main') || types.includes('240x240');
+  return hasPrimaryType
+    ? (success.includes('main') || success.includes('240x240') ? 'added' : 'failed')
+    : (success.length > 0 ? 'added' : 'failed');
 }
 
 /**
@@ -433,24 +440,8 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
     }
   } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
-    // 已经成功写入元数据
-    // 检查音声封面图片是否缺失
-    const lostCoverTypes: CoverType[] = [];
-    coverTypes.forEach(type => {
-      const coverPath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
-      if (!fs.existsSync(coverPath)) {
-        lostCoverTypes.push(type);
-      }
-    });
-    
-    if (lostCoverTypes.length) {
-      LOG.task.add(rjcode);
-      LOG.task.info(rjcode, '封面图片缺失，重新下载封面图片...');
-
-      coverResult = await getCoverImageForTranslated(folder.code, lostCoverTypes, true /*skip failed*/);
-    } else {
-      coverResult = 'skipped';
-    }
+    // 已经成功写入元数据，跳过处理（封面补齐由「扫描缺失封面」或详情页「抓取封面」完成）
+    coverResult = 'skipped';
   } else {
     LOG.task.add(rjcode);
     LOG.task.info(rjcode, `发现新文件夹: "${folder.absolutePath}"`);
@@ -859,6 +850,103 @@ async function performWorkFileScan() {
   LOG.finish(message);
   db.knex.destroy();
   if (counts.failed) process.exit(1);
+  process.exit(0);
+}
+
+// 检查作品缺失的封面类型（本地文件不存在即视为缺失）
+function getLostCoverTypes(rjcode: string): CoverType[] {
+  const coverTypes: CoverType[] = ['main', 'sam', '240x240'];
+  const lostCoverTypes: CoverType[] = [];
+  coverTypes.forEach(type => {
+    const coverPath = path.join(config.coverFolderDir, `${rjcode}_img_${type}.jpg`);
+    if (!fs.existsSync(coverPath)) {
+      lostCoverTypes.push(type);
+    }
+  });
+  return lostCoverTypes;
+}
+
+/**
+ * 抓取单个作品的缺失封面（供作品详情页「抓取封面」按钮使用，在主进程内调用）。
+ * @param id work id
+ * @returns 'added' 封面补齐 'skipped' 无缺失封面 'failed' 下载失败
+ */
+export async function fetchCoverForWork(id: number): Promise<CoverResult> {
+  const rjcode = idConverter.idNumberToCode(id);
+
+  const work = await db.knex('t_work').select('is_custom_meta').where('id', '=', id).first();
+  if (!work) return 'failed';
+  if (work.is_custom_meta >= 1) {
+    LOG.task.warn(rjcode, '自定义作品没有 DLsite/ASMR ONE 封面，跳过');
+    return 'skipped';
+  }
+
+  const lostCoverTypes = getLostCoverTypes(rjcode);
+  if (!lostCoverTypes.length) {
+    LOG.task.info(rjcode, '封面图片完整，无需下载');
+    return 'skipped';
+  }
+
+  LOG.task.add(rjcode);
+  LOG.task.info(rjcode, `封面图片缺失 [${lostCoverTypes.join(', ')}]，尝试下载补齐...`);
+  const result = await getCoverImage(rjcode, lostCoverTypes);
+  LOG.task.remove(rjcode, result);
+  return result;
+}
+
+/**
+ * 扫描缺失封面：遍历数据库中所有作品（或指定单个作品），
+ * 检查 main/sam/240x240 封面文件是否缺失，缺失则尝试通过 DLsite/ASMR ONE 下载补齐。
+ * @param workId 可选，指定后只处理单个作品
+ */
+export async function performCoverScan(workId?: number) {
+  const baseQuery = db.knex('t_work').select('id', 'is_custom_meta');
+  const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
+
+  LOG.main.info(workId
+    ? `开始扫描缺失封面 (作品 ${idConverter.idNumberToCode(workId)})`
+    : '开始扫描缺失封面');
+  LOG.main.info(`共 ${works.length} 个作品. 开始检查缺失封面`);
+
+  const counts = {
+    added: 0,
+    skipped: 0,
+    failed: 0,
+  };
+
+  // 低并发处理，避免对 DLsite/ASMR ONE 造成过大并发压力触发 429 限流
+  const coverScanLimit = new LimitPromise(2);
+  const processOneWork = async (work: Record<string, unknown>) => {
+    const id = work.id as number;
+    const rjcode = idConverter.idNumberToCode(id);
+
+    // 自定义元数据作品没有 DLsite/ASMR ONE 封面，跳过
+    if ((work.is_custom_meta as number) >= 1) {
+      LOG.main.log(`[${rjcode}] 自定义作品，跳过封面扫描`);
+      counts.skipped++;
+      return;
+    }
+
+    const lostCoverTypes = getLostCoverTypes(rjcode);
+    if (!lostCoverTypes.length) {
+      counts.skipped++;
+      return;
+    }
+
+    LOG.task.add(rjcode);
+    LOG.task.info(rjcode, `封面图片缺失 [${lostCoverTypes.join(', ')}]，尝试下载补齐...`);
+    const result = await getCoverImage(rjcode, lostCoverTypes); // 'added' | 'failed'
+    counts[result] += 1;
+    LOG.task.remove(rjcode, result);
+    LOG.result.add(rjcode, result, counts[result]);
+  };
+
+  await Promise.all(works.map((work) => coverScanLimit.call(processOneWork, work)));
+
+  const message = `扫描完成: 补齐 ${counts.added} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
+  LOG.finish(message);
+  db.knex.destroy();
+  // 封面补齐失败（DLsite/ASMR ONE 无可用封面）属于预期结果，不视为扫描错误
   process.exit(0);
 }
 

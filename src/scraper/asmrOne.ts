@@ -105,6 +105,7 @@ async function getCoverUrlsFromAsmrOne(id: number): Promise<CoverUrls | null> {
       console.log(`[${rjcode}] ASMR ONE 封面 URL 提取完成:`, result);
       return result as CoverUrls;
     }
+    console.log(`[${rjcode}] ASMR ONE workInfo 无封面 URL 字段（作品无封面数据）`);
     return null;
   } catch (err) {
     console.log(`[${rjcode}] 从 ASMR ONE 获取封面 URL 失败:`, err);

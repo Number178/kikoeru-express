@@ -106,6 +106,24 @@ export function initSocket(server: Server) {
       }   
     });
 
+    socket.on('PERFORM_COVER_SCAN', () => {
+      if (!scanner) {
+        scanner = child_process.fork(path.join(__dirname, './filesystem/coverScanner.js'), { silent: false }); // 子进程
+        scanner.on('exit', (code: number | null) => {
+          scanner = null;
+          if (code) {
+            io.emit('SCAN_ERROR');
+          }
+        });
+        
+        scanner.on('message', (m: { event?: string; payload?: unknown }) => {
+          if (m.event) {
+            io.emit(m.event, m.payload);
+          }
+        });
+      }   
+    });
+
     socket.on('KILL_SCAN_PROCESS', () => {
       scanner.send({
         exit: 1
