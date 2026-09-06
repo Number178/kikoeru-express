@@ -283,6 +283,7 @@ export type LufsMeasureMode = 'loudnorm' | 'ebur128';
 // calculateLUFSSplitWithOption: 分段抽每段中间 10s → 拼接 → 用 mode 指定的整段测量方式计算响度。
 //   mode='loudnorm' 等价于原 calculateLUFSSplit; mode='ebur128' 即 calculateLUFSSplitReadOnly
 export async function calculateLUFSSplitWithOption(inputPath: string, mode: LufsMeasureMode = 'loudnorm'): Promise<number> {
+  console.log('calculate lufs with: ', mode, inputPath);
   // 短音频回退、拼接后测量都走同一个整段测量函数, 保证与 mode 一致
   const measureWhole = mode === 'ebur128' ? calculateLUFSReadOnly : calculateLUFS;
   // 创建临时文件夹
