@@ -713,7 +713,7 @@ router.get('/calculate/loudnorm/:id/:hash',
       } else {
         console.log("start computing loudnorm for: ", fileName);
         const loudnormComputeTask = lightTaskQueue.add(async () => {
-          return await audioProcessor.calculateLUFSSplit(fileName);
+          return await audioProcessor.calculateLUFSSplitWithOption(fileName, 'ebur128'); // 默认 ebur128 相比 loudnorm, 只读文件，速度更快
         });
         lufsCalculateTaskStatus.set(fileName, loudnormComputeTask);
 

@@ -10,7 +10,7 @@ import { createRequire } from 'module';
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** loudnorm print_format=json 的输出（单遍模式，字段均为字符串） */
+/** loudnorm print_format=json 的输出（单遍模式，字段均为字符串）；ebur128 只读版字段结构相同，归一化字段为空 */
 export interface LoudnormReport {
   input_i: string;
   input_tp: string;
@@ -24,6 +24,8 @@ export interface LoudnormReport {
   target_offset: string;
 }
 
+export type LufsMeasureMode = 'loudnorm' | 'ebur128';
+
 export interface LufsImplementation {
   id: string;
   description: string;
@@ -32,7 +34,9 @@ export interface LufsImplementation {
 
 interface ServerAudioProcessor {
   calculateLUFS(inputPath: string): Promise<LoudnormReport>;
-  calculateLUFSSplit(inputPath: string): Promise<LoudnormReport>;
+  calculateLUFSReadOnly(inputPath: string): Promise<LoudnormReport>;
+  calculateLUFSSplitWithOption(inputPath: string, mode?: LufsMeasureMode): Promise<LoudnormReport>;
+  calculateLUFSSplitReadOnly(inputPath: string): Promise<LoudnormReport>;
 }
 
 /** 服务器编译产物相对本文件（out/）的路径: bench/out/../../dist/... */
@@ -62,17 +66,32 @@ export function serverModuleInfo(): { path: string; mtime: string } {
 
 // ─────────────────────────────────────────────────────────────
 // 被测实现注册表：往里加一项，基准测试就会自动多一行。
+// 四个对照组合:
+//   1. 整段 loudnorm(带输出/两遍处理)        —— calculateLUFS
+//   2. 整段 ebur128 只读统计                  —— calculateLUFSReadOnly
+//   3. 切分抽中段+拼接 + loudnorm            —— calculateLUFSSplitWithOption('loudnorm')，即原 calculateLUFSSplit
+//   4. 切分抽中段+拼接 + ebur128 只读        —— calculateLUFSSplitWithOption('ebur128')，即 calculateLUFSSplitReadOnly
 // ─────────────────────────────────────────────────────────────
 export const IMPLEMENTATIONS: LufsImplementation[] = [
   {
     id: 'calculateLUFS',
-    description: '整段音频跑 loudnorm(print_format=json)，从 stderr 解析结果',
+    description: '整段 loudnorm(print_format=json)，从 stderr 解析 JSON —— 基准',
     run: (p) => loadServerAudioProcessor().calculateLUFS(p),
   },
   {
-    id: 'calculateLUFSSplit',
-    description: '先 ffprobe 取时长，按区间(30/60/120s)只抽每段中间10s拼接后再 loudnorm；<90s 自动回退到 calculateLUFS',
-    run: (p) => loadServerAudioProcessor().calculateLUFSSplit(p),
+    id: 'calculateLUFSReadOnly',
+    description: '整段 ebur128(framelog=quiet) 只读统计，解析汇总 I/LRA/TruePeak',
+    run: (p) => loadServerAudioProcessor().calculateLUFSReadOnly(p),
+  },
+  {
+    id: 'calculateLUFSSplitWithOption(loudnorm)',
+    description: 'ffprobe→按区间只抽每段中间10s→拼接→loudnorm（原 calculateLUFSSplit；<90s 回退整段）',
+    run: (p) => loadServerAudioProcessor().calculateLUFSSplitWithOption(p, 'loudnorm'),
+  },
+  {
+    id: 'calculateLUFSSplitWithOption(ebur128)',
+    description: '同左但拼接后用 ebur128 只读测量（即 calculateLUFSSplitReadOnly）',
+    run: (p) => loadServerAudioProcessor().calculateLUFSSplitWithOption(p, 'ebur128'),
   },
   // 之后新增的实现示例：
   // {

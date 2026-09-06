@@ -191,8 +191,100 @@ export async function calculateLUFS(inputPath: string): Promise<number> {
   });
 }
 
-// 优化后的 calculateLUFSSplit 函数
-export async function calculateLUFSSplit(inputPath: string): Promise<number> {
+// ─────────────────────────────────────────────────────────────
+// 只读版整段测量(ebur128): 单遍解码统计响度(EBU R128 / ITU-R BS.1770),
+// 不做归一化音频输出 —— 相比 loudnorm(print_format=json) 通常快 4~6 倍。
+// 返回字段结构与 calculateLUFS 一致, 便于上层直接使用;
+// output_* / normalization_type / target_offset 属于归一化相关字段, 只读模式没有, 置空字符串。
+// 注意: ebur128 汇总按 1 位小数打印, 与 loudnorm 的 2 位小数相比约有 ±0.05~0.1 LU 的显示差。
+// ─────────────────────────────────────────────────────────────
+interface LoudnormLikeResult {
+  input_i: string; input_tp: string; input_lra: string; input_thresh: string;
+  output_i: string; output_tp: string; output_lra: string; output_thresh: string;
+  normalization_type: string; target_offset: string;
+}
+
+// 从 ebur128 filter 结束时的 stderr 汇总里解析 I / Threshold / LRA / True peak
+function parseEbur128Summary(stderr: string): LoudnormLikeResult {
+  const numFmt = (raw: string | undefined): string => {
+    if (raw === undefined) return '';
+    const v = parseFloat(raw);
+    return Number.isFinite(v) ? v.toFixed(2) : '';
+  };
+  const grab = (re: RegExp): string | undefined => {
+    const m = stderr.match(re);
+    return m ? m[1] : undefined;
+  };
+
+  // 按行跟踪 Sample peak / True peak 小节, 取 True peak(对应 loudnorm 的 input_tp)
+  let section = '';
+  let samplePeak: string | undefined;
+  let truePeak: string | undefined;
+  for (const line of stderr.split('\n')) {
+    const t = line.trim();
+    if (t === 'Sample peak:') { section = 'sample'; continue; }
+    if (t === 'True peak:') { section = 'true'; continue; }
+    const pm = /^Peak:\s+(-?\d+(?:\.\d+)?|-inf|inf|nan)\s+dBFS/.exec(t);
+    if (pm) {
+      if (section === 'sample') samplePeak = pm[1];
+      else if (section === 'true') truePeak = pm[1];
+    }
+  }
+
+  const I = grab(/(?:^|\n)\s*I:\s+(-?\d+(?:\.\d+)?)\s+LUFS/);
+  if (I === undefined) {
+    throw new Error('ebur128 输出里找不到 Integrated loudness (I:)');
+  }
+  // 第一个 Threshold 是整体响度的绝对门限(对应 loudnorm input_thresh)
+  const threshold = grab(/(?:^|\n)\s*Threshold:\s+(-?\d+(?:\.\d+)?)\s+LUFS/);
+  const lra = grab(/(?:^|\n)\s*LRA:\s+(-?\d+(?:\.\d+)?)\s+LU/);
+
+  return {
+    input_i: numFmt(I),
+    input_tp: numFmt(truePeak ?? samplePeak),
+    input_lra: numFmt(lra),
+    input_thresh: numFmt(threshold),
+    output_i: '', output_tp: '', output_lra: '', output_thresh: '',
+    normalization_type: '', target_offset: '',
+  };
+}
+
+// 只读版整段测量: ebur128 filter, 不输出归一化音频
+export async function calculateLUFSReadOnly(inputPath: string): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
+    const command = ffmpeg(inputPath)
+      .audioFilters('ebur128=framelog=quiet:peak=sample+true')
+      .format("null")
+      .output('-');
+
+    // 捕获FFmpeg输出(quiet 模式没有逐帧日志, 只有结束时的汇总, 无需 console.log 转发)
+    let stderr = '';
+    command.on('stderr', (line: string) => {
+      stderr += line + '\n';
+    });
+
+    command.on('end', () => {
+      try {
+        const result = parseEbur128Summary(stderr);
+        resolve(result as unknown as number); // 实际 resolve 的是 loudnorm 同结构对象
+      } catch (e) {
+        reject(new Error(`解析失败: ${(e as Error).message}\n原始输出: ${stderr}`));
+      }
+    });
+
+    command.on('error', reject);
+    command.run();
+  });
+}
+
+// 整段测量方式: loudnorm(默认, 即原 calculateLUFSSplit 的行为) 或 ebur128 只读版
+export type LufsMeasureMode = 'loudnorm' | 'ebur128';
+
+// calculateLUFSSplitWithOption: 分段抽每段中间 10s → 拼接 → 用 mode 指定的整段测量方式计算响度。
+//   mode='loudnorm' 等价于原 calculateLUFSSplit; mode='ebur128' 即 calculateLUFSSplitReadOnly
+export async function calculateLUFSSplitWithOption(inputPath: string, mode: LufsMeasureMode = 'loudnorm'): Promise<number> {
+  // 短音频回退、拼接后测量都走同一个整段测量函数, 保证与 mode 一致
+  const measureWhole = mode === 'ebur128' ? calculateLUFSReadOnly : calculateLUFS;
   // 创建临时文件夹
   const tempDir = generateTempDirPath();
   fs.mkdirSync(tempDir);
@@ -219,7 +311,7 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
 
     // 对于短于5分钟的音频，使用原始计算方法
     if (intervalCount < splitCountThreshold) {
-      return calculateLUFS(inputPath);
+      return measureWhole(inputPath);
     } else {
       const tempFiles = [];
       
@@ -258,7 +350,7 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
       
       // 如果没有提取到任何片段，使用原始方法
       if (tempFiles.length === 0) {
-        return calculateLUFS(inputPath);
+        return measureWhole(inputPath);
       }
       
       // 创建文件列表文件，用于ffmpeg拼接
@@ -280,15 +372,15 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
           .run();
       });
       
-      // 对拼接后的音频计算loudnorm
-      const result = await calculateLUFS(concatenatedFile);
+      // 对拼接后的音频计算响度(按 mode 选择 loudnorm 或 ebur128 只读)
+      const result = await measureWhole(concatenatedFile);
       
       return result;
     }
   } catch (error) {
     // 如果获取时长失败，使用原始方法
     console.error('获取音频时长失败，使用原始计算方法:', error);
-    return calculateLUFS(inputPath);
+    return measureWhole(inputPath);
   } finally {
     // 清理临时文件夹
     try {
@@ -297,6 +389,12 @@ export async function calculateLUFSSplit(inputPath: string): Promise<number> {
       console.error('清理临时文件失败:', cleanupError);
     }
   }
+}
+
+// calculateLUFSSplitReadOnly: 切分取中段拼接后, 用 ebur128 只读测量
+// (等于 calculateLUFSSplitWithOption(inputPath, 'ebur128'))
+export async function calculateLUFSSplitReadOnly(inputPath: string): Promise<number> {
+  return calculateLUFSSplitWithOption(inputPath, 'ebur128');
 }
 
 // 从数组中均匀采样m个元素
