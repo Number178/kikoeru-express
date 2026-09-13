@@ -36,9 +36,28 @@ export class LocalProvider implements FileSystemProvider {
     // 本地库无需释放资源
   }
 
-  /** 媒体库内相对路径 → 本机绝对路径 */
+  /**
+   * NFC 绝对路径 → 磁盘上的原始绝对路径。
+   *
+   * 对外暴露的名字统一 NFC，但磁盘上的名字可能是 NFD 分解形式（例如 Linux 上从 macOS
+   * 共享/工具写入的 \u0060ぎ\u0060 = U+304D + U+3099）。若直接用 NFC 名拼路径会 ENOENT，
+   * 因此这里记录「枚举时见过的原始路径」，abs() 优先还原成磁盘真实名。
+   */
+  private readonly rawPathIndex = new Map<string, string>();
+
+  private nfcKey(absPath: string): string {
+    return absPath.split(path.sep).map((seg) => seg.normalize('NFC')).join(path.sep);
+  }
+
+  private indexRawPath(absPath: string): void {
+    this.rawPathIndex.set(this.nfcKey(absPath), absPath);
+  }
+
+  /** 媒体库内相对路径 → 本机绝对路径（必要时还原为磁盘原始名） */
   abs(relPath: string): string {
-    return relPath ? path.join(this.rootPath, relPath) : this.rootPath;
+    if (!relPath) return this.rootPath;
+    const joined = path.join(this.rootPath, relPath);
+    return this.rawPathIndex.get(this.nfcKey(joined)) || joined;
   }
 
   async stat(relPath: string): Promise<FsStat | null> {
@@ -81,6 +100,8 @@ export class LocalProvider implements FileSystemProvider {
         throw err;
       }
 
+      this.indexRawPath(absChild);
+
       const rel = relPath ? `${relPath}/${name}` : name;
       entries.push({
         name: normalizeName(name),
@@ -102,6 +123,7 @@ export class LocalProvider implements FileSystemProvider {
     const files = await recursiveReaddir(this.abs(relPath));
 
     for (const file of files) {
+      this.indexRawPath(file);
       const rel = toPosixPath(path.relative(this.rootPath, file));
       if (this.isExcluded(rel)) continue;
       yield {
@@ -114,11 +136,17 @@ export class LocalProvider implements FileSystemProvider {
     }
   }
 
-  /** 是否被 config.excludeFolderGlobs 排除 */
+  /**
+   * 是否被 config.excludeFolderGlobs 排除。
+   *
+   * 改造前匹配的是**绝对路径**，改造后按计划改为匹配相对路径。为了不破坏历史配置中
+   * 锚定绝对路径的 glob，这里两者都试：相对路径优先，绝对路径作为兼容回退。
+   */
   isExcluded(relPath: string): boolean {
     const globs = config.excludeFolderGlobs;
     if (!globs || globs.length === 0) return false;
-    return globs.some((rule) => minimatch(relPath, rule));
+    const absPath = this.abs(relPath);
+    return globs.some((rule) => minimatch(relPath, rule) || minimatch(absPath, rule));
   }
 
   async readFile(relPath: string): Promise<Buffer> {

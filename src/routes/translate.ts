@@ -69,7 +69,13 @@ router.put('/translate/:id/:index',
       work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
     } catch (err) { next(err); return; }
 
-    const loc = resolveWork(work);
+    let loc;
+    try {
+      loc = resolveWork(work);
+    } catch {
+      res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
+      return;
+    }
 
     let filePath: string;
     let audioPath: string;

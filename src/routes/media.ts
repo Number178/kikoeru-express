@@ -20,6 +20,32 @@ import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
 
+// 最近失败的转码任务：进行中标记会被清理掉，但失败原因短暂保留，
+// 便于等待该任务的请求快速拿到错误（而不是立刻再发起一次注定失败的重试）
+const transcodeTaskFailures = new Map<string, { message: string; at: number }>();
+const TRANSCODE_FAILURE_TTL_MS = 30 * 1000; // 30 秒
+// 等待其他转码任务的上限，避免上游异常导致请求被永久挂住
+const TRANSCODE_MAX_WAIT_MS = 15 * 60 * 1000; // 15 分钟
+
+function recordTranscodeFailure(identifier: string, message: string) {
+  // 顺带清理过期的失败记录，避免 Map 无限增长
+  const now = Date.now();
+  for (const [key, value] of transcodeTaskFailures) {
+    if (now - value.at > TRANSCODE_FAILURE_TTL_MS) transcodeTaskFailures.delete(key);
+  }
+  transcodeTaskFailures.set(identifier, { message, at: now });
+}
+
+function getRecentTranscodeFailure(identifier: string): { message: string; at: number } | null {
+  const failure = transcodeTaskFailures.get(identifier);
+  if (!failure) return null;
+  if (Date.now() - failure.at > TRANSCODE_FAILURE_TTL_MS) {
+    transcodeTaskFailures.delete(identifier);
+    return null;
+  }
+  return failure;
+}
+
 interface AudioInfo {
   loudnorm: number;
   peakLevels: Array<{ ptsTime: number; peakLevel: number }>;
@@ -159,7 +185,8 @@ router.get('/download/:id/:index',
         } else {
           res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
         }
-      });
+      })
+      .catch(err => next(err));
 });
 
 router.get('/query-lrc/:id/:index',
@@ -279,18 +306,20 @@ router.get('/fetch-lrc/:id/:hash/:ai',
       }
 
       let fileName = "";
+      let fileBuffer: Buffer;
       if (is_ai_lyric) {
-        // ai歌词
+        // ai歌词（始终存放在服务器本地歌词目录）
         const lyricFolder = config.lyricFolderDir;
         fileName = path.join(lyricFolder, `${hash}.lrc`);
+        fileBuffer = fs.readFileSync(fileName);
       } else {
         const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
         const track = tracks[hash];
-        // 本地文件歌词
-        fileName = loc.provider.getLocalPath(resolveTrackPath(loc, track));
+        // 本地文件歌词：本地库与远程库统一经 provider 读取（远程库没有本地路径）
+        fileName = track.title;
+        fileBuffer = await loc.provider.readFile(resolveTrackPath(loc, track));
       }
 
-      const fileBuffer = fs.readFileSync(fileName);
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
@@ -472,15 +501,17 @@ router.get('/check-lrc/:id/:index',
       const bestLrcTrack = matchedTracks[0];
 
       let fileName = "";
+      let fileBuffer: Buffer;
       if (bestLrcTrack.isAI) {
-        // ai歌词
+        // ai歌词（始终存放在服务器本地歌词目录）
         const lyricFolder = config.lyricFolderDir;
         fileName = path.join(lyricFolder, `${bestLrcTrack.hash}.lrc`);
+        fileBuffer = fs.readFileSync(fileName);
       } else {
-        // 本地文件歌词
-        fileName = loc.provider.getLocalPath(resolveTrackPath(loc, bestLrcTrack));
+        // 本地文件歌词：本地库与远程库统一经 provider 读取（远程库没有本地路径）
+        fileName = bestLrcTrack.title;
+        fileBuffer = await loc.provider.readFile(resolveTrackPath(loc, bestLrcTrack));
       }
-      const fileBuffer = fs.readFileSync(fileName);
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
       const fileContent = iconv.decode(fileBuffer, charsetMatch);
 
@@ -531,8 +562,10 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   const tracks = await getTrackList(workId, loc, ensureIsJsonObject(work.memo));
   const track = tracks[hashIndex];
 
-  const fileFullPath = loc.provider.getLocalPath(resolveTrackPath(loc, track));
-  const extName = path.extname(fileFullPath).toLocaleLowerCase();
+  const relPath = resolveTrackPath(loc, track);
+  // ffmpeg/ffprobe 原生支持 http(s) 输入：本地库给绝对路径，远程库给签名直链
+  const source = await loc.provider.resolveSource(relPath);
+  const extName = path.extname(track.title).toLocaleLowerCase();
   if (!supportedMediaExtList.includes(extName)) {
     throw new Error(`Unsupported media type`);
   }
@@ -562,8 +595,23 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
     // 更新转码状态，状态来自fluent-ffmpeg直接输出的进度信息，包含percent/timemark等内容
     transcodeTaskStatus.set(transcodeTaskIdentifier, progressObj);
   }
-  await audioProcessor.convertAudioToM4a(fileFullPath, transcodeTempPath, targetBitRate, onProgress);
-  transcodeTaskStatus.delete(transcodeTaskIdentifier);
+
+  try {
+    await audioProcessor.convertAudioToM4a(source, transcodeTempPath, targetBitRate, onProgress);
+  } catch (err) {
+    // 远程文件不可用（如网盘资源未就绪 / 直链失效）等异常：记录原因并清理临时文件
+    recordTranscodeFailure(transcodeTaskIdentifier, err && err.message ? err.message : String(err));
+    try {
+      fs.rmSync(transcodeTempPath, { force: true });
+    } catch {
+      // 临时文件清理失败不影响主流程
+    }
+    throw err;
+  } finally {
+    // 关键：无论成功、失败还是被中断，都必须移除「进行中」标记。
+    // 否则残留的僵尸状态会让后续同一文件的 /transcode 请求永远停在等待循环里。
+    transcodeTaskStatus.delete(transcodeTaskIdentifier);
+  }
 
   try {
     // 强制覆盖目标文件，由于windows系统可能会有冲突，加一个try catch保护
@@ -606,11 +654,26 @@ router.get('/transcode/:id/:index',
     const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
     // 有正在进行的转码任务，循环等待，直到转码结束（成功 或者 失败）
+    // 必须设置等待上限：上游文件异常等场景下，无上限等待会把请求永久挂住
     const loopWaitMs = 1000;
     let waitCount = 0;
+    let waitedMs = 0;
     while (transcodeTaskStatus.has(transcodeTaskIdentifier)) {
+      if (waitedMs >= TRANSCODE_MAX_WAIT_MS) {
+        console.error(`[transcode] 等待其他转码任务超过 ${TRANSCODE_MAX_WAIT_MS / 60000} 分钟，放弃：${transcodeTaskIdentifier}`);
+        res.status(503).send({ error: '等待其他转码任务超时，请稍后重试' });
+        return;
+      }
       console.log('wait for same transcoding task...', ++waitCount);
       await asleep(loopWaitMs);
+      waitedMs += loopWaitMs;
+    }
+
+    // 前一个任务刚刚失败过：直接把原因返回，避免所有等待者同时重试打爆上游
+    const recentFailure = getRecentTranscodeFailure(transcodeTaskIdentifier);
+    if (recentFailure) {
+      res.status(502).send({ error: `转码失败：${recentFailure.message}` });
+      return;
     }
 
     // 到这里，可能前一个转码任务已经执行完毕，这里再次检查一下对应的转码任务状态，
