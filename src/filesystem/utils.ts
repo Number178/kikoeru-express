@@ -1,12 +1,10 @@
 import fs from 'fs';
 const fsPromises = fs.promises;
 import path from 'path';
-import recursiveReaddir from 'recursive-readdir';
 import iconv from 'iconv-lite';
 import { orderBy } from 'natural-orderby';
 import { joinFragments } from '../routes/utils/url';
 import { config } from '../config';
-import minimatch from 'minimatch';
 import naturalCompare from 'natural-compare-lite';
 import crypto from 'crypto';
 
@@ -19,24 +17,39 @@ import LimitPromise from 'limit-promise';
 const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 import util from 'util';
 import { idNumberToCode } from './idConverter';
-import { AnyFunction } from '../utils/types';
 import child_process from 'child_process';
 const execFile = util.promisify(child_process.execFile);
 
-async function recursiveReaddirWithFilter(dir: string): Promise<string[]> {
-  const files = await recursiveReaddir(dir);
-  if (!config.excludeFolderGlobs) {
-    return files;
-  }
+import { FileSystemProvider, WorkLocation } from './backend/types';
 
-  const filteredFiles = files.filter((file) => 
-    !config.excludeFolderGlobs.some((rule) => minimatch(file, rule))
-  );
-
-  return filteredFiles;
+/**
+ * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
+ * 例如 workRelPath='second/RJ123'、fileRelPath='second/RJ123/sub/a.mp3' → 'sub/a.mp3'。
+ *
+ * 改造前实现为 `file.replace(path.join(dir, '/'), '')`，而 path.join(dir, '/') 归一化后
+ * 会**保留尾部斜杠**（'/a/b' → '/a/b/'），因此结果不带前导斜杠。历史 memo 的
+ * duration/mtime key 都是这个形态（已核对线上数据库），改错会导致已有音频时长全部失效。
+ */
+function toMemoKey(workRelPath: string, fileRelPath: string): string {
+  return path.posix.relative(workRelPath, fileRelPath);
 }
 
-async function getAudioFileDuration(filePath: string) {
+/** 由 ScanFolder 构造可操作的 WorkLocation */
+function scanFolderToLocation(folder: ScanFolder): WorkLocation {
+  return {
+    provider: folder.provider,
+    rootFolderName: folder.rootFolderName,
+    workRelPath: folder.relativePath,
+    writable: folder.provider.writable,
+  };
+}
+
+/**
+ * 用 ffprobe 读取音频时长。
+ * @param source 本地绝对路径，**或** http(s) 直链 URL。ffprobe 原生支持远程输入，
+ *               且只拉取解析元信息所需的一小部分数据（见方案 §1.2a）。
+ */
+async function getAudioFileDuration(source: string) {
   try {
     // 默认环境中已经安装了ffprobe命令
     const { stdout } = await execFile('ffprobe', [
@@ -46,85 +59,95 @@ async function getAudioFileDuration(filePath: string) {
       "format=duration",
       "-of",
       "default=noprint_wrappers=1:nokey=1",
-      filePath,
+      source,
     ]);
     const durationSecs = parseFloat(stdout);
     return durationSecs;
   } catch (err) {
-    console.error(`get duration failed, file = ${filePath}`, err);
+    console.error(`get duration failed, source = ${source}`, err);
   }
   return NaN;
 }
-const getAudioFileDurationLimited = (filePath: string) => limitP.call(getAudioFileDuration, filePath);
+const getAudioFileDurationLimited = (source: string) => limitP.call(getAudioFileDuration, source);
 
 // 是否包含字幕
-// @param {String} dir Work directory (absolute).
-async function isContainLyric(dir: string) {
-  console.log("isContainLyric check dir: ", dir);
-  const files = await recursiveReaddirWithFilter(dir);
-  const lyricFiles = files.filter((file) => {
-    const ext = path.extname(file).toLocaleLowerCase();
-    return supportedSubtitleExtList.includes(ext);
-  });
-  console.log("isContainLyric check all files lenth = ", lyricFiles.length);
-  return lyricFiles.length > 0;
+// @param {WorkLocation} loc 作品位置（本地或远程媒体库）
+async function isContainLyric(loc: WorkLocation) {
+  console.log("isContainLyric check dir: ", loc.rootFolderName + '/' + loc.workRelPath);
+  let lyricFileCount = 0;
+  for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
+    const ext = path.extname(entry.name).toLocaleLowerCase();
+    if (supportedSubtitleExtList.includes(ext)) {
+      lyricFileCount++;
+    }
+  }
+  console.log("isContainLyric check all files lenth = ", lyricFileCount);
+  return lyricFileCount > 0;
 }
 
 // 从文件系统，抓取单个作品本地文件的杂项信息：
 //  * 音频文件对应的时长
-//  * TODO：文件hash
-// work_id: number
-// dir: string, absolute path
+//  * 是否包含本地字幕
+// loc: WorkLocation 作品位置（本地或远程媒体库）
 // return json object:
 //  {
-//    duration: {
-//        // 注意：windows下，这个路径用 \ 分隔，其他系统下这里用 / 分隔
-//      'relative/path/to/audio1.mp3': 334.23, // seconds
-//      'relative/path/to/audio2.mp3': 34.3, // seconds
-//      'relative/directory/to/audio2.wav': 34.23, // seconds
-//    }
+//    duration: { '/sub/audio1.mp3': 334.23, ... }, // 相对作品目录、带前导 '/'，单位为秒
+//    mtime:    { '/sub/audio1.mp3': 1712345678901 },
+//    isContainLyric: boolean,
 //  }
-async function scrapeWorkMemo(dir: string, oldMemo: Record<string, unknown>) {
-  const files = await recursiveReaddirWithFilter(dir);
-  // Filter out any files not matching these extensions
+async function scrapeWorkMemo(loc: WorkLocation, oldMemo: Record<string, unknown>) {
   const oldMemoMtime: Record<string, number> = (oldMemo.mtime as Record<string, number>) || {};
   const oldMemoDuration: Record<string, number> = (oldMemo.duration as Record<string, number>) || {};
   const memo: { duration: Record<string, number>; isContainLyric: boolean; mtime: Record<string, number> } = { duration: {}, isContainLyric: false, mtime: {} };
-  await Promise.all(files
-    .filter((file) => {
-      const ext = path.extname(file).toLowerCase();
-      if (supportedSubtitleExtList.includes(ext)) {
-        memo.isContainLyric = true;
-      }
-      return supportedMediaExtList.includes(ext);
-    }) // filter
-    .map((file) => ({
-        fullPath: file,
-        shortPath: file.replace(path.join(dir, '/'), '') // 注意这里replace根本没起作用...
-      })
-    ) // map
-    .map(async (fileDict) => {
-      const fstat = fs.statSync(fileDict.fullPath);
-      const newMTime = Math.round(fstat.mtime.getTime());
-      const oldMTime = oldMemoMtime[fileDict.shortPath];
-      const oldDuration = oldMemoDuration[fileDict.shortPath];
-      
-      if (oldMTime === undefined // 音频文件是新增的
-        || oldDuration === undefined // 此前没有更新过这个文件的duration
-        || oldMTime !== newMTime // 或者音频文件的最后修改时间和之前的memo记录不一致，说明文件有修改
-      ) { // 更新duration和mtime
-        console.log(`update data on file: ${fileDict.fullPath}, fstate.mtime: ${fstat.mtime.getTime()}, `);
-        memo.mtime[fileDict.shortPath] = newMTime;
-        const duration = await getAudioFileDurationLimited(fileDict.fullPath);
-        if (! isNaN(duration) && typeof(duration) === 'number') {
-          memo.duration[fileDict.shortPath] = duration;
-        }
-      } else { // 使用老的文件信息
-        memo.mtime[fileDict.shortPath] = oldMTime;
-        memo.duration[fileDict.shortPath] = oldDuration;
-      }
-    }) // map get duration
-  ); // Promise.all
+
+  // 收集音频文件（provider 已应用 excludeFolderGlobs 过滤）
+  const audioFiles: { relPath: string; memoKey: string }[] = [];
+  for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
+    const ext = path.extname(entry.name).toLowerCase();
+    if (supportedSubtitleExtList.includes(ext)) {
+      memo.isContainLyric = true;
+    }
+    if (supportedMediaExtList.includes(ext)) {
+      audioFiles.push({ relPath: entry.relPath, memoKey: toMemoKey(loc.workRelPath, entry.relPath) });
+    }
+  }
+
+  const computed = await Promise.all(audioFiles.map(async (file) => {
+    const fstat = await loc.provider.stat(file.relPath);
+    if (!fstat) {
+      // 枚举到却查不到：不作为「文件已删除」处理，直接跳过，避免误清历史时长记录
+      return null;
+    }
+    const newMTime = Math.round(fstat.mtimeMs);
+    const oldMTime = oldMemoMtime[file.memoKey];
+    const oldDuration = oldMemoDuration[file.memoKey];
+
+    if (oldMTime === undefined // 音频文件是新增的
+      || oldDuration === undefined // 此前没有更新过这个文件的duration
+      || oldMTime !== newMTime // 或者音频文件的最后修改时间和之前的memo记录不一致，说明文件有修改
+    ) { // 更新duration和mtime
+      console.log(`update data on file: ${file.relPath}, fstate.mtime: ${newMTime}, `);
+      const source = await loc.provider.resolveSource(file.relPath);
+      const duration = await getAudioFileDurationLimited(source);
+      return {
+        memoKey: file.memoKey,
+        mtime: newMTime,
+        duration: (!isNaN(duration) && typeof(duration) === 'number') ? duration : undefined,
+      };
+    }
+    // 使用老的文件信息
+    return { memoKey: file.memoKey, mtime: oldMTime, duration: oldDuration as number | undefined };
+  })); // Promise.all
+
+  // 按枚举顺序回填：保证 memo 的 key 顺序稳定，不依赖异步完成顺序
+  // （改造前依赖 ffprobe 的完成顺序，同一份数据每次序列化结果可能不同）
+  for (const item of computed) {
+    if (!item) continue;
+    memo.mtime[item.memoKey] = item.mtime;
+    if (item.duration !== undefined) {
+      memo.duration[item.memoKey] = item.duration;
+    }
+  }
   return memo;
 }
 
@@ -132,64 +155,61 @@ async function scrapeWorkMemo(dir: string, oldMemo: Record<string, unknown>) {
  * Returns list of playable tracks in a given folder. Track is an object
  * containing 'title', 'subtitle' and 'hash'.
  * @param {Number} id Work identifier. Currently, RJ/RE code.
- * @param {String} dir Work directory (absolute).
- * @param {readMemo} at least a empty object, or { duration: { "relative/path/audio.mp3": 33, "audio2.mp3": 22 }} for storage audio file duration
+ * @param {WorkLocation} loc 作品位置（本地或远程媒体库）
+ * @param {readMemo} at least a empty object, or { duration: { "/sub/audio.mp3": 33 }} for storage audio file duration
  */
-const getTrackList = async function (id: number, dir: string, readMemo: { duration?: Record<string, number> }) {
+const getTrackList = async function (id: number, loc: WorkLocation, readMemo: { duration?: Record<string, number> }) {
   try {
-    const files = await recursiveReaddirWithFilter(dir);
-    // Filter out any files not matching these extensions
-    const filteredFiles = files.filter((file) => {
-      const ext = path.extname(file).toLowerCase();
+    const items: { title: string; ext: string; shortFilePath: string }[] = [];
 
-      return (
-        supportedMediaExtList.includes(ext)
+    for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
+      const ext = path.extname(entry.name).toLowerCase();
+
+      if (!(supportedMediaExtList.includes(ext)
         || supportedSubtitleExtList.includes(ext)
         || supportedImageExtList.includes(ext)
         || ext === '.txt'
-        || ext === '.pdf'
-      );
-    });
+        || ext === '.pdf')) {
+        continue;
+      }
 
-    const mappedFiles = filteredFiles.map((file) => {
-      const shortFilePath = file.replace(path.join(dir, '/'), ''); // 注意这里replace根本没起作用...
-      const dirName = path.dirname(shortFilePath);
+      items.push({
+        title: entry.name,
+        ext,
+        // memo / track 的 key：相对作品目录、无前导斜杠，与改造前保持一致
+        shortFilePath: toMemoKey(loc.workRelPath, entry.relPath),
+      });
+    }
 
+    // subtitle 形态与改造前一致：子目录为 'sub'，作品根目录下的文件为 null
+    const mappedFiles = items.map((item) => {
+      const dirName = path.posix.dirname(item.shortFilePath);
       return {
-        title: path.basename(file),
+        title: item.title,
         subtitle: dirName === '.' ? null : dirName,
-        ext: path.extname(file).toLowerCase(),
-        fullPath: file, // 给后面获取音频时长提供文件的全路径
-        shortFilePath,
+        ext: item.ext,
+        shortFilePath: item.shortFilePath,
       };
     });
     // Sort by folder and title
     const sortedFiles = orderBy(mappedFiles, [v => v.subtitle, v => v.title, v => v.ext]);
 
-    // Add hash to each file
-    const sortedHashedFiles = sortedFiles.map(
-      (file, index) => ({
+    const durationMemo = readMemo.duration ?? { /* fallback */ };
+    // Add hash to each file, and attach duration for audio
+    const filesAddAudioDuration = await Promise.all(sortedFiles.map(async (file, index) => {
+      const track = {
         title: file.title,
         subtitle: file.subtitle,
         hash: `${id}/${index}`,
         ext: file.ext,
-        fullPath: file.fullPath, // 给后面获取音频时长提供文件的全路径
-        shortFilePath: file.shortFilePath,
         duration: undefined as number | undefined,
-      }),
-    );
+      };
 
-    const durationMemo = readMemo.duration ?? { /* fallback */ };
-    // add duration for each audio 
-    const filesAddAudioDuration = await Promise.all(sortedHashedFiles.map(async (file) => {
-      if (supportedMediaExtList.includes(file.ext) && (undefined !== durationMemo[file.shortFilePath])) {
-        file.duration = durationMemo[file.shortFilePath];
+      if (supportedMediaExtList.includes(track.ext) && (undefined !== durationMemo[file.shortFilePath])) {
+        track.duration = durationMemo[file.shortFilePath];
       }
-      // 移除fullPath信息
-      delete file.fullPath;
-      delete file.shortFilePath;
 
-      return file;
+      return track;
     }));
 
     return filesAddAudioDuration;
@@ -210,7 +230,7 @@ function splitPathFolders(path: string) {
  * @param {Array} tracks 
  * @param {String} workTitle 
  */
-const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: string; ext: string; duration?: number }>, workTitle: string, workDir: string, rootFolder: { name: string; path: string }) => {
+const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: string; ext: string; duration?: number }>, workTitle: string, workDir: string, rootFolderName: string) => {
   const tree: TreeNode[] = [];
 
   // 插入文件夹
@@ -246,8 +266,8 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
     // If the folder is deeper:
     // /media/stream/VoiceWork/second/RJ123456/subdirs/track.mp3
     // /media/download/VoiceWork/second/RJ123456/subdirs/track.mp3
-    let offloadStreamUrl = joinFragments(config.offloadStreamPath, rootFolder.name, workDir, track.subtitle || '', track.title);
-    let offloadDownloadUrl = joinFragments(config.offloadDownloadPath, rootFolder.name, workDir, track.subtitle || '', track.title);
+    let offloadStreamUrl = joinFragments(config.offloadStreamPath, rootFolderName, workDir, track.subtitle || '', track.title);
+    let offloadDownloadUrl = joinFragments(config.offloadDownloadPath, rootFolderName, workDir, track.subtitle || '', track.title);
     if (process.platform === 'win32') {
       offloadStreamUrl = offloadStreamUrl.replace(/\\/g, '/');
       offloadDownloadUrl = offloadDownloadUrl.replace(/\\/g, '/');
@@ -454,41 +474,26 @@ function matchWorkCode(folderName: string) {
 }
 // 结合 isWorkFolderName和matchWorkCode对一个连续的路径进行匹配，返回第一个匹配到的RJ号或CC号
 function tryMatchWorkCodeFromTopPath(relativePath: string) {
-  const parts = relativePath.split(path.sep);
+  const parts = relativePath.split('/');
   for (const part of parts) {
     if (isWorkFolderName(part)) {
       const code = matchWorkCode(part);
       const codeIndex = parts.indexOf(part);
-      const codeFolderPath = parts.slice(0, codeIndex + 1).join(path.sep);
+      const codeFolderPath = parts.slice(0, codeIndex + 1).join('/');
       return { code, codeFolderPath };
     }
   }
   return null;
 }
 
-// 根据 root_folder name 获取作品的绝对路径
-function getWorkActualPath(rootFolderName: string, relativePath: string) {
-  const rootFolder = config.rootFolders.find(rf => rf.name === rootFolderName);
-  if (!rootFolder) {
-    throw new Error(`找不到对应的 rootFolder: ${rootFolderName}`);
-  }
-  return path.join(rootFolder.path, relativePath);
-}
-
 export interface ScanFolder {
-  absolutePath: string;
+  /** 该作品所属的媒体库后端（本地或远程） */
+  provider: FileSystemProvider;
+  /** 相对媒体库根的 POSIX 路径，例如 "second/RJ123456" */
   relativePath: string;
   rootFolderName: string;
   code: string;
 }
-interface MiniConsole {
-  log: AnyFunction;
-  info: AnyFunction;
-  debug: AnyFunction;
-  warn: AnyFunction;
-  error: AnyFunction;
-}
-
 /** Tree node used by toTree */
 interface TreeNode {
   type: 'folder' | 'text' | 'image' | 'other' | 'audio';
@@ -511,39 +516,25 @@ interface TrackItem {
   ext: string;
   duration?: number;
 }
-async function* getFolderList(rootFolder: { name: string; path: string }, current = '', depth = 0, logger: MiniConsole = console ): AsyncGenerator<ScanFolder> { // 异步生成器函数 async function*() {}
-  // 浅层遍历
-  const folders = await fs.promises.readdir(path.join(rootFolder.path, current));    
+async function* getFolderList(provider: FileSystemProvider, current = '', depth = 0): AsyncGenerator<ScanFolder> {
+  // 浅层遍历（本地/远程差异由 provider 负责）
+  const entries = await provider.list(current);
 
-  for (const folder of folders) {
-    const absolutePath = path.resolve(rootFolder.path, current, folder);
-    const relativePath = path.join(current, folder);
+  for (const entry of entries) {
+    if (!entry.isDir) continue;
 
-    try {
-     
-      if ((await fs.promises.stat(absolutePath)).isDirectory()) { // 检查是否为文件夹
-          if (isWorkFolderName(folder)) { // 检查文件夹名称中是否含有RJ号
-            // Found a work folder, don't go any deeper.
-            yield {
-              absolutePath,
-              relativePath,
-              rootFolderName: rootFolder.name,
-              code: tryNormalizeCode(matchWorkCode(folder).toUpperCase())
-            };
-          } else if (depth + 1 < config.scannerMaxRecursionDepth) {
-            // 若文件夹名称中不含有RJ号，就进入该文件夹内部
-            // Found a folder that's not a work folder, go inside if allowed.
-            yield* getFolderList(rootFolder, relativePath, depth + 1);
-          }
-        }
-    } catch (err) {
-      if (err.code === 'EPERM') {
-        if (err.path && !err.path.endsWith('System Volume Information')) {
-          logger.error(` ! 无法访问 ${err.path}`);
-        }
-      } else {
-        throw err;
-      }
+    if (isWorkFolderName(entry.name)) { // 检查文件夹名称中是否含有RJ号
+      // Found a work folder, don't go any deeper.
+      yield {
+        provider,
+        relativePath: entry.relPath,
+        rootFolderName: provider.name,
+        code: tryNormalizeCode(matchWorkCode(entry.name).toUpperCase())
+      };
+    } else if (depth + 1 < config.scannerMaxRecursionDepth) {
+      // 若文件夹名称中不含有RJ号，就进入该文件夹内部
+      // Found a folder that's not a work folder, go inside if allowed.
+      yield* getFolderList(provider, entry.relPath, depth + 1);
     }
   }
 }
@@ -823,5 +814,5 @@ export {
   isWorkFolderName,
   matchWorkCode,
   tryMatchWorkCodeFromTopPath,
-  getWorkActualPath,
+  scanFolderToLocation,
 };

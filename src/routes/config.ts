@@ -1,15 +1,26 @@
 import _ from 'lodash';
 import express from 'express';
 const router = express.Router();
-import { config, setNewConfigValue, getSharedConfig } from '../config';
+import { config, setNewConfigValue, getSharedConfig, CREDENTIAL_PLACEHOLDER } from '../config';
 import { resolveTagName } from '../scraper/dlsite-tag-map';
 import { knex } from '../database/db';
+import { initProviders } from '../filesystem/backend/registry';
 
 const filterConfig = (_config: unknown, option = 'read') => {
   const currentConfig = config;
   const configClone = _.cloneDeep(_config) as Record<string, unknown>;
   delete configClone.md5secret;
   delete configClone.jwtsecret;
+
+  // 媒体库凭据脱敏（读取时）
+  const cloneRootFolders = configClone.rootFolders as Array<Record<string, unknown>> | undefined;
+  if (option === 'read' && Array.isArray(cloneRootFolders)) {
+    for (const rf of cloneRootFolders) {
+      if (rf && typeof rf === 'object' && rf.password) {
+        rf.password = CREDENTIAL_PLACEHOLDER;
+      }
+    }
+  }
   if (option === 'write') {
     delete configClone.production;
     if (process.env.NODE_ENV === 'production' || currentConfig.production) {
@@ -47,6 +58,9 @@ router.put('/admin', async (req: express.Request & { user?: { name: string, grou
 
       // Note: setNewConfigValue uses Object.assign to merge new configs
       setNewConfigValue(newConfigValues);
+
+      // 媒体库增删改后必须重建 provider 注册表，否则主进程会找不到新配置的媒体库
+      await initProviders();
 
       // tagLanguage 变化时，同步更新 t_tag 表中的标签名
       if (newTagLanguage && newTagLanguage !== oldTagLanguage) {

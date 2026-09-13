@@ -306,7 +306,17 @@ router.post('/',
     const overwrite = req.body.overwrite;
     const treeTracks = req.body.treeTracks;
 
-    const rootFolderPath = rootConfig.rootFolders.filter(x => x.name == rootFolderName)[0].path;
+    const targetRootFolder = rootConfig.rootFolders.find(x => x.name === rootFolderName);
+    if (!targetRootFolder) {
+      res.status(500).send({ success: false, error: "root folder not found: " + rootFolderName });
+      return;
+    }
+    // 同步是写入行为，只能以本地媒体库为目标
+    if (targetRootFolder.type === 'openlist') {
+      res.status(501).send({ success: false, error: `远程媒体库不支持同步写入: ${rootFolderName}` });
+      return;
+    }
+    const rootFolderPath = targetRootFolder.path;
     if (!fs.existsSync(rootFolderPath) || !fs.statSync(rootFolderPath).isDirectory()) {
       res.status(500).send({ success: false, error: "root folder path not exists: " + rootFolderPath });
       return;

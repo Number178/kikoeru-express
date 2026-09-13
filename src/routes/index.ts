@@ -10,7 +10,6 @@ import play_histroy from './play_histroy';
 import translate from './translate';
 import edit from './edit';
 import syncer from './syncer';
-import filemanager from './filemanager';
 import metadata from './metadata';
 
 // Health check endpoint
@@ -34,7 +33,6 @@ router.use('/histroy', play_histroy);
 router.use('/lyric', translate);
 router.use('/edit', edit);
 router.use('/syncer', syncer);
-router.use('/filemanager', filemanager);
 router.use('/', metadata);
 
 export default router;

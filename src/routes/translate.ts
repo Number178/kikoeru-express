@@ -7,6 +7,7 @@ import { query, param, body } from 'express-validator';
 import * as db from '../database/db';
 import { config } from '../config';
 import { getTrackList } from '../filesystem/utils';
+import { resolveWork, resolveTrackPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
 import { AILyricTaskStatus } from '../common';
 import { joinFragments } from './utils/url';
@@ -63,26 +64,21 @@ router.put('/translate/:id/:index',
     const work_id = parseInt(req.params.id as string);
     const file_id = req.params.index as string;
 
-    let work = null;
+    let work;
     try {
       work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
     } catch (err) { next(err); return; }
 
-    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-    if (!rootFolder) {
-        res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器`});
-      return;
-    }
+    const loc = resolveWork(work);
 
     let filePath: string;
     let audioPath: string;
     try {
-      const workDir = path.join(rootFolder.path, work.dir);
-      const tracks = await getTrackList(work_id, workDir, {/* dummy memo */} );
+      const tracks = await getTrackList(work_id, loc, {/* dummy memo */} );
       const track = tracks[Number(file_id)];
-      audioPath = path.join(track.subtitle || '', track.title);
-      filePath = path.join(workDir, audioPath);
-      if (!fs.existsSync(filePath)) {
+      audioPath = path.posix.join(track.subtitle || '', track.title);
+      filePath = resolveTrackPath(loc, track);
+      if (!(await loc.provider.exists(filePath))) {
         res.status(500).send({error: `找不到具体的音频文件: "${filePath}"，请尝试重启服务器`});
         return;
       }
@@ -283,16 +279,25 @@ router.get('/translate/download',
         .where('t_translate_task.secret', '=', secret)
         .first();
     
-        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === task.root_folder);
+        const loc = resolveWork(task as { root_folder: string; dir: string });
 
-      if (rootFolder) {
-        // Offload from express, 302 redirect to a virtual directory in a reverse proxy like Nginx
+      if (loc) {
+        const relPath = path.posix.join(loc.workRelPath, task.audio_path);
+        const target = await loc.provider.resolveMedia(relPath, 'download');
+
+        // 远程媒体库：302 到签名直链
+        if (target.type === 'redirect') {
+          res.redirect(target.url);
+          return;
+        }
+
+        // 本地媒体库：Offload from express, 302 redirect to a virtual directory in a reverse proxy like Nginx
         if (config.offloadMedia) {
           // Path controlled by config.offloadMedia and config.offloadDownloadPath
           // By default: /media/download/VoiceWork/RJ123456/subdirs/track.mp3
           // If the folder is deeper: /media/download/VoiceWork/second/RJ123456/subdirs/track.mp3
           const baseUrl = config.offloadDownloadPath;
-          let offloadUrl = joinFragments(baseUrl, rootFolder.name, task.dir, task.audio_path);
+          let offloadUrl = joinFragments(baseUrl, loc.rootFolderName, loc.workRelPath, task.audio_path);
           if (process.platform === 'win32') {
             offloadUrl = offloadUrl.replace(/\\/g, '/');
           }
@@ -302,7 +307,7 @@ router.get('/translate/download',
           res.redirect(offloadUrl);
         } else {
           // By default, serve file through express
-          res.download(path.join(rootFolder.path, task.dir, task.audio_path));
+          res.download(target.path);
         }
       } else {
         res.status(500).send({error: `找不到文件夹: "${task.root_folder}"，请尝试重启服务器或重新扫描.`});

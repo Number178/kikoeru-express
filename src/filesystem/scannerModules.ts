@@ -6,7 +6,9 @@ import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite, newDLSiteDynam
 import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
-import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, ScanFolder } from './utils';
+import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, scanFolderToLocation, ScanFolder } from './utils';
+import { initProviders, listProviders, resolveWork, tryGetProvider } from './backend/registry';
+import type { WorkLocation } from './backend/types';
 import { nameToUUID } from '../scraper/utils';
 import { config } from '../config';
 import { updateLock } from '../upgrade';
@@ -265,20 +267,20 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, hasL
 // 插入一个自定义作品
 // 如果插入成功，返回插入的meta信息，并且会自动分配一个自定义作品id，在meta.id中存储
 // 如果插入失败，返回null
-async function insertCustomMetadata(code: string, productAbsoluteFolder: string, rootFolderName: string, dir: string, hasLyric: boolean): Promise<WorkMetadata | null> {
+async function insertCustomMetadata(code: string, loc: WorkLocation, hasLyric: boolean): Promise<WorkMetadata | null> {
   const initCustomCodeRegex = /CC\d{6,}/g;
   const initMeta: Record<string, unknown> = {
     "tags": [] as unknown[],
     "vas": [
       defaultNVA,
     ] as unknown[],
-    "title": path.basename(dir).replace(initCustomCodeRegex, ""), // 用文件夹名作为初始名字
+    "title": path.posix.basename(loc.workRelPath).replace(initCustomCodeRegex, ""), // 用文件夹名作为初始名字
     "circle": {
         "id": 0,
         "name": "自定义社团"
     },
-    rootFolderName,
-    dir,
+    rootFolderName: loc.rootFolderName,
+    dir: loc.workRelPath,
     lyric_status: hasLyric ? "local" : "",
     "nsfw": true,
     "release": "2025-01-01",
@@ -302,13 +304,20 @@ async function insertCustomMetadata(code: string, productAbsoluteFolder: string,
   LOG.task.add(rjcode);
   LOG.task.info(rjcode, `新增自定义作品，配置code为：${rjcode}`);
 
-  const dirname = path.dirname(productAbsoluteFolder);
-  const basename = path.basename(productAbsoluteFolder);
+  const basename = path.posix.basename(loc.workRelPath);
   const newBasename = basename.replace(initCustomCodeRegex, rjcode);
-  const newAbsolutePath = path.join(dirname, newBasename);
-  const newDirInRootFolder = dir.replace(basename, newBasename);
-  fs.renameSync(productAbsoluteFolder, newAbsolutePath);
-  initMeta.dir = newDirInRootFolder;
+  const newWorkRelPath = path.posix.join(path.posix.dirname(loc.workRelPath), newBasename);
+
+  // 改名是 CC 作品的**强制前置步骤**（S11/D11）：不改名的话所有 CC 作品都叫 CC000000 会互相冲突。
+  // 因此改名失败必须放弃入库 —— 此时尚未写入任何 t_work 记录，直接返回 null 即可，不做回滚删除。
+  try {
+    await loc.provider.rename(loc.workRelPath, newWorkRelPath);
+  } catch (err) {
+    LOG.task.error(rjcode, `重命名作品文件夹失败，放弃该作品入库：${err.message}`);
+    return null;
+  }
+
+  initMeta.dir = newWorkRelPath;
   LOG.task.info(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
 
   try {
@@ -418,6 +427,8 @@ async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<
  * @param {string} folder 音声文件夹对象 { relativePath: '相对路径', rootFolderName: '根文件夹别名', id: '音声ID' }
  */
 async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 'failed'> {
+  const loc = scanFolderToLocation(folder);
+
   const res = await db.knex('t_work')
     .select('id')
     .where('id', '=', idConverter.codeToIdNumber(folder.code))
@@ -436,16 +447,16 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
       coverResult = "skipped";
     } else {
       // 新增的自定义编码作品
-      const hasLyric = await isContainLyric(folder.absolutePath);
+      const hasLyric = await isContainLyric(loc);
       LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
 
       LOG.task.info(rjcode, `扫描音频文件时长`);
       const memo = await scrapeWorkMemo(
-        folder.absolutePath,
+        loc,
         { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
       );
 
-      const insertedMetaOrNull = await insertCustomMetadata(folder.code, folder.absolutePath, folder.rootFolderName, folder.relativePath, hasLyric);
+      const insertedMetaOrNull = await insertCustomMetadata(folder.code, loc, hasLyric);
       if (!insertedMetaOrNull) {
         return 'failed';
       }
@@ -459,15 +470,15 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
     coverResult = 'skipped';
   } else {
     LOG.task.add(rjcode);
-    LOG.task.info(rjcode, `发现新文件夹: "${folder.absolutePath}"`);
+    LOG.task.info(rjcode, `发现新文件夹: [${loc.rootFolderName}] ${loc.workRelPath}`);
 
     // 检查本地字幕
-    const hasLyric = await isContainLyric(folder.absolutePath);
+    const hasLyric = await isContainLyric(loc);
     LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
 
     LOG.task.info(rjcode, `扫描音频文件时长`);
     const memo = await scrapeWorkMemo(
-      folder.absolutePath,
+      loc,
       { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
     );
     
@@ -513,34 +524,92 @@ async function processFolderLimited(folder: ScanFolder): ReturnType<typeof proce
 
 /**
  * 清理本地不再存在的音声: 将其元数据从数据库中移除，并删除其封面图片
+ *
+ * 注意：该操作已从全量扫描流程中**独立出来**（见 filesystem/cleanupScanner.ts），
+ * 改为由用户在管理后台手动触发。原因是每次扫描都对全库作品做一次存在性检查，
+ * 在远程媒体库接入后会变成「作品数 × 一次网络请求」的固定开销。
+ * @param workId 可选，指定后只检查该作品
  */
-async function performCleanup() {
+export async function performCleanup(workId?: number) {
+  // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
+  await initProviders();
+
   const trxProvider = db.knex.transactionProvider();
   const trx = await trxProvider();
-  const works = await trx('t_work').select('id', 'root_folder', 'dir');
+  const baseQuery = trx('t_work').select('id', 'root_folder', 'dir');
+  const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
+
+  LOG.main.info(workId
+    ? `开始清理失效作品 (作品 ${idConverter.idNumberToCode(workId)})`
+    : '开始清理失效作品');
+  LOG.main.info(`共 ${works.length} 个作品，开始检查其文件夹是否仍然存在...`);
+
+  const counts = {
+    removed: 0, // 已从数据库中移除
+    kept: 0,    // 文件夹仍然存在，保留
+    failed: 0,  // 清理过程中出错
+  };
 
   await Promise.all(works.map(async (work) => {
-    // 检查每个音声的根文件夹或本地路径是否仍然存在
-    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-    if (rootFolder && fs.existsSync(path.join(rootFolder.path, work.dir))) {
-      // 仍然存在，则不做清理
+    const rjcode = idConverter.idNumberToCode(work.id); // zero-pad to 6 digits
+
+    // 检查作品所属的媒体库与路径是否仍然存在。
+    // 注意：必须严格区分「明确不存在」与「查询失败（网络/鉴权等）」——
+    // 后者若被误判为已删除，会造成批量误删用户数据（见方案 §8.1）。
+    let loc: WorkLocation | null;
+    try {
+      loc = resolveWork(work);
+    } catch {
+      // 配置里已找不到该媒体库：与改造前一致，视为不存在，继续走清理
+      loc = null;
+    }
+
+    if (loc) {
+      let exists: boolean;
+      try {
+        exists = await loc.provider.exists(loc.workRelPath);
+      } catch (err) {
+        counts.failed++;
+        LOG.main.error(`[${rjcode}] 检查作品文件夹时出错，已跳过（不视为已删除）：${err.message}`);
+        return;
+      }
+      if (exists) {
+        // 仍然存在，则不做清理
+        counts.kept++;
+        return;
+      }
+    }
+
+    try {
+      await db.removeWork(work.id, trxProvider); // 将其数据项从数据库中移除
+      counts.removed++;
+      LOG.main.log(`[${rjcode}] 作品文件夹已不存在，已移除其数据`);
+    } catch (err) {
+      counts.failed++;
+      LOG.main.error(`[${rjcode}] 在清理数据过程中出错: ${err.message}`);
       return;
     }
 
-    await db.removeWork(work.id, trxProvider); // 将其数据项从数据库中移除
-    const rjcode = idConverter.idNumberToCode(work.id); // zero-pad to 6 digits
     try {
       // 然后删除其封面图片
-      deleteCoverImageFromDisk(rjcode);    
+      deleteCoverImageFromDisk(rjcode);
     } catch(err) {
-      if (err && err.code !== 'ENOENT') { 
-          LOG.main.error(`[${rjcode}] 在删除封面过程中出错: ${err.message}`);
+      if (err && err.code !== 'ENOENT') {
+        LOG.main.error(`[${rjcode}] 在删除封面过程中出错: ${err.message}`);
       }
     }
   }));
 
-  trx.commit();
-};
+  await trx.commit();
+
+  const message = `清理完成: 移除 ${counts.removed} 个，保留 ${counts.kept} 个，失败 ${counts.failed} 个.`;
+  LOG.finish(message);
+  await waitIpcFlush();
+  db.knex.destroy();
+  // 单个作品清理失败已在上面逐条记录，并在 finish 消息中汇总；
+  // 与 performCoverScan 保持一致，不通过退出码再抛一次 SCAN_ERROR（会与 SCAN_FINISHED 竞争）
+  process.exit(0);
+}
 
 // 修复以往的数据库问题，老逻辑了，不太清楚具体修复的问题是什么，先放在这里
 // 成功返回true，失败返回false
@@ -565,30 +634,13 @@ async function fixVADatabase() {
   return success;
 }
 
-// 尝试清理不存在的数据，该阶段可能会根据用户配置跳过
-// 如果清理过程中发生一场则杀死该进程
-async function tryCleanupStage() {
-  if (config.skipCleanup) {
-    LOG.main.info('跳过清理“不存在的音声数据”');
-  } else {
-    try {
-      LOG.main.info('清理本地不再存在的音声的数据与封面图片...');
-      await performCleanup();
-      LOG.main.info('清理完成. 现在开始扫描...');
-    } catch(err) {
-      LOG.main.error(`在执行清理过程中出错: ${err.message}`);
-      process.exit(1);
-    }
-  }
-}
-
 // 尝试扫描所有媒体库的文件夹
 // 返回扫描得到的work的文件夹
 async function tryScanRootFolders(): Promise<Array<ScanFolder>> {
   let folderList: Array<ScanFolder> = [];
   try {
-    for (const rootFolder of config.rootFolders) {
-      for await (const folder of getFolderList(rootFolder, '', 0, LOG.main)) {
+    for (const provider of listProviders()) {
+      for await (const folder of getFolderList(provider, '', 0)) {
         folderList.push(folder);
       }
     }
@@ -639,9 +691,7 @@ async function tryProcessFolderListParallel(folderList: Array<ScanFolder>) {
 
         // 打印音声文件夹的绝对路径
         duplicateSet[key].forEach((folder) => {
-          const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === folder.rootFolderName);
-          const absolutePath = path.join(rootFolder.path, folder.relativePath);
-          LOG.main.info(`--> ${absolutePath}`);
+          LOG.main.info(`--> [${folder.rootFolderName}] ${folder.relativePath}`);
         });
       }
     }
@@ -674,9 +724,13 @@ async function tryProcessFolderListParallel(folderList: Array<ScanFolder>) {
 
 /**
  * 执行扫描
- * createCoverFolder => createSchema => cleanup => getAllFolderList => processAllFolder
+ * createCoverFolder => createSchema => fixVADatabase => getAllFolderList => processAllFolder
+ * （不再包含 cleanup：清理已独立为手动操作，见 cleanupScanner.ts）
  */
 async function performScan() {
+  // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
+  await initProviders();
+
   if (!fs.existsSync(config.coverFolderDir)) {
     try {
       fs.mkdirSync(config.coverFolderDir, { recursive: true });
@@ -687,8 +741,6 @@ async function performScan() {
   }
 
   const fixVADatabaseSuccess = await fixVADatabase();
-  await tryCleanupStage();
-
   const folderList = await tryScanRootFolders();
   const folderResult = await tryProcessFolderListParallel(folderList);
 
@@ -819,19 +871,18 @@ async function scanWorkFile(work: { dir: string; id: number; memo?: string; root
   LOG.main.info(`扫描进度：${index+1}/${total}`);
 
   try {
-    const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-    if (!rootFolder) return "skipped";
+    if (!tryGetProvider(work.root_folder)) return "skipped";
+    const loc = resolveWork(work as { root_folder: string; dir: string });
 
     // lyric status
-    const absoluteWorkDir = path.join(rootFolder.path, work.dir);
-    const hasLocalLyric = await isContainLyric(absoluteWorkDir);
+    const hasLocalLyric = await isContainLyric(loc);
     if (await db.updateWorkLocalLyricStatus(hasLocalLyric, work.lyric_status, work.id)) {
       LOG.main.info(`[${rjcode}] 歌词状态发生改变`);
     }
 
     // work memo, for instance, memorize all audio durations
     const memo = await scrapeWorkMemo(
-      absoluteWorkDir,
+      loc,
       (// 传入旧memo
         work.memo
         ? ensureIsJsonObject(work.memo) // 如果work中有memo，就直接用作旧memo
@@ -851,6 +902,9 @@ async function scanWorkFileLimited(work: unknown, index: number, total: number):
   return limitP.call(scanWorkFile, work, index, total);
 }
 async function performWorkFileScan() {
+  // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
+  await initProviders();
+
   LOG.main.info(`扫描本地文件开始`);
   const works = await db.knex('t_work').select('id', "root_folder", "dir", "lyric_status", "memo");
   LOG.main.info(`总计 ${works.length} 个作品`);

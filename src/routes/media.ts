@@ -8,6 +8,7 @@ import path from 'path';
 import jschardet from 'jschardet';
 import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
+import { resolveWork, resolveTrackPath, requireLocalRoot } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
 import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
@@ -46,35 +47,53 @@ router.get('/stream/:id/:index',
       .where('id', '=', req.params.id)
       .first()
       .then((work) => {
-        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
-            .then((tracks) => {
+        const loc = resolveWork(work);
+        if (loc) {
+          getTrackList(req.params.id, loc, ensureIsJsonObject(work.memo))
+            .then(async (tracks) => {
               const track = tracks[req.params.index];
+              const relPath = resolveTrackPath(loc, track);
+              const extName = path.extname(track.title).toLocaleLowerCase();
+              const isTextFile = extName === '.txt' || extName === '.lrc';
 
-              const fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
-              const extName = path.extname(fileName).toLocaleLowerCase();
-              if (extName === '.txt' || extName === '.lrc') {
-                const fileBuffer = fs.readFileSync(fileName);
-                const charsetMatch = jschardet.detect(fileBuffer).encoding;
-                if (charsetMatch) {
-                  res.setHeader('Content-Type', `text/plain; charset=${charsetMatch}`);
-                }
-              }
               if (extName === '.flac') {
                 // iOS不支持audio/x-flac
                 res.setHeader('Content-Type', `audio/flac`);
               }
 
+              const target = await loc.provider.resolveMedia(relPath, 'stream');
+
+              if (target.type === 'redirect') {
+                // 远程媒体库：文本/歌词文件需要本地读取做字符集探测，其余直接 302 到签名直链
+                if (isTextFile) {
+                  const fileBuffer = await loc.provider.readFile(relPath);
+                  const charsetMatch = jschardet.detect(fileBuffer).encoding;
+                  res.setHeader('Content-Type', `text/plain; charset=${charsetMatch || 'utf-8'}`);
+                  res.send(iconv.decode(fileBuffer, charsetMatch));
+                  return;
+                }
+                res.redirect(target.url);
+                return;
+              }
+
+              // 本地媒体库：沿用原有逻辑（文本文件读内容做字符集探测）
+              if (isTextFile) {
+                const fileBuffer = fs.readFileSync(target.path);
+                const charsetMatch = jschardet.detect(fileBuffer).encoding;
+                if (charsetMatch) {
+                  res.setHeader('Content-Type', `text/plain; charset=${charsetMatch}`);
+                }
+              }
+
               // Offload from express, 302 redirect to a virtual directory in a reverse proxy like Nginx
               // Only redirect media files, not including text files and lrcs because we need charset detection
               // so that the browser properly renders them
-              if (config.offloadMedia && extName !== '.txt' && extName !== '.lrc') {
+              if (config.offloadMedia && !isTextFile) {
                 // Path controlled by config.offloadMedia and config.offloadStreamPath
                 // By default: /media/stream/VoiceWork/RJ123456/subdirs/track.mp3
                 // If the folder is deeper: /media/stream/VoiceWork/second/RJ123456/subdirs/track.mp3
                 const baseUrl = config.offloadStreamPath;
-                let offloadUrl = joinFragments(baseUrl, rootFolder.name, work.dir, track.subtitle || '', track.title);
+                let offloadUrl = joinFragments(baseUrl, loc.rootFolderName, loc.workRelPath, track.subtitle || '', track.title);
                 if (process.platform === 'win32') {
                   offloadUrl = offloadUrl.replace(/\\/g, '/');
                 }
@@ -82,7 +101,7 @@ router.get('/stream/:id/:index',
                 res.redirect(offloadUrl);
               } else {
                 // By default, serve file through express
-                res.sendFile(fileName);
+                res.sendFile(target.path);
               }
             })
             .catch(err => next(err));
@@ -104,19 +123,26 @@ router.get('/download/:id/:index',
       .where('id', '=', req.params.id)
       .first()
       .then((work) => {
-        const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-        if (rootFolder) {
-          getTrackList(req.params.id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo))
-            .then((tracks) => {
+        const loc = resolveWork(work);
+        if (loc) {
+          getTrackList(req.params.id, loc, ensureIsJsonObject(work.memo))
+            .then(async (tracks) => {
               const track = tracks[req.params.index];
+              const target = await loc.provider.resolveMedia(resolveTrackPath(loc, track), 'download');
 
-              // Offload from express, 302 redirect to a virtual directory in a reverse proxy like Nginx
+              if (target.type === 'redirect') {
+                // 远程媒体库：签名直链本身已带 Content-Disposition: attachment
+                res.redirect(target.url);
+                return;
+              }
+
+              // 本地媒体库：Offload from express, 302 redirect to a virtual directory in a reverse proxy like Nginx
               if (config.offloadMedia) {
                 // Path controlled by config.offloadMedia and config.offloadDownloadPath
                 // By default: /media/download/VoiceWork/RJ123456/subdirs/track.mp3
                 // If the folder is deeper: /media/download/VoiceWork/second/RJ123456/subdirs/track.mp3
                 const baseUrl = config.offloadDownloadPath;
-                let offloadUrl = joinFragments(baseUrl, rootFolder.name, work.dir, track.subtitle || '', track.title);
+                let offloadUrl = joinFragments(baseUrl, loc.rootFolderName, loc.workRelPath, track.subtitle || '', track.title);
                 if (process.platform === 'win32') {
                   offloadUrl = offloadUrl.replace(/\\/g, '/');
                 }
@@ -126,7 +152,7 @@ router.get('/download/:id/:index',
                 res.redirect(offloadUrl);
               } else {
                 // By default, serve file through express
-                res.download(path.join(rootFolder.path, work.dir, track.subtitle || '', track.title));
+                res.download(target.path);
               }
             })
             .catch(err => next(err));
@@ -150,15 +176,15 @@ router.get('/query-lrc/:id/:index',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
         return;
       }
 
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
       const track = tracks[track_index];
-      // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
       console.log("[find-lrc]", track.subtitle, track.title);
@@ -246,8 +272,8 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
         return;
       }
@@ -258,10 +284,10 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         const lyricFolder = config.lyricFolderDir;
         fileName = path.join(lyricFolder, `${hash}.lrc`);
       } else {
-        const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+        const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
         const track = tracks[hash];
         // 本地文件歌词
-        fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+        fileName = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       }
 
       const fileBuffer = fs.readFileSync(fileName);
@@ -313,13 +339,14 @@ router.post('/save-lrc/:id',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
         return;
       }
 
-      const absWorkDir = path.join(rootFolder.path, work.dir);
+      // 保存歌词会写入作品文件夹：远程只读媒体库不支持
+      const absWorkDir = requireLocalRoot(loc, '保存歌词到作品文件夹');
 
       const absWritePath = path.join(absWorkDir, writePath);
 
@@ -367,15 +394,15 @@ router.get('/check-lrc/:id/:index',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
         return;
       }
 
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
       const track = tracks[track_index];
-      // const fileLoc = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
       console.log("[find-lrc]", track.subtitle, track.title);
@@ -451,7 +478,7 @@ router.get('/check-lrc/:id/:index',
         fileName = path.join(lyricFolder, `${bestLrcTrack.hash}.lrc`);
       } else {
         // 本地文件歌词
-        fileName = path.join(rootFolder.path, work.dir, bestLrcTrack.subtitle || '', bestLrcTrack.title);
+        fileName = loc.provider.getLocalPath(resolveTrackPath(loc, bestLrcTrack));
       }
       const fileBuffer = fs.readFileSync(fileName);
       const charsetMatch = jschardet.detect(fileBuffer).encoding;
@@ -497,14 +524,14 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
     .where('id', '=', workId)
     .first();
 
-  const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-  if (!rootFolder) {
+  const loc = resolveWork(work);
+  if (!loc) {
     throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
   }
-  const tracks = await getTrackList(workId, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+  const tracks = await getTrackList(workId, loc, ensureIsJsonObject(work.memo));
   const track = tracks[hashIndex];
 
-  const fileFullPath = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+  const fileFullPath = loc.provider.getLocalPath(resolveTrackPath(loc, track));
   const extName = path.extname(fileFullPath).toLocaleLowerCase();
   if (!supportedMediaExtList.includes(extName)) {
     throw new Error(`Unsupported media type`);
@@ -685,17 +712,20 @@ router.get('/calculate/loudnorm/:id/:hash',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({ error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.` });
         return;
       }
 
+      // 远程库暂不提供 LUFS 分析（见方案 D14）
+      requireLocalRoot(loc, 'LUFS 响度分析');
+
       let fileName = "";
-      const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
       const track = tracks[hash];
       // 本地输入文件路径
-      fileName = path.join(rootFolder.path, work.dir, track.subtitle || '', track.title);
+      fileName = loc.provider.getLocalPath(resolveTrackPath(loc, track));
 
       let audioInfo: AudioInfo = {
         loudnorm: 0,

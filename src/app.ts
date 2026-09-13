@@ -16,6 +16,7 @@ import { config } from './config';
 import { initSocket } from './socket';
 
 import { initDatabase } from './database/init';
+import { initProviders } from './filesystem/backend/registry';
 import api from './api';
 import { startWatcher } from './filesystem/fileWatcher';
 import { AddressInfo } from 'net';
@@ -64,10 +65,16 @@ function makeApp() {
 
   app.use(express.static(path.join(__dirname, './public')));
 
+  api(app);
+
+  // 注意：Express 的错误处理中间件必须注册在路由之后，否则捕获不到路由里抛出的错误
   app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err.name === 'UnauthorizedError') {
       res.set("WWW-Authenticate", "Bearer realm=\"Authorization Required\"");
       res.status(401).send({ error: err.message });
+    } else if (err.name === 'UnsupportedOnRemoteError') {
+      // 远程只读媒体库不支持的操作
+      res.status(501).send({ error: err.message, remoteReadonly: true });
     } else if (err.code === 'SQLITE_ERROR') {
       if (err.message.indexOf('no such table') !== -1) {
         res.status(500).send({ error: '数据库结构尚未建立，请先执行扫描.' });
@@ -81,7 +88,6 @@ function makeApp() {
       }
     }
   });
-  api(app);
   return app;
 }
 
@@ -171,6 +177,14 @@ async function main() {
   } catch (err) {
     console.error(err);
     console.error(err.stack);
+  }
+
+  // 建立媒体库 provider 注册表（本地库校验路径 / 远程库登录）。
+  // 路由层通过 registry.resolveWork() 取 provider，因此必须在服务启动前完成初始化。
+  try {
+    await initProviders();
+  } catch (err) {
+    console.error('初始化媒体库失败：', err);
   }
 
   runServer(app);

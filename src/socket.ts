@@ -100,6 +100,11 @@ export function initSocket(server: Server) {
       forkScanProcess('./filesystem/coverScanner.js');
     });
 
+    // 清理失效作品数据：已从全量扫描流程中独立出来，改为手动触发
+    socket.on('PERFORM_CLEANUP', () => {
+      forkScanProcess('./filesystem/cleanupScanner.js');
+    });
+
     socket.on('KILL_SCAN_PROCESS', () => {
       scanner.send({
         exit: 1

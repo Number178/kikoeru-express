@@ -10,6 +10,7 @@ import { isValidRequest } from './utils/validate';
 import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
+import { resolveWork, requireLocalRoot } from '../filesystem/backend/registry';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -86,11 +87,11 @@ router.get('/tracks/:id',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (rootFolder) {
+      const loc = resolveWork(work);
+      if (loc) {
         try {
-          const tracks = await getTrackList(work_id, path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
-          const tree = toTree(tracks, work.title, work.dir, rootFolder);
+          const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+          const tree = toTree(tracks, work.title, work.dir, loc.rootFolderName);
           naturalSortTree(tree);
           const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
           assignImportantPathFlag(tree, pathArr);
@@ -326,12 +327,12 @@ router.post('/work/scan/:id',
         .select('root_folder', 'dir', 'lyric_status', 'memo')
         .where('id', '=', work_id)
         .first();
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (!rootFolder) {
+      const loc = resolveWork(work);
+      if (!loc) {
         res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
         return;
       }
-      const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+      const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
       res.send({ memo });
@@ -377,13 +378,14 @@ router.post('/work/fix/gbk/:id',
         .where('id', '=', work_id)
         .first();
 
-      const rootFolder = config.rootFolders.find(rootFolder => rootFolder.name === work.root_folder);
-      if (rootFolder) {
+      const loc = resolveWork(work);
+      if (loc) {
+        // 修复乱码会重命名文件：远程只读媒体库不支持（由外层 catch 转成 501）
+        const workdir = requireLocalRoot(loc, '修复文件名乱码');
         try {
-          const workdir = path.join(rootFolder.path, work.dir);
           await fixGBKShiftJISEncodingBug(workdir);
 
-          const memo = await scrapeWorkMemo(path.join(rootFolder.path, work.dir), ensureIsJsonObject(work.memo));
+          const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
           await db.setWorkMemo(work_id, memo);
           await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
           res.send({ memo });
@@ -394,6 +396,11 @@ router.post('/work/fix/gbk/:id',
         res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
       }
     } catch (err) {
+      // 远程只读媒体库：返回 501 而不是被吞成 500
+      if (err.name === 'UnsupportedOnRemoteError') {
+        res.status(501).send({ error: err.message, remoteReadonly: true });
+        return;
+      }
       console.error(err);
       res.status(500).send({error: "修复乱码问题失败：" + err.message});
     }
@@ -419,10 +426,13 @@ router.delete('/work/:id',
         return;
       }
 
-      const rootFolder = config.rootFolders.find(rf => rf.name === work.root_folder);
+      let loc = null;
+      try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
 
-      if (deleteFiles && rootFolder) {
-        const workFolderPath = path.join(rootFolder.path, work.dir);
+      // 远程只读媒体库不删除实际文件，只清理数据库记录与本地封面
+      const remoteFilesKept = deleteFiles && loc !== null && !loc.writable;
+      if (deleteFiles && loc && loc.writable) {
+        const workFolderPath = requireLocalRoot(loc, '删除作品文件');
         if (fs.existsSync(workFolderPath)) {
           fs.rmSync(workFolderPath, { recursive: true, force: true });
           console.log(`已删除本地文件: ${workFolderPath}`);
@@ -439,7 +449,13 @@ router.delete('/work/:id',
       // 删除数据库记录
       await db.knex.transaction(async (trx) => { await db.removeWork(work_id, async () => trx); });
 
-      res.send({ success: true, message: `作品 "${work.title}" 已删除` });
+      res.send({
+        success: true,
+        message: remoteFilesKept
+          ? `作品 "${work.title}" 的数据库记录已删除；该作品位于只读的远程媒体库，实际文件未删除`
+          : `作品 "${work.title}" 已删除`,
+        remoteFilesKept,
+      });
     } catch (err) {
       console.error(err);
       res.status(500).send({ error: '删除作品失败：' + (err as Error).message });
@@ -466,13 +482,26 @@ router.get('/work/:id/fileinfo',
         return;
       }
 
-      const rootFolder = config.rootFolders.find(rf => rf.name === work.root_folder);
-      const fullPath = rootFolder ? path.join(rootFolder.path, work.dir) : null;
+      let loc = null;
+      try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
+      const fullPath = loc ? loc.provider.getLocalPath(loc.workRelPath) : null;
+
+      const rootFolderConfig = config.rootFolders.find(rf => rf.name === work.root_folder);
+      const remoteConfig = rootFolderConfig && rootFolderConfig.type === 'openlist' ? rootFolderConfig : null;
 
       res.send({
-        rootFolder: rootFolder ? { name: rootFolder.name, path: rootFolder.path } : null,
+        rootFolder: loc ? {
+          name: loc.rootFolderName,
+          type: loc.provider.kind,
+          writable: loc.provider.writable,
+          path: loc.provider.getLocalPath(''),
+          // 远程库没有本地路径，返回 OpenList 地址与根路径供前端展示
+          url: remoteConfig ? remoteConfig.url : undefined,
+          basePath: remoteConfig ? remoteConfig.basePath : undefined,
+        } : null,
         dir: work.dir,
         fullPath,
+        writable: loc ? loc.writable : false,
       });
     } catch (err) {
       console.error(err);

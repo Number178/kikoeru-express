@@ -1,7 +1,16 @@
 # 作品文件夹
-每一个作品有一个对应的文件夹（用root_folder + dir相对路径标记），root_folder是一系列已知的文件路径库，方便用户添加不同路径下的作品，kikoeru-express/config.js中定义了rootFolders，每个元素都是一个路径字符串，用户可以在这个数组中添加不同的路径。
+每一个作品有一个对应的文件夹（用root_folder + dir相对路径标记）。root_folder是一系列已知的媒体库，方便用户添加不同位置下的作品；kikoeru-express 在 `config/config.json` 中定义 `rootFolders`。
+
+媒体库目前支持两种类型：
+
+- **本地库**（`{ name, type?: 'local', path }`）：本机绝对路径，**可读可写**；
+- **远程库**（`{ name, type: 'openlist', url, basePath, ... }`）：通过 OpenList 访问，**只读**，唯一例外是 CC 自定义作品的自动改名。远程库不支持文件监听，需要手动扫描入库。
+
+`type` 缺省为 `'local'`，旧的纯路径配置无需改动即可继续使用；两类媒体库可以混合配置。
 
 每一个作品的文件夹路径都是唯一的，用户可以通过这个路径来访问到这个作品的所有文件。
+
+代码层面，所有 rootFolder 的文件访问都经由 `src/filesystem/backend/` 的 provider 抽象层，媒体库内部统一使用 POSIX 相对路径（`/` 分隔、无前导斜杠），对外文件名统一 NFC 规范化。
 
 文件夹内包含了丰富的文件，包括音声文件、封面图片、字幕文件等。
 

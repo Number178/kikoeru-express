@@ -1,12 +1,13 @@
 import watcher from '@parcel/watcher';
 import path from 'path';
 import fs from 'fs';
-import { config } from '../config';
+import { config, LocalRootFolder } from '../config';
 import * as db from '../database/db';
 import * as idConverter from './idConverter';
 import { processFolder } from './scannerModules';
 import { scanTaskQueue } from '../utils/TaskQueue';
-import { tryMatchWorkCodeFromTopPath, getWorkActualPath } from './utils';
+import { tryMatchWorkCodeFromTopPath, ScanFolder } from './utils';
+import { getProvider, initProviders, tryGetProvider } from './backend/registry';
 
 const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
 
@@ -61,11 +62,19 @@ async function handleFolderAdd(rootFolderName: string, code: string, codeFolderP
 }
 
 async function handleExistingWork(rootFolderName: string, code: string, codeFolderPath: string, existingWork: { root_folder: string; dir: string }) {
-  const existingWorkFolder = getWorkActualPath(existingWork.root_folder, existingWork.dir);
-  const workFolderExists = fs.existsSync(existingWorkFolder);
+  const existingProvider = tryGetProvider(existingWork.root_folder);
+  let workFolderExists = false;
+  if (existingProvider) {
+    try {
+      workFolderExists = await existingProvider.exists(existingWork.dir);
+    } catch {
+      // 查询失败时保守处理：视为仍然存在，避免误改数据库记录
+      workFolderExists = true;
+    }
+  }
 
   if (!workFolderExists) {
-    console.log(`[FileWatcher] 数据库中作品 ${code} 的文件夹路径不存在${existingWorkFolder}，更新为新的路径: ${codeFolderPath}`);
+    console.log(`[FileWatcher] 数据库中作品 ${code} 的原始文件夹已不存在（${existingWork.root_folder}/${existingWork.dir}），更新为新的路径: ${codeFolderPath}`);
     await db.knex('t_work')
       .where('id', '=', idConverter.codeToIdNumber(code))
       .update({
@@ -73,14 +82,14 @@ async function handleExistingWork(rootFolderName: string, code: string, codeFold
         dir: codeFolderPath
       });
   } else {
-    console.error(`[FileWatcher][ERROR] 作品 ${code} 已存在且文件夹路径仍存在，检测到重复文件夹: ${codeFolderPath}，跳过，文件路径为: ${existingWorkFolder}`);
+    console.error(`[FileWatcher][ERROR] 作品 ${code} 已存在且文件夹路径仍存在，检测到重复文件夹: ${codeFolderPath}，跳过，原路径为: ${existingWork.root_folder}/${existingWork.dir}`);
   }
 }
 
 async function handleNewWork(rootFolderName: string, code: string, codeFolderPath: string) {
   console.log(`[FileWatcher] 开始处理新作品: ${code}`);
-  const folder = {
-    absolutePath: getWorkActualPath(rootFolderName, codeFolderPath),
+  const folder: ScanFolder = {
+    provider: getProvider(rootFolderName),
     relativePath: codeFolderPath,
     rootFolderName: rootFolderName,
     code
@@ -163,7 +172,7 @@ async function processWatcherEvents(rootFolder: { name: string; path: string }, 
     const absolutePath = event.path;
     if (!isDirectory(absolutePath)) continue;
 
-    const relativePath = path.relative(rootFolder.path, absolutePath);
+    const relativePath = path.relative(rootFolder.path, absolutePath).split(path.sep).join('/');
     if (!isWithinDepthLimit(rootFolder.path, absolutePath, maxDepth)) {
       console.log(`[FileWatcher] 超过递归深度限制 (${getDepth(rootFolder.path, absolutePath)} > ${maxDepth}), 忽略: ${relativePath}`);
       continue;
@@ -204,7 +213,10 @@ async function startWatcher() {
   console.log('[FileWatcher] 开始初始化文件监听器...');
   console.log(`[FileWatcher] 防抖延迟: ${DEBOUNCE_DELAY_MS / 1000} 秒`);
 
-  for (const rootFolder of config.rootFolders) {
+  // 文件监听只服务于本地文件系统；远程媒体库（openlist）必须手动扫描入库
+  await initProviders();
+
+  for (const rootFolder of config.rootFolders.filter((rf): rf is LocalRootFolder => rf.type !== 'openlist')) {
     await watchRootFolder(rootFolder);
   }
 }

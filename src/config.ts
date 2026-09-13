@@ -18,10 +18,29 @@ function genDefaultDataPath(): string {
   return isUsePkg ? path.join(process.execPath, '..') : path.join(__dirname, '..', '..');
 }
 
-interface RootFolder {
-  name: string;
-  path: string;
+/** 凭据占位符：读取配置时替换，写回时据此回填真实值 */
+export const CREDENTIAL_PLACEHOLDER = '******';
+
+/** 本地媒体库：可读可写 */
+export interface LocalRootFolder {
+  name: string;                  // 别名，t_work.root_folder 引用它
+  type?: 'local';                // 缺省 = 'local'（兼容旧 config.json）
+  path: string;                  // 本机绝对路径
 }
+
+/** OpenList 远程媒体库：只读（唯一例外是 CC 自定义作品改名） */
+export interface OpenListRootFolder {
+  name: string;
+  type: 'openlist';
+  url: string;                   // 例如 http://192.168.1.2:5244
+  basePath: string;              // 媒体库在 OpenList 中的文件路径
+  username?: string;
+  password?: string;             // 明文存储
+  requestTimeoutMs?: number;     // 缺省 15000
+  rawUrlCacheTtlMs?: number;     // 签名直链缓存时长，缺省 3600000（1 小时）
+}
+
+export type RootFolder = LocalRootFolder | OpenListRootFolder;
 
 interface Config {
   version: string;
@@ -62,7 +81,6 @@ interface Config {
   httpsPrivateKey: string;
   httpsCert: string;
   httpsPort: number;
-  skipCleanup: boolean;
   enableGzip: boolean;
   rewindSeekTime: number;
   forwardSeekTime: number;
@@ -134,7 +152,6 @@ const defaultConfig: Config = {
   httpsPrivateKey: 'kikoeru.key',
   httpsCert: 'kikoeru.crt',
   httpsPort: 8443,
-  skipCleanup: false,
   enableGzip: true,
   rewindSeekTime: 5,
   forwardSeekTime: 30,
@@ -203,6 +220,19 @@ export function setNewConfigValue(newConfigValues: Partial<Config>) {
     delete newConfigValues.auth;
   }
 
+  // 媒体库凭据回填：前端拿到的是脱敏占位符，保存时不能把真实密码覆盖成占位符
+  if (Array.isArray(newConfigValues.rootFolders)) {
+    newConfigValues.rootFolders = newConfigValues.rootFolders.map((rf) => {
+      if (rf && rf.type === 'openlist' && rf.password === CREDENTIAL_PLACEHOLDER) {
+        const existing = config.rootFolders.find((x) => x.name === rf.name);
+        if (existing && existing.type === 'openlist' && existing.password) {
+          return { ...rf, password: existing.password };
+        }
+      }
+      return rf;
+    }) as RootFolder[];
+  }
+
   // Merge config
   Object.assign(config, newConfigValues);
   writeConfig(config);
@@ -212,6 +242,10 @@ export function setNewConfigValue(newConfigValues: Partial<Config>) {
 // 有些值需要特殊处理，例如相对路径需要被处理成绝对路径
 function fixSomeConfigParameter(inputConfig: Config): Config {
   const outputConfig = Object.assign({}, cloneDeep(defaultConfig), cloneDeep(inputConfig));
+
+  // 已废弃的配置项：清理旧 config.json 中的残留，避免继续出现在管理后台
+  // （清理已从扫描流程中独立出来，改为手动触发）
+  delete (outputConfig as unknown as Record<string, unknown>).skipCleanup;
 
   // Support reading relative path
   // When config is saved in admin panel, it will still be stored as absolute path 
@@ -244,6 +278,39 @@ function fixSomeConfigParameter(inputConfig: Config): Config {
   outputConfig.transcodeTempFolderDir = path.join(outputConfig.databaseFolderDir, "transcode", "temp");
   outputConfig.persistentLUFSCachePath = path.join(outputConfig.databaseFolderDir, "LUFSCache.json");
 
+  // 媒体库：补齐 type 并校验，非法项跳过并告警（不让进程崩溃）
+  outputConfig.rootFolders = (outputConfig.rootFolders || []).reduce((acc: RootFolder[], raw: RootFolder) => {
+    const rf = raw as unknown as Record<string, unknown>;
+    if (!rf || typeof rf !== 'object' || !rf.name) {
+      console.warn(' rootFolders 中存在缺少 name 的项，已跳过:', rf);
+      return acc;
+    }
+
+    const name = String(rf.name);
+    const type = typeof rf.type === 'string' ? rf.type : 'local';
+    if (type === 'local') {
+      if (!rf.path) {
+        console.warn(` rootFolder "${name}" 缺少 path，已跳过`);
+        return acc;
+      }
+      acc.push({ ...(rf as object), type: 'local' } as LocalRootFolder);
+      return acc;
+    }
+
+    if (type === 'openlist') {
+      if (!rf.url || !rf.basePath) {
+        console.warn(` rootFolder "${name}" 缺少 url 或 basePath，已跳过`);
+        return acc;
+      }
+      acc.push({ ...(rf as object), type: 'openlist' } as OpenListRootFolder);
+      return acc;
+    }
+
+    console.warn(` rootFolder "${name}" 的 type="${type}" 不受支持，已跳过`);
+    return acc;
+  }, []);
+
+  console.log('Config: rootFolders =', outputConfig.rootFolders.map(rf => `${rf.name}(${rf.type || 'local'})`).join(', '));
   console.log('Config: databaseFolderDir =', outputConfig.databaseFolderDir);
   console.log('Config: coverFolderDir =', outputConfig.coverFolderDir);
 
