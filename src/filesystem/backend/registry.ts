@@ -40,12 +40,25 @@ function buildProvider(rootFolder: RootFolder): FileSystemProvider | null {
 }
 
 /**
+ * 初始化失败原因：媒体库名 → 错误信息。
+ * 仅用于在后续取用该媒体库时给出更准确的报错（而不是笼统的"找不到 rootFolder"）。
+ */
+const providerInitFailures = new Map<string, string>();
+
+/**
  * 按当前 config 重建 provider 注册表。
- * 需在应用启动、以及每个 fork 子进程入口调用（子进程会重新加载 config）。
- * 可重复调用；每次调用都会重建（配置可能已被管理后台修改）。
+ *
+ * 调用时机（**只在这几处**，不做请求级刷新）：
+ *  1. 应用启动时（`app.ts`）；
+ *  2. 管理后台保存配置后（`PUT /api/config/admin`）——这是配置唯一的运行时更新入口；
+ *  3. 每个 fork 子进程入口（子进程会重新加载 config）。
+ *
+ * 注意：`config` 只在模块加载时从 config.json 读取一次，运行期直接改磁盘文件不会生效，
+ * 因此不需要（也不应该）在请求链路上做任何"确保一致"的检查。
  */
 export async function initProviders(): Promise<void> {
   providers.clear();
+  providerInitFailures.clear();
 
   for (const rootFolder of config.rootFolders || []) {
     const provider = buildProvider(rootFolder);
@@ -55,49 +68,12 @@ export async function initProviders(): Promise<void> {
       await provider.init();
       providers.set(provider.name, provider);
     } catch (err) {
+      providerInitFailures.set(rootFolder.name, err.message);
       console.error(`[registry] 媒体库 "${rootFolder.name}" 初始化失败：${err.message}`);
     }
   }
 
-  lastConfigSignature = configSignature();
-  lastInitAt = Date.now();
   console.log(`[registry] 已就绪的媒体库: ${providers.size}/${(config.rootFolders || []).length} -> ${listProviders().map(p => `${p.name}(${p.kind})`).join(', ') || '(无)'}`);
-}
-
-/** 当前 rootFolders 配置的轻量指纹，用于判断是否需要重建 provider */
-function configSignature(): string {
-  return (config.rootFolders || [])
-    .map((rf) => {
-      const anyRf = rf as unknown as Record<string, unknown>;
-      return [rf.name, rf.type || 'local', anyRf.path || '', anyRf.url || '', anyRf.basePath || ''].join('~');
-    })
-    .join('|');
-}
-
-let lastConfigSignature = '';
-let lastInitAt = 0;
-/** 媒体库未就绪（例如 OpenList 暂时不可达）时的重试冷却，避免每个请求都去登录 */
-const INIT_RETRY_COOLDOWN_MS = 30 * 1000;
-
-/**
- * 确保 provider 注册表与当前 config 一致。
- *
- * 为什么需要它：管理后台保存配置走的是 `setNewConfigValue()`，只会更新内存中的 config，
- * 不会重建注册表。若启动后才新增/修改媒体库，主进程的路由就会找不到对应 provider
- * （表现为 RootFolderNotFoundError，而扫描子进程因为重新加载 config 却能正常工作）。
- *
- * 配置未变化且所有媒体库都已就绪时，这里只是一次字符串比较，开销可忽略。
- */
-export async function ensureProviders(): Promise<void> {
-  const sig = configSignature();
-  const expectedCount = (config.rootFolders || []).length;
-
-  // 配置未变且全部就绪：直接返回（绝大多数请求）
-  if (sig === lastConfigSignature && providers.size >= expectedCount) return;
-  // 配置未变但仍有库未就绪：加冷却，避免请求风暴式重试登录
-  if (sig === lastConfigSignature && Date.now() - lastInitAt < INIT_RETRY_COOLDOWN_MS) return;
-
-  await initProviders();
 }
 
 export function tryGetProvider(name: string): FileSystemProvider | null {
@@ -106,10 +82,15 @@ export function tryGetProvider(name: string): FileSystemProvider | null {
 
 export function getProvider(name: string): FileSystemProvider {
   const provider = providers.get(name);
-  if (!provider) {
-    throw new RootFolderNotFoundError(name);
+  if (provider) return provider;
+
+  // 该媒体库在配置里存在、但初始化失败过：报出真实原因，便于排查
+  const initError = providerInitFailures.get(name);
+  if (initError) {
+    throw new RootFolderNotFoundError(`${name}（该媒体库初始化失败：${initError}）`);
   }
-  return provider;
+
+  throw new RootFolderNotFoundError(name);
 }
 
 export function listProviders(): FileSystemProvider[] {
