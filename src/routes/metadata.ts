@@ -484,18 +484,31 @@ router.get('/work/:id/fileinfo',
 
       let loc = null;
       try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
-      const fullPath = loc ? loc.provider.getLocalPath(loc.workRelPath) : null;
 
       const rootFolderConfig = config.rootFolders.find(rf => rf.name === work.root_folder);
       const remoteConfig = rootFolderConfig && rootFolderConfig.type === 'openlist' ? rootFolderConfig : null;
 
+      // 远程媒体库没有本地绝对路径。此处**必须保证 path 是字符串而不是 null**：
+      // 既有客户端（如 Kiiteru 的 WorkFileRootFolder.path）把它声明为非可选 String，
+      // 收到 null 会导致整个 fileinfo 响应解码失败，表现为"加载文件信息失败"。
+      // 因此远程库返回 OpenList 上的位置（url + basePath）作为展示用的路径。
+      const remoteBase = remoteConfig
+        ? `${remoteConfig.url.replace(/\/+$/, '')}${remoteConfig.basePath.startsWith('/') ? '' : '/'}${remoteConfig.basePath}`
+        : '';
+      const localRootPath = loc ? loc.provider.getLocalPath('') : null;
+      const localFullPath = loc ? loc.provider.getLocalPath(loc.workRelPath) : null;
+
+      const path = localRootPath || remoteBase || '';
+      // fullPath 在客户端是可选的；远程库给出完整的 OpenList 位置，便于展示
+      const fullPath = localFullPath || (remoteBase && loc ? `${remoteBase}/${loc.workRelPath}` : null);
+
       res.send({
         rootFolder: loc ? {
           name: loc.rootFolderName,
+          path,
+          // 以下为新增字段（既有客户端会忽略）：供管理后台做只读降级判断
           type: loc.provider.kind,
           writable: loc.provider.writable,
-          path: loc.provider.getLocalPath(''),
-          // 远程库没有本地路径，返回 OpenList 地址与根路径供前端展示
           url: remoteConfig ? remoteConfig.url : undefined,
           basePath: remoteConfig ? remoteConfig.basePath : undefined,
         } : null,
