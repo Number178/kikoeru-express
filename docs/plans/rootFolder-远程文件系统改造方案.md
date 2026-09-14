@@ -870,6 +870,127 @@ Windows 下 `path.sep` 为反斜杠：`utils.ts:457`、`utils.ts:249-254`、`med
 
 ---
 
+### P8 远程媒体库支持 LUFS 响度分析（已完成）
+
+**背景**：iOS 客户端（Kiiteru）上对远程作品的响度分析一直转圈、没有结果。定位结论：
+
+- 服务端接口本身正常（本地库 1.35s 返回 `{"loudnorm":{"input_i":"-8.10",…}}`）；
+- 远程库此前按方案 D14「远程库先不做 LUFS」直接返回 **501**；
+- 客户端 `ServerApi.calculateLoudNorm` 不检查 HTTP 状态码，`PlayerModel` 拿到 `loudnorm == nil` 后每 5s 轮询一次、`while(true)` 永不退出 → 表现就是「一直没有结果」+ 每 5s 一次请求。
+
+**结论**：远程作品也需要支持 loudnorm，服务端解除限制（客户端侧的健壮性问题另行处理）。
+
+**改动**：
+
+| 位置 | 改动 |
+| --- | --- |
+| `routes/media.ts` | 去掉 `requireLocalRoot(loc, 'LUFS 响度分析')` 守卫；输入改为 `provider.getLocalPath(rel)`（本地）或 `provider.resolveSource(rel)`（远程签名直链） |
+| `routes/media.ts` | 缓存 / 任务去重 key 由 `getLocalPath(...)`（远程恒为 `null`，所有远程 track 会撞在一起）改为：本地沿用**绝对路径**，远程用**「媒体库名:作品内相对路径」**。不能直接用直链——签名每次都会变，缓存必然失效 |
+| `audioProcessor.ts` | 新增 `sourceInputOptions()` / `ffmpegRead()`，给所有 ffmpeg 输入自动附加网盘所需 UA：`calculateLUFS`、`calculateLUFSReadOnly`、分段提取、`getAudioPeaks`；`getAudioDuration` 改用 `ffmpeg.ffprobe(file, options, cb)` 以便带上 `-user_agent` |
+
+**顺带修复两个远程网络抖动极易触发的隐患**（与 P4 的转码僵尸任务同类）：
+
+1. `lufsCalculateTaskStatus` 的「进行中」标记原先只在成功路径删除，失败后会残留一个已 reject 的 promise，同一 track 的后续请求永久复读旧错误 → 改为 `try/finally`；
+2. 后台 `void heavyTaskQueue.add(...)` 计算 peakLevels 没有 `.catch`，reject 后成为未处理的 Promise 拒绝，**Node 22 默认直接终止进程** → 补 `.catch`，失败只写日志，不影响已返回的 loudnorm。
+
+**验证**（端口 8899，真实百度网盘直链）：
+
+| 用例 | 结果 |
+| --- | --- |
+| 远程 `1585738/0`（.mp3，1290s）首次计算 | **200**，`input_i=-32.80`，93s（本次某个分段拉取超时 → 回退整段 ebur128），后台 peakLevels 补算为 200 个点 |
+| 远程 `1585738/0` 再次请求 | **200**，瞬时返回缓存（含 peakLevels） |
+| 远程 `1585738/1`（.mp3，1768s）首次计算 | **200**，`input_i=-38.20`，19.4s |
+| 本地 `128949/1`（.m4a）首次计算（回归） | **200**，`input_i=-8.40`，1.1s |
+| `LUFSCache.json` key | 本地 3 条绝对路径 key 原样保留（不失效）；新增 `OpenList测试:RJ01585738/1-1.命の灯と聖火の安らぎ-前半.mp3` |
+| 失败注入（`FFMPEG_PATH` 指向必败脚本）连续 3 次请求 | 每次 **500**，且每次都会重新调用 ffmpeg（调用计数 2→4→6），证明标记未被卡住 |
+| 失败注入（仅 `astats` 参数必败） | loudnorm **200** 正常返回；日志出现 `peakLevels compute failed for: …`；服务进程存活（后续 `/api/tracks` 仍 200） |
+
+**已知取舍**：
+
+- 远程 `getAudioPeaks` 需要把整个文件过一遍，带宽开销与文件大小成正比。
+
+---
+
+### P8.1 修正：远程不做分段，改为单连接整段测量（已修复）
+
+**现象**：服务器日志里反复出现
+
+```
+获取音频时长失败，使用原始计算方法: Error: ffmpeg exited with code 196:
+Error opening input file https://xad0.baidupcs.com/... Operation timed out
+```
+
+**复现（RJ01667339 `4.汗蒸れ腰ヘコ太もも性処理.wav`，277MB / 964s，33 个分段）**：
+
+| 观测 | 结果 |
+| --- | --- |
+| 逐段提取 | 33 段中 **4 段失败**，每段都在 **~5.1s** 后报 `Operation timed out` |
+| 同样 4 个偏移量改用 `curl -r` | 全部 **206**，耗时 0.6s / 2.2s / 3.7s / **5.5s** |
+| 同一段紧接着用 ffmpeg 重试 | **成功** |
+
+结论：**不是偏移量问题，是连接层的偶发超时**（CDN 冷缓存/限流时响应会超过 ~5s）。
+分段方式放大了它：几十条独立连接里几乎必然有几条踩中，而任何一条失败都会让整个分段流程作废、退回整段测量。
+
+**性能实测（同一文件）**：
+
+| 方式 | 耗时 |
+| --- | --- |
+| 分段（33 段独立连接 + 1 次拼接，其中 4 段失败） | **≈340s** |
+| 单连接整段 ebur128 | **27.6s** |
+
+**修复**：
+
+1. **分段逻辑整体删除**：`calculateLUFSSplitWithOption` / `calculateLUFSSplitReadOnly` / `getAudioDuration` /
+   `generateTempDirPath` / `deleteDirRecursive` / `LufsMeasureMode` 全部移除，`audioProcessor.ts` 562 → 391 行。
+   路由改为直接调用 `calculateLUFSReadOnly(source)`——**本地和远程都不再分段**。
+   （原先只对 http 输入跳过分段、本地保留；后经确认整段 ebur128 对本地同样足够快：216s 的 m4a 实测 1.3s，
+   bench 里 30s 素材显示整段 ebur128 比整段 loudnorm 快 5.28×、结果偏差 <0.05 LUFS。）
+2. `sourceInputOptions()` 对 **任意 http(s) 输入**追加连接层重试：
+   `-reconnect 1 -reconnect_on_network_error 1 -reconnect_streamed 1 -reconnect_delay_max 5`
+   （`reconnect_on_network_error` 正是「连接阶段网络错误」；本地文件不受影响）。
+   转码路径 `convertAudioToM4a` 也改为复用同一个 `sourceInputOptions()`（之前只加 UA）。
+3. （已随分段逻辑一并移除）原分段失败回退的误导性日志 `获取音频时长失败，使用原始计算方法` 不复存在。
+
+> **bench 同步调整**：`bench/impls.ts` 删掉两个分段实现，只保留 `calculateLUFS` 与 `calculateLUFSReadOnly`（线上用的就是后者）；
+> `bench/README.md` 的对照表由 4 项改为 2 项，并记录结论。分段实现若将来还要对比，从 git 历史里取即可。
+
+**验证**：
+
+| 用例 | 结果 |
+| --- | --- |
+| 远程 `1667339/12`（86MB wav）首次 | **200**，日志无 `split segments` |
+| 远程 `1667339/3`（.mp3，964s）首次 | **200**，`12.0s` |
+| 本地 `128949/4`（.m4a，216s）首次 | **200**，`1.31s`，`-8.30`（与同一素材其它编码的 -8.10/-8.40 一致），日志**无 `split segments`** |
+| 本地 peaks 回归 | `peakLevels compute finished … 200 pts` 正常 |
+| `ffmpeg -h protocol=http` | 确认本机 ffmpeg 8.1.2 接受上述 reconnect 选项，实测整段测量结果一致 |
+| `bench/run.sh 30`（移除分段实现后） | 2 个实现正常跑通：整段 ebur128 比整段 loudnorm **快 5.28×**，`input_i` 偏差 <0.05 LUFS |
+
+**远程库跳过 peaks（用户确认）**：`getAudioPeaks` 必须把整个文件完整过一遍，对远程直链等于**再完整下载一次**，
+性价比太低。现在只在 `localPath` 存在（本地库）时才调度峰值计算，远程库只提供 loudnorm，
+日志打 `skip peakLevels for remote track`。
+
+**顺带修掉「空 peaks 永久留在缓存里」的遗留缺陷**：
+原先 peaks 计算失败时缓存里留下 `peakLevels: []`，而「命中缓存」的分支直接返回、不会补算，
+这条曲目的波形就永久是空的。现在：
+
+- 抽出 `scheduleAudioPeaks()`，**调度时**就写入冷却时间戳（`LUFS_PEAKS_RETRY_COOLDOWN_MS = 5min`），
+  既防止并发请求把同一曲目反复压进 heavy 队列，也让失败的曲目可被重试；成功则清掉记录。
+- 「命中缓存」分支新增：**本地库**且 `peakLevels` 为空且冷却已过 → 补算一次。
+  用缓存状态（而不是内存里的失败集合）作为触发条件，所以**历史上已经被污染的缓存条目也会自愈**；
+  远程库按设计就是空，不会进这个分支。
+
+**验证**：
+
+| 用例 | 结果 |
+| --- | --- |
+| 远程 `1667339/1`（.mp3，未缓存）首次 | 200；日志 `finished computing loudnorm …` + `skip peakLevels for remote track`，**无 peaks 计算**，响应 `peakLevels: []` |
+| 远程缓存中 peaks 为空的条目（`1513234/0`） | 200，**0.12s**，`peakLevels: []`，**不触发补算** |
+| 本地已缓存条目被人为改成空 peaks 后重启，连打 5 次 | 5 次都是 200 且瞬时；日志只有 **1 条** `retry computing peakLevels`（冷却去重生效），随后 `peakLevels compute finished … 103 pts` 写回缓存，恢复为原来的 103 个点 |
+
+**代价**：远程响度分析现在只下载 1× 文件（之前 2×），但远程作品**不再有峰值/波形数据**（前端波形为空）。
+
+---
+
 ## 10. 附录：改动量估算
 
 | 分类 | 文件数 | 说明 |

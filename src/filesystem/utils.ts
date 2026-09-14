@@ -21,6 +21,7 @@ import child_process from 'child_process';
 const execFile = util.promisify(child_process.execFile);
 
 import { FileSystemProvider, WorkLocation } from './backend/types';
+import { getSourceUserAgent } from './backend/sourceUserAgent';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -50,11 +51,14 @@ function scanFolderToLocation(folder: ScanFolder): WorkLocation {
  *               且只拉取解析元信息所需的一小部分数据（见方案 §1.2a）。
  */
 async function getAudioFileDuration(source: string) {
+  // 网盘直链可能需要特定 UA（例如百度要求 pan.baidu.com），否则会 403 sign error
+  const userAgent = getSourceUserAgent(source);
   try {
     // 默认环境中已经安装了ffprobe命令
     const { stdout } = await execFile('ffprobe', [
       "-v",
       "error",
+      ...(userAgent ? ["-user_agent", userAgent] : []),
       "-show_entries",
       "format=duration",
       "-of",
@@ -64,7 +68,7 @@ async function getAudioFileDuration(source: string) {
     const durationSecs = parseFloat(stdout);
     return durationSecs;
   } catch (err) {
-    console.error(`get duration failed, source = ${source}`, err);
+    console.error(`get duration failed, source = ${source}${userAgent ? `, user_agent = ${userAgent}` : ''}`, err);
   }
   return NaN;
 }
@@ -791,6 +795,7 @@ function formatBytes(bytes: number, decimals = 0) {
 
 export {
   isContainLyric,
+  getAudioFileDuration,
   getTrackList,
   toTree,
   naturalSortTree,

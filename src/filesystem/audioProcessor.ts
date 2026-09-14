@@ -1,10 +1,41 @@
 import path from 'path';
 import ffmpeg from 'fluent-ffmpeg';
 import fs from 'fs';
-import os from 'os';
 import { genUniqueRandomName } from './utils';
+import { getSourceUserAgent } from './backend/sourceUserAgent';
+import { getAudioFileDuration } from './utils';
 import { noop } from 'lodash';
-const tempDir = os.tmpdir();
+
+/**
+ * 网盘直链（如百度网盘）会校验 User-Agent，UA 不对时 ffmpeg/ffprobe 直接 403。
+ * 返回需要附加到**输入**上的参数；本地路径或无需鉴权的地址返回空数组。
+ */
+function sourceInputOptions(source: string): string[] {
+  const options: string[] = [];
+
+  // http(s) 直链：网盘/CDN 冷缓存或并发时偶发连不上（实测约 12% 的请求直接 ETIMEDOUT，
+  // 同样的 range 立刻重试就成功）。这几个选项让 ffmpeg 自己在连接层重试，而不是直接失败。
+  if (/^https?:\/\//i.test(source)) {
+    options.push(
+      '-reconnect', '1',
+      '-reconnect_on_network_error', '1',
+      '-reconnect_streamed', '1',
+      '-reconnect_delay_max', '5',
+    );
+  }
+
+  const userAgent = getSourceUserAgent(source);
+  if (userAgent) options.push('-user_agent', userAgent);
+  return options;
+}
+
+/** 等价于 ffmpeg(source)，但会为网盘直链自动补上鉴权 UA */
+function ffmpegRead(source: string) {
+  const command = ffmpeg(source);
+  const options = sourceInputOptions(source);
+  if (options.length > 0) command.inputOptions(options);
+  return command;
+}
 
 // 生成一个转码任务的标记字符串，所有
 export function genTranscodeTaskIdentifier(workId: number, hashIndex: number, targetBitRate: number): string {
@@ -23,19 +54,49 @@ export function genTranscodeTempOutputPath(transcodeTempOutputDirectory: string)
   return path.join(transcodeTempOutputDirectory, transcodeTempName);
 }
 
-type ProgressCallbackParam = {"frames": number; "currentFps": number; "currentKbps": number; "targetSize": number; "timemark": string; "percent": number; };
+// fluent-ffmpeg 的进度回调字段。percent 我们不采用它给出的值（见 convertAudioToM4a）
+type ProgressCallbackParam = {"frames": number; "currentFps": number; "currentKbps": number; "targetSize": number; "timemark": string; "percent"?: number; };
+
+/** 把 ffmpeg 的 timemark（形如 "00:12:34.56"）解析为秒 */
+function timemarkToSeconds(timemark: string): number {
+  const parts = String(timemark).split(':');
+  if (parts.length !== 3) return NaN;
+  const [h, m, s] = parts.map(Number);
+  if ([h, m, s].some((v) => isNaN(v))) return NaN;
+  return h * 3600 + m * 60 + s;
+}
 // 封装转码为异步函数
-export function convertAudioToM4a(
+export async function convertAudioToM4a(
   inputFile: string, 
   outputFile: string, 
   bitRate=128,
   onProgress: (progress: ProgressCallbackParam) => void = noop
 ) {
+    // 进度百分比由我们自己算，完全不使用 fluent-ffmpeg 的 progress.percent：
+    // 后者的计算依赖 fluent-ffmpeg 内部对输入的一次 ffprobe，而那次 probe 不会带上我们设置的
+    // 输入选项，远程直链（如百度需要 pan.baidu.com UA）会 probe 失败 → percent 永远缺失。
+    // 这里先用自己那条（带 UA 的）ffprobe 取一次时长即可。
+    const sourceDurationSec = await getAudioFileDuration(inputFile);
+    console.log(` transcode source duration = ${sourceDurationSec}s`);
+
     return new Promise<void>((resolve, reject) => {
       console.log(`transcode(bitRate:${bitRate}kb/s) start`);
       console.log(` input: `, inputFile);
       console.log(` temp output: `, outputFile);
-      ffmpeg(inputFile)
+
+      // 网盘直链需要特定 UA（百度要求 pan.baidu.com），否则 403 sign error；
+      // http(s) 输入还会带上连接层重试选项（见 sourceInputOptions）
+      const inputOptions = sourceInputOptions(inputFile);
+      if (inputOptions.length > 0) {
+        console.log(` input options: `, inputOptions.join(' '));
+      }
+
+      const command = ffmpeg(inputFile);
+      if (inputOptions.length > 0) {
+        command.inputOptions(inputOptions);
+      }
+
+      command
         .audioCodec("aac") // 指定音频编码为 AAC
         .format('ipod')
         .audioBitrate(bitRate)
@@ -51,8 +112,13 @@ export function convertAudioToM4a(
         .on('progress', (progress: ProgressCallbackParam) => {
           console.log(` transcoding progress: ${JSON.stringify(progress)}`);
           if (onProgress) {
-            // progress like {"frames":null,"currentFps":null,"currentKbps":0,"targetSize":0,"timemark":"00:02:11.58","percent":60.87035700630925}
-            onProgress(progress);
+            // 统一用自己的时长 + timemark 计算百分比（忽略 fluent-ffmpeg 给出的 percent）
+            const seconds = timemarkToSeconds(progress.timemark);
+            const percent = (sourceDurationSec > 0 && Number.isFinite(seconds) && seconds >= 0)
+              ? Math.min(100, (seconds / sourceDurationSec) * 100)
+              : undefined;
+
+            onProgress({ ...progress, percent });
           }
         })
         .on('error', (err: Error) => {
@@ -117,50 +183,11 @@ export function deleteOldFiles(folder: string, maxFiles: number): void {
       "target_offset": "-1.35"
     }
  */
-// 获取音频文件时长
-function getAudioDuration(inputPath: string) {
-  return new Promise<number>((resolve, reject) => {
-    ffmpeg.ffprobe(inputPath, (err: unknown, metadata: unknown) => {
-      if (err) {
-        reject(err as Error);
-      } else {
-        resolve((metadata as { format: { duration: number } }).format.duration);
-      }
-    });
-  });
-}
-
-// 生成临时文件夹路径
-function generateTempDirPath() {
-  let tempPath;
-  do {
-    tempPath = path.join(tempDir, `temp_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`);
-  } while (fs.existsSync(tempPath));
-  
-  return tempPath;
-}
-
-// 递归删除文件夹
-function deleteDirRecursive(dirPath: string): void {
-  if (fs.existsSync(dirPath)) {
-    const files = fs.readdirSync(dirPath);
-    files.forEach(file => {
-      const filePath = path.join(dirPath, file);
-      if (fs.statSync(filePath).isDirectory()) {
-        deleteDirRecursive(filePath);
-      } else {
-        fs.unlinkSync(filePath);
-      }
-    });
-    fs.rmdirSync(dirPath);
-  }
-}
-
 // 原始的 calculateLUFS 函数
 export async function calculateLUFS(inputPath: string): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     // 构建基础命令
-    const command = ffmpeg(inputPath)
+    const command = ffmpegRead(inputPath)
       .audioFilters('loudnorm=print_format=json')
       .format("null")
       .output('-');
@@ -252,7 +279,7 @@ function parseEbur128Summary(stderr: string): LoudnormLikeResult {
 // 只读版整段测量: ebur128 filter, 不输出归一化音频
 export async function calculateLUFSReadOnly(inputPath: string): Promise<number> {
   return new Promise<number>((resolve, reject) => {
-    const command = ffmpeg(inputPath)
+    const command = ffmpegRead(inputPath)
       .audioFilters('ebur128=framelog=quiet:peak=sample+true')
       .format("null")
       .output('-');
@@ -277,127 +304,6 @@ export async function calculateLUFSReadOnly(inputPath: string): Promise<number> 
   });
 }
 
-// 整段测量方式: loudnorm(默认, 即原 calculateLUFSSplit 的行为) 或 ebur128 只读版
-export type LufsMeasureMode = 'loudnorm' | 'ebur128';
-
-// calculateLUFSSplitWithOption: 分段抽每段中间 10s → 拼接 → 用 mode 指定的整段测量方式计算响度。
-//   mode='loudnorm' 等价于原 calculateLUFSSplit; mode='ebur128' 即 calculateLUFSSplitReadOnly
-export async function calculateLUFSSplitWithOption(inputPath: string, mode: LufsMeasureMode = 'loudnorm'): Promise<number> {
-  console.log('calculate lufs with: ', mode, inputPath);
-  // 短音频回退、拼接后测量都走同一个整段测量函数, 保证与 mode 一致
-  const measureWhole = mode === 'ebur128' ? calculateLUFSReadOnly : calculateLUFS;
-  // 创建临时文件夹
-  const tempDir = generateTempDirPath();
-  fs.mkdirSync(tempDir);
-  
-  try {
-    // 获取音频时长
-    const duration = await getAudioDuration(inputPath);
-
-    const one_hour_audio_duration = 60 * 60;
-    const half_hour_audio_duration = 30 * 60;
- 
-    // 对于超过5分钟的音频，采用切分方法计算
-    const splitInterval = duration < half_hour_audio_duration 
-    ? 30 
-    : (
-      duration < one_hour_audio_duration 
-      ? 60 
-      : 120
-    ); 
-    const splitCountThreshold = 4;
-    const middlePickInterval = 10;
-    // 计算需要提取的区间数量
-    const intervalCount = Math.ceil(duration / splitInterval);
-
-    // 对于短于5分钟的音频，使用原始计算方法
-    if (intervalCount < splitCountThreshold) {
-      return measureWhole(inputPath);
-    } else {
-      const tempFiles = [];
-      
-      // 提取每个区间的10秒音频
-      for (let i = 0; i < intervalCount; i++) {
-        //       |<-----------splitInteval------------->|
-        //                     |<------>|
-        //                          ^
-        //                          |-------- middlePickInterval
-        const startSeconds = i * splitInterval;
-        const startSecond = startSeconds + (splitInterval - middlePickInterval) / 2;
-        const endSecond = startSeconds + (splitInterval + middlePickInterval) / 2;
-        
-        // 确保不超过音频总时长
-        const actualStart = Math.min(startSecond, duration - 10);
-        const actualEnd = Math.min(endSecond, duration);
-
-        console.log(`split segments ${i}: ${actualStart.toFixed(2)} - ${actualEnd.toFixed(2)}`);
-        
-        if (actualEnd > actualStart) {
-          const tempFile = path.join(tempDir, `segment_${i}.wav`);
-          tempFiles.push(tempFile);
-          
-          // 提取音频片段
-          await new Promise<void>((resolve, reject) => {
-            ffmpeg(inputPath)
-              .inputOptions(['-ss', actualStart.toString()])
-              .inputOptions(['-t', (actualEnd - actualStart).toString()])
-              .output(tempFile)
-              .on('end', () => resolve())
-              .on('error', reject)
-              .run();
-          });
-        }
-      }
-      
-      // 如果没有提取到任何片段，使用原始方法
-      if (tempFiles.length === 0) {
-        return measureWhole(inputPath);
-      }
-      
-      // 创建文件列表文件，用于ffmpeg拼接
-      const fileListPath = path.join(tempDir, 'filelist.txt');
-      const fileListContent = tempFiles.map(file => `file '${file}'`).join('\n');
-      fs.writeFileSync(fileListPath, fileListContent);
-      
-      // 拼接音频片段
-      const concatenatedFile = path.join(tempDir, 'concatenated.wav');
-      
-      await new Promise<void>((resolve, reject) => {
-        ffmpeg()
-          .input(fileListPath)
-          .inputOptions(['-f', 'concat'])
-          .inputOptions(['-safe', '0'])
-          .output(concatenatedFile)
-          .on('end', () => resolve())
-          .on('error', reject)
-          .run();
-      });
-      
-      // 对拼接后的音频计算响度(按 mode 选择 loudnorm 或 ebur128 只读)
-      const result = await measureWhole(concatenatedFile);
-      
-      return result;
-    }
-  } catch (error) {
-    // 如果获取时长失败，使用原始方法
-    console.error('获取音频时长失败，使用原始计算方法:', error);
-    return measureWhole(inputPath);
-  } finally {
-    // 清理临时文件夹
-    try {
-      deleteDirRecursive(tempDir);
-    } catch (cleanupError) {
-      console.error('清理临时文件失败:', cleanupError);
-    }
-  }
-}
-
-// calculateLUFSSplitReadOnly: 切分取中段拼接后, 用 ebur128 只读测量
-// (等于 calculateLUFSSplitWithOption(inputPath, 'ebur128'))
-export async function calculateLUFSSplitReadOnly(inputPath: string): Promise<number> {
-  return calculateLUFSSplitWithOption(inputPath, 'ebur128');
-}
-
 // 从数组中均匀采样m个元素
 function uniformSample<T>(arr: Array<T>, m: number): Array<T> {
   if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
@@ -418,7 +324,7 @@ export async function getAudioPeaks(inputPath: string, frameInterval = 20): Prom
     const ptsTimeRegex = /frame:\d+\s*pts:\d+\s*pts_time:([\d.]+)/;
     const peakLeveRegex = /lavfi.astats.Overall.Peak_level=([-\d.inf]+)/;
     
-    const command = ffmpeg(inputPath)
+    const command = ffmpegRead(inputPath)
       .complexFilter([
         {
           filter: 'astats',

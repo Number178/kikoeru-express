@@ -24,8 +24,6 @@ export interface LoudnormReport {
   target_offset: string;
 }
 
-export type LufsMeasureMode = 'loudnorm' | 'ebur128';
-
 export interface LufsImplementation {
   id: string;
   description: string;
@@ -35,8 +33,6 @@ export interface LufsImplementation {
 interface ServerAudioProcessor {
   calculateLUFS(inputPath: string): Promise<LoudnormReport>;
   calculateLUFSReadOnly(inputPath: string): Promise<LoudnormReport>;
-  calculateLUFSSplitWithOption(inputPath: string, mode?: LufsMeasureMode): Promise<LoudnormReport>;
-  calculateLUFSSplitReadOnly(inputPath: string): Promise<LoudnormReport>;
 }
 
 /** 服务器编译产物相对本文件（out/）的路径: bench/out/../../dist/... */
@@ -66,11 +62,12 @@ export function serverModuleInfo(): { path: string; mtime: string } {
 
 // ─────────────────────────────────────────────────────────────
 // 被测实现注册表：往里加一项，基准测试就会自动多一行。
-// 四个对照组合:
+// 两个对照组合:
 //   1. 整段 loudnorm(带输出/两遍处理)        —— calculateLUFS
-//   2. 整段 ebur128 只读统计                  —— calculateLUFSReadOnly
-//   3. 切分抽中段+拼接 + loudnorm            —— calculateLUFSSplitWithOption('loudnorm')，即原 calculateLUFSSplit
-//   4. 切分抽中段+拼接 + ebur128 只读        —— calculateLUFSSplitWithOption('ebur128')，即 calculateLUFSSplitReadOnly
+//   2. 整段 ebur128 只读统计                  —— calculateLUFSReadOnly（线上 /calculate/loudnorm 用的就是它）
+//
+// 原「切分抽中段+拼接」的两个实现已随生产代码一起移除：实测整段 ebur128 单遍就足够快
+// （见 README 的结论），分段只对本地文件有意义、对远程直链反而更慢更不稳。
 // ─────────────────────────────────────────────────────────────
 export const IMPLEMENTATIONS: LufsImplementation[] = [
   {
@@ -82,16 +79,6 @@ export const IMPLEMENTATIONS: LufsImplementation[] = [
     id: 'calculateLUFSReadOnly',
     description: '整段 ebur128(framelog=quiet) 只读统计，解析汇总 I/LRA/TruePeak',
     run: (p) => loadServerAudioProcessor().calculateLUFSReadOnly(p),
-  },
-  {
-    id: 'calculateLUFSSplitWithOption(loudnorm)',
-    description: 'ffprobe→按区间只抽每段中间10s→拼接→loudnorm（原 calculateLUFSSplit；<90s 回退整段）',
-    run: (p) => loadServerAudioProcessor().calculateLUFSSplitWithOption(p, 'loudnorm'),
-  },
-  {
-    id: 'calculateLUFSSplitWithOption(ebur128)',
-    description: '同左但拼接后用 ebur128 只读测量（即 calculateLUFSSplitReadOnly）',
-    run: (p) => loadServerAudioProcessor().calculateLUFSSplitWithOption(p, 'ebur128'),
   },
   // 之后新增的实现示例：
   // {

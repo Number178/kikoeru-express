@@ -5,6 +5,7 @@ import { config } from '../../config';
 import { FileSystemProvider, FsEntry, FsStat, MediaTarget } from './types';
 import { RemoteAuthError, RootFolderNotFoundError } from './errors';
 import { normalizeName } from './localProvider';
+import { getSourceUserAgent } from './sourceUserAgent';
 
 const DEFAULT_TIMEOUT_MS = 15000;
 const DEFAULT_RAW_URL_TTL_MS = 60 * 60 * 1000;  // 签名直链缓存 1 小时
@@ -191,9 +192,18 @@ export class OpenListProvider implements FileSystemProvider {
 
   async readFile(relPath: string): Promise<Buffer> {
     const url = await this.resolveSource(relPath);
+
+    // 网盘直链可能需要特定 UA（例如百度要求 pan.baidu.com），否则会 403 sign error
+    const headers: Record<string, string> = {};
+    const userAgent = getSourceUserAgent(url);
+    if (userAgent) {
+      headers['User-Agent'] = userAgent;
+    }
+
     const res = await this.semaphore.run(() => axios.get(url, {
       responseType: 'arraybuffer',
       timeout: this.timeoutMs,
+      headers,
     }));
     return Buffer.from(res.data);
   }
