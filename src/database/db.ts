@@ -1032,7 +1032,8 @@ async function getWorkMemo(work_id: number) {
   return ensureIsJsonObject(work.memo);
 }
 
-async function setWorkMemo(work_id: number, memo: Record<string, unknown>) {
+// memo 结构见 filesystem/utils.ts 的 WorkMemo（这里只用 object，避免 db 层反向依赖文件系统层）
+async function setWorkMemo(work_id: number, memo: object) {
   await knex('t_work')
     .where('id', '=', work_id)
     .update({

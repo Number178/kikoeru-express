@@ -14,7 +14,6 @@ const supportedSubtitleExtList = ['.lrc', '.srt', '.ass', ".vtt"]; // '.ass' onl
 const supportedImageExtList = ['.jpg', '.jpeg', '.png', '.webp'];
 
 import LimitPromise from 'limit-promise';
-const limitP = new LimitPromise(config.maxParallelism); // 核心控制器
 import util from 'util';
 import { idNumberToCode } from './idConverter';
 import child_process from 'child_process';
@@ -72,7 +71,6 @@ async function getAudioFileDuration(source: string) {
   }
   return NaN;
 }
-const getAudioFileDurationLimited = (source: string) => limitP.call(getAudioFileDuration, source);
 
 // 是否包含字幕
 // @param {WorkLocation} loc 作品位置（本地或远程媒体库）
@@ -89,59 +87,117 @@ async function isContainLyric(loc: WorkLocation) {
   return lyricFileCount > 0;
 }
 
-// 从文件系统，抓取单个作品本地文件的杂项信息：
-//  * 音频文件对应的时长
-//  * 是否包含本地字幕
-// loc: WorkLocation 作品位置（本地或远程媒体库）
-// return json object:
-//  {
-//    duration: { '/sub/audio1.mp3': 334.23, ... }, // 相对作品目录、带前导 '/'，单位为秒
-//    mtime:    { '/sub/audio1.mp3': 1712345678901 },
-//    isContainLyric: boolean,
-//  }
-async function scrapeWorkMemo(loc: WorkLocation, oldMemo: Record<string, unknown>) {
-  const oldMemoMtime: Record<string, number> = (oldMemo.mtime as Record<string, number>) || {};
-  const oldMemoDuration: Record<string, number> = (oldMemo.duration as Record<string, number>) || {};
-  const memo: { duration: Record<string, number>; isContainLyric: boolean; mtime: Record<string, number> } = { duration: {}, isContainLyric: false, mtime: {} };
+/**
+ * 作品的文件信息 memo（t_work.memo 的 JSON 结构）。
+ * duration / mtime 的 key 都是「相对作品目录、无前导斜杠」的 POSIX 路径。
+ */
+export interface WorkMemo {
+  /** 音频文件 → 时长（秒） */
+  duration: Record<string, number>;
+  /** 音频文件 → 最后修改时间（毫秒），用于判断 duration 是否仍然有效 */
+  mtime: Record<string, number>;
+  /** 作品内是否包含本地字幕 */
+  isContainLyric: boolean;
+  /**
+   * 音频文件 → 在该 mtime（毫秒）版本下 ffprobe 探测失败的登记。
+   * 避免每次查询 tracks 都对同一个坏文件重复发起探测；文件被修改（mtime 变化）后登记自动失效。
+   */
+  durationFail?: Record<string, number>;
+}
 
-  // 收集音频文件（provider 已应用 excludeFolderGlobs 过滤）
-  const audioFiles: { relPath: string; memoKey: string }[] = [];
+/** 时长扫描的增量结果；duration / durationFail 中值为 null 表示删除该 key */
+export interface DurationScanPatch {
+  duration: Record<string, number | null>;
+  mtime: Record<string, number>;
+  durationFail: Record<string, number | null>;
+}
+
+/** 枚举到的音频文件 */
+interface WorkAudioFile {
+  /** 相对媒体库根的 POSIX 路径，用于访问文件 */
+  relPath: string;
+  /** memo 的 key：相对作品目录、无前导斜杠 */
+  memoKey: string;
+  /** 枚举结果自带的 mtime（毫秒）；远程媒体库的列表接口会返回，本地库为 0（需另外 stat） */
+  mtimeMs: number;
+}
+
+/**
+ * 枚举作品内的所有音频文件，以及是否包含本地字幕。
+ * 只做一次递归枚举（provider 已应用 excludeFolderGlobs 过滤），不访问具体文件。
+ */
+async function listWorkAudioFiles(loc: WorkLocation): Promise<{ audioFiles: WorkAudioFile[]; isContainLyric: boolean }> {
+  const audioFiles: WorkAudioFile[] = [];
+  let isContainLyric = false;
+
   for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
     const ext = path.extname(entry.name).toLowerCase();
     if (supportedSubtitleExtList.includes(ext)) {
-      memo.isContainLyric = true;
+      isContainLyric = true;
     }
     if (supportedMediaExtList.includes(ext)) {
-      audioFiles.push({ relPath: entry.relPath, memoKey: toMemoKey(loc.workRelPath, entry.relPath) });
+      audioFiles.push({
+        relPath: entry.relPath,
+        memoKey: toMemoKey(loc.workRelPath, entry.relPath),
+        mtimeMs: entry.mtimeMs > 0 ? Math.round(entry.mtimeMs) : 0,
+      });
     }
   }
 
-  const computed = await Promise.all(audioFiles.map(async (file) => {
-    const fstat = await loc.provider.stat(file.relPath);
-    if (!fstat) {
-      // 枚举到却查不到：不作为「文件已删除」处理，直接跳过，避免误清历史时长记录
-      return null;
-    }
-    const newMTime = Math.round(fstat.mtimeMs);
-    const oldMTime = oldMemoMtime[file.memoKey];
-    const oldDuration = oldMemoDuration[file.memoKey];
+  return { audioFiles, isContainLyric };
+}
 
-    if (oldMTime === undefined // 音频文件是新增的
-      || oldDuration === undefined // 此前没有更新过这个文件的duration
-      || oldMTime !== newMTime // 或者音频文件的最后修改时间和之前的memo记录不一致，说明文件有修改
-    ) { // 更新duration和mtime
-      console.log(`update data on file: ${file.relPath}, fstate.mtime: ${newMTime}, `);
-      const source = await loc.provider.resolveSource(file.relPath);
-      const duration = await getAudioFileDurationLimited(source);
-      return {
-        memoKey: file.memoKey,
-        mtime: newMTime,
-        duration: (!isNaN(duration) && typeof(duration) === 'number') ? duration : undefined,
-      };
+/**
+ * 读取文件的 mtime（毫秒）。
+ * 枚举结果自带 mtime 时直接使用（远程媒体库的列表接口会返回 modified，省掉每个文件一次 stat 请求），
+ * 否则回退到 provider.stat()。
+ * @returns 文件已不存在时返回 null
+ */
+async function resolveFileMtimeMs(loc: WorkLocation, file: WorkAudioFile): Promise<number | null> {
+  if (file.mtimeMs > 0) return file.mtimeMs;
+
+  const fstat = await loc.provider.stat(file.relPath);
+  if (!fstat) {
+    // 枚举到却查不到：不作为「文件已删除」处理，直接跳过，避免误清历史时长记录
+    return null;
+  }
+  return Math.round(fstat.mtimeMs);
+}
+
+/**
+ * 轻量扫描作品 memo：枚举文件、记录 mtime、判断是否包含字幕，**不探测音频时长**。
+ *
+ * 入库/全量扫描因此不再被 ffprobe 阻塞（远程媒体库尤其明显），时长交给
+ * filesystem/durationScanQueue 在后台按作品逐个补扫（见 scanWorkDurations）。
+ * 旧 memo 中 mtime 未变（文件未修改）的时长会被保留，其余留空并列入 needsDurationScan。
+ *
+ * @returns memo，以及「缺少有效时长、需要异步补扫」的文件 memoKey 列表
+ */
+async function scrapeWorkMemoLight(loc: WorkLocation, oldMemo: Record<string, unknown>): Promise<{ memo: WorkMemo; needsDurationScan: string[] }> {
+  const oldMemoMtime: Record<string, number> = (oldMemo.mtime as Record<string, number>) || {};
+  const oldMemoDuration: Record<string, number> = (oldMemo.duration as Record<string, number>) || {};
+  const oldMemoDurationFail: Record<string, number> = (oldMemo.durationFail as Record<string, number>) || {};
+
+  const { audioFiles, isContainLyric } = await listWorkAudioFiles(loc);
+  const memo: WorkMemo = { duration: {}, mtime: {}, isContainLyric };
+  const durationFail: Record<string, number> = {};
+  const needsDurationScan: string[] = [];
+
+  const computed = await Promise.all(audioFiles.map(async (file) => {
+    const mtimeMs = await resolveFileMtimeMs(loc, file);
+    if (mtimeMs === null) return null;
+
+    if (oldMemoDuration[file.memoKey] !== undefined && oldMemoMtime[file.memoKey] === mtimeMs) {
+      // 文件未修改：沿用历史时长，无需补扫
+      return { memoKey: file.memoKey, mtime: mtimeMs, duration: oldMemoDuration[file.memoKey], failed: false };
     }
-    // 使用老的文件信息
-    return { memoKey: file.memoKey, mtime: oldMTime, duration: oldDuration as number | undefined };
-  })); // Promise.all
+    if (oldMemoDurationFail[file.memoKey] === mtimeMs) {
+      // 该版本此前探测失败过：保留失败登记，不重复排队
+      return { memoKey: file.memoKey, mtime: mtimeMs, duration: undefined, failed: true };
+    }
+    // 新增文件、文件被修改、或此前没有时长 → 交给异步时长扫描
+    return { memoKey: file.memoKey, mtime: mtimeMs, duration: undefined, failed: false };
+  }));
 
   // 按枚举顺序回填：保证 memo 的 key 顺序稳定，不依赖异步完成顺序
   // （改造前依赖 ffprobe 的完成顺序，同一份数据每次序列化结果可能不同）
@@ -150,9 +206,144 @@ async function scrapeWorkMemo(loc: WorkLocation, oldMemo: Record<string, unknown
     memo.mtime[item.memoKey] = item.mtime;
     if (item.duration !== undefined) {
       memo.duration[item.memoKey] = item.duration;
+    } else if (item.failed) {
+      durationFail[item.memoKey] = item.mtime;
+    } else {
+      needsDurationScan.push(item.memoKey);
     }
   }
-  return memo;
+  if (Object.keys(durationFail).length) memo.durationFail = durationFail;
+
+  return { memo, needsDurationScan };
+}
+
+/** 时长扫描进度（供管理后台观察） */
+export interface DurationScanProgress {
+  /** 本次需要探测的文件总数（已有有效时长、或此前探测失败过的文件不计入） */
+  total: number;
+  /** 已结束探测的文件数 */
+  done: number;
+  succeeded: number;
+  failed: number;
+  /** 最近开始探测的文件（相对作品目录的路径），供管理后台显示「正在处理哪个文件」 */
+  currentFile: string | null;
+}
+
+/**
+ * 只补音频时长：对 memo 中缺少有效时长（新增 / 已修改 / 从未扫到）的文件调用 ffprobe。
+ *
+ * 由 durationScanQueue 逐个作品调用：作品之间严格串行，作品内并发上限为 concurrency。
+ * 返回增量 patch，由调用方重新读取最新 memo 后合并写回，避免覆盖并发写入的字段。
+ *
+ * 分两步：先判断哪些文件需要补扫（只读 mtime，远程库用列表自带的 mtime，很便宜），
+ * 再并发探测 —— 这样进度（total/done）从一开始就是准确的。
+ */
+async function scanWorkDurations(
+  loc: WorkLocation,
+  memo: WorkMemo,
+  concurrency = 1,
+  onProgress?: (progress: DurationScanProgress) => void,
+): Promise<{ patch: DurationScanPatch; scanned: number; succeeded: number; failed: number }> {
+  const { audioFiles } = await listWorkAudioFiles(loc);
+
+  // 第一步：筛选出需要补扫的文件（按枚举顺序，保证 patch 的 key 顺序稳定）
+  const targets: Array<{ file: WorkAudioFile; mtimeMs: number }> = [];
+  for (const file of audioFiles) {
+    const mtimeMs = await resolveFileMtimeMs(loc, file);
+    if (mtimeMs === null) continue;
+
+    const knownDuration = memo.duration?.[file.memoKey];
+    if (knownDuration !== undefined && memo.mtime?.[file.memoKey] === mtimeMs) {
+      continue; // 已有有效时长
+    }
+    if (knownDuration === undefined && memo.durationFail?.[file.memoKey] === mtimeMs) {
+      continue; // 该版本此前探测失败过，不再重试
+    }
+    targets.push({ file, mtimeMs });
+  }
+
+  const progress: DurationScanProgress = { total: targets.length, done: 0, succeeded: 0, failed: 0, currentFile: null };
+  onProgress?.({ ...progress });
+
+  const patch: DurationScanPatch = { duration: {}, mtime: {}, durationFail: {} };
+  const results: Array<{ memoKey: string; mtime: number; duration?: number } | null> = new Array(targets.length).fill(null);
+
+  // 第二步：并发探测（受 concurrency 限制）
+  const limitP = new LimitPromise(Math.max(1, concurrency));
+  await Promise.all(targets.map((target, index) => limitP.call(async () => {
+    const { file, mtimeMs } = target;
+    progress.currentFile = file.memoKey;
+    onProgress?.({ ...progress });
+    console.log(`[DurationScan] 探测时长: ${file.relPath}, mtime: ${mtimeMs}`);
+    const source = await loc.provider.resolveSource(file.relPath);
+    const duration = await getAudioFileDuration(source);
+    const ok = (!isNaN(duration) && typeof (duration) === 'number');
+    results[index] = {
+      memoKey: file.memoKey,
+      mtime: mtimeMs,
+      duration: ok ? duration : undefined,
+    };
+    progress.done++;
+    if (ok) progress.succeeded++;
+    else progress.failed++;
+    onProgress?.({ ...progress });
+  })));
+
+  // 探测结束：清掉「正在处理的文件」
+  progress.currentFile = null;
+  onProgress?.({ ...progress });
+
+  let succeeded = 0;
+  let failed = 0;
+  for (const item of results) {
+    if (!item) continue;
+    patch.mtime[item.memoKey] = item.mtime;
+    if (item.duration !== undefined) {
+      patch.duration[item.memoKey] = item.duration;
+      if (memo.durationFail?.[item.memoKey] !== undefined) {
+        patch.durationFail[item.memoKey] = null; // 探测成功，清理旧的失败登记
+      }
+      succeeded++;
+    } else {
+      patch.duration[item.memoKey] = null; // 旧时长已过期或探测不到：删除，避免继续展示错误时长
+      patch.durationFail[item.memoKey] = item.mtime;
+      failed++;
+    }
+  }
+
+  return { patch, scanned: targets.length, succeeded, failed };
+}
+
+/**
+ * 把时长扫描的 patch 合并进（重新读取过的）最新 memo，返回新的 memo。
+ */
+function applyDurationPatch(memo: Record<string, unknown>, patch: DurationScanPatch): WorkMemo {
+  const duration = { ...((memo.duration as Record<string, number>) || {}) };
+  const mtime = { ...((memo.mtime as Record<string, number>) || {}) };
+  const durationFail = { ...((memo.durationFail as Record<string, number>) || {}) };
+
+  for (const [key, value] of Object.entries(patch.mtime)) mtime[key] = value;
+  for (const [key, value] of Object.entries(patch.duration)) {
+    if (value === null) delete duration[key];
+    else duration[key] = value;
+  }
+  for (const [key, value] of Object.entries(patch.durationFail)) {
+    if (value === null) delete durationFail[key];
+    else durationFail[key] = value;
+  }
+
+  const merged: WorkMemo = {
+    duration,
+    mtime,
+    isContainLyric: Boolean(memo.isContainLyric),
+  };
+  if (Object.keys(durationFail).length) merged.durationFail = durationFail;
+  return merged;
+}
+
+/** tracks 中是否还有音频文件没有时长（用于决定是否需要异步补扫） */
+function tracksMissingDuration(tracks: Array<{ ext: string; duration?: number }>): boolean {
+  return tracks.some((track) => supportedMediaExtList.includes(track.ext) && track.duration === undefined);
 }
 
 /**
@@ -802,7 +993,10 @@ export {
   getFolderList,
   deleteCoverImageFromDisk,
   saveCoverImageToDisk,
-  scrapeWorkMemo,
+  scrapeWorkMemoLight,
+  scanWorkDurations,
+  applyDurationPatch,
+  tracksMissingDuration,
   fixGBKShiftJISEncodingBug,
   supportedMediaExtList,
   audioLyricMatchLevel,

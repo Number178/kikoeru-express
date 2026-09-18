@@ -11,6 +11,8 @@ import translate from './translate';
 import edit from './edit';
 import syncer from './syncer';
 import metadata from './metadata';
+import scan from './scan';
+import browse from './browse';
 
 // Health check endpoint
 router.get('/health', (req: express.Request, res: express.Response) => {
@@ -33,6 +35,8 @@ router.use('/histroy', play_histroy);
 router.use('/lyric', translate);
 router.use('/edit', edit);
 router.use('/syncer', syncer);
+router.use('/scan', scan);
+router.use('/browse', browse);
 router.use('/', metadata);
 
 export default router;

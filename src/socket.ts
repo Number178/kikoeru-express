@@ -4,6 +4,17 @@ import socketIO from 'socket.io';
 import jwtAuth from 'socketio-jwt-auth'; // 用于 JWT 验证的 socket.io 中间件
 import child_process from 'child_process'; // 子进程
 import { Server } from 'http';
+import {
+  SCAN_CHILD_ENV,
+  WORK_SCAN_NEEDED_EVENT,
+  cancelBulkWorkScan,
+  enqueueAllWorksForScan,
+  enqueueWorkScan,
+  getWorkScanLogs,
+  isBulkWorkScanRunning,
+  normalizeWorkScanReason,
+  setWorkScanListener,
+} from './filesystem/workScanQueue';
 
 export function initSocket(server: Server) {
   const io = socketIO(server);
@@ -25,6 +36,14 @@ export function initSocket(server: Server) {
   }
 
   let scanner: child_process.ChildProcess | null = null;
+
+  // 作品文件扫描队列跑在主进程（见 filesystem/workScanQueue），
+  // 这里把它的日志/结束事件接到管理后台原有的 SCAN_* 事件上，扫描页无需区分进程
+  setWorkScanListener({
+    onLogs: (logs) => io.emit('SCAN_MAIN_LOGS', { mainLogs: logs }),
+    onFinish: (message) => io.emit('SCAN_FINISHED', { message }),
+    onError: (message) => io.emit('SCAN_ERROR', { message }),
+  });
 
   // 有新的客户端连接时触发
   io.on('connection', function (socket: {
@@ -49,6 +68,14 @@ export function initSocket(server: Server) {
         scanner.send({
           emit: 'SCAN_INIT_STATE'
         });
+      } else if (isBulkWorkScanRunning()) {
+        // 主进程内的作品文件扫描：直接把当前日志回放给刚打开的扫描页
+        socket.emit('SCAN_INIT_STATE', {
+          tasks: [],
+          failedTasks: [],
+          mainLogs: getWorkScanLogs(),
+          results: [],
+        });
       }
     });
 
@@ -57,10 +84,20 @@ export function initSocket(server: Server) {
     const forkScanProcess = (moduleName: string, args: string[] = []) => {
       if (scanner) return;
 
-      scanner = child_process.fork(path.join(__dirname, moduleName), args, { silent: false }); // 子进程
+      scanner = child_process.fork(path.join(__dirname, moduleName), args, {
+        silent: false,
+        // 标记扫描子进程：音频时长扫描请求会经 IPC 转交主进程的队列（子进程随后就会 exit，自己扫会丢任务）
+        env: { ...process.env, [SCAN_CHILD_ENV]: '1' },
+      }); // 子进程
       let finished = false;
 
       scanner.on('message', (m: { event?: string; payload?: unknown }) => {
+        if (m.event === WORK_SCAN_NEEDED_EVENT) {
+          // 扫描子进程交回的「需要扫描文件信息」的作品：交给主进程的队列，不广播给前端
+          const payload = (m.payload || {}) as { workIds?: Array<number | string>; reason?: string };
+          enqueueWorkScan(payload.workIds || [], { reason: normalizeWorkScanReason(payload.reason) });
+          return;
+        }
         if (m.event === 'SCAN_FINISHED') {
           finished = true;
         }
@@ -92,8 +129,19 @@ export function initSocket(server: Server) {
       forkScanProcess('./filesystem/updater.js', ['--refreshAll']);
     });
 
+    // 「扫描作品内文件变化」= 把库里所有作品加入主进程的扫描队列（不再 fork 子进程）
     socket.on('PERFORM_LYRIC_SCAN', () => {
-      forkScanProcess('./filesystem/workFileScanner.js');
+      enqueueAllWorksForScan()
+        .then((result) => {
+          if (!result.started) {
+            // 已在运行：让扫描页知道这次没有真正启动，而不是一直停在"扫描中"
+            socket.emit('SCAN_FINISHED', { message: result.message });
+          }
+        })
+        .catch((err: Error) => {
+          console.error('启动作品文件扫描失败：', err);
+          socket.emit('SCAN_ERROR', { message: `启动作品文件扫描失败：${err.message}` });
+        });
     });
 
     socket.on('PERFORM_COVER_SCAN', () => {
@@ -106,7 +154,9 @@ export function initSocket(server: Server) {
     });
 
     socket.on('KILL_SCAN_PROCESS', () => {
-      scanner.send({
+      // 主进程内的作品文件扫描：摘掉队列中剩余的批量作品，当前作品扫完后停止
+      if (cancelBulkWorkScan().cancelled) return;
+      scanner?.send({
         exit: 1
       });
     });

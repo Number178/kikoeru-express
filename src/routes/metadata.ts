@@ -7,7 +7,8 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
 import { resolveWork, requireLocalRoot } from '../filesystem/backend/registry';
@@ -91,6 +92,9 @@ router.get('/tracks/:id',
       if (loc) {
         try {
           const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+          // 还有音频文件没扫到时长 → 立即排入后台扫描队列补扫（不阻塞本次响应，队列逐个作品处理）
+          // priority：用户正在打开这个作品，插队优先扫，避免排在批量扫描后面
+          if (tracksMissingDuration(tracks)) enqueueWorkScan(work_id, { priority: true, reason: 'tracks-query' });
           const tree = toTree(tracks, work.title, work.dir, loc.rootFolderName);
           naturalSortTree(tree);
           const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
@@ -315,7 +319,8 @@ router.post('/uncensor/tags', async function(req, res) {
   res.send({ result: "finished" });
 });
 
-// 刷新单个作品文件夹中的文件信息记录，例如音频文件发生变动后，通过这个请求重新扫描音频文件时长
+// 刷新单个作品文件夹中的文件信息记录，例如音频文件发生变动后，通过这个请求重新扫描
+// 本接口只做轻量扫描（文件清单/mtime/字幕）并立即返回；音频时长等由后台扫描队列补扫（见 filesystem/workScanQueue）
 router.post('/work/scan/:id',
   param('id').isInt(),
   async function(req, res) {
@@ -332,10 +337,13 @@ router.post('/work/scan/:id',
         res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
         return;
       }
-      const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
+      const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, ensureIsJsonObject(work.memo));
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
-      res.send({ memo });
+      const workScanQueued = needsDurationScan.length > 0;
+      // priority：用户手动重扫该作品，插队优先处理（时长等文件信息由队列统一补扫）
+      if (workScanQueued) enqueueWorkScan(work_id, { priority: true, reason: 'manual-rescan' });
+      res.send({ memo, workScanQueued });
     } catch (err) {
       console.error(err);
       res.status(500).send({error: "刷新作品本地文件失败：" + err.message});
@@ -385,10 +393,13 @@ router.post('/work/fix/gbk/:id',
         try {
           await fixGBKShiftJISEncodingBug(workdir);
 
-          const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
+          const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, ensureIsJsonObject(work.memo));
           await db.setWorkMemo(work_id, memo);
           await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
-          res.send({ memo });
+          const workScanQueued = needsDurationScan.length > 0;
+          // 文件名已改变，交给后台扫描队列重扫（含时长）
+          if (workScanQueued) enqueueWorkScan(work_id, { priority: true, reason: 'gbk-fix' });
+          res.send({ memo, workScanQueued });
         } catch (err) {
           res.status(500).send({error: '修复乱码文件夹出现错误' + err.message});
         }

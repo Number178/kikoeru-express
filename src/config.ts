@@ -49,6 +49,7 @@ interface Config {
   checkUpdate: boolean;
   checkBetaUpdate: boolean;
   maxParallelism: number;
+  workScanConcurrency: number;
   rootFolders: RootFolder[];
   excludeFolderGlobs: string[];
   coverFolderDir: string;
@@ -118,6 +119,8 @@ const defaultConfig: Config = {
   checkUpdate: true,
   checkBetaUpdate: false,
   maxParallelism: 16,
+  // 作品文件扫描队列：一次只处理一个作品，这里是单个作品内并行 ffprobe 的数量
+  workScanConcurrency: 2,
   rootFolders: [],
   excludeFolderGlobs: [
     "**/@eaDir/**",

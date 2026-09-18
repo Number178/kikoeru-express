@@ -6,8 +6,9 @@ import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite, newDLSiteDynam
 import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scraper/asmrOne';
 import * as db from '../database/db';
-import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scrapeWorkMemo, ensureIsJsonObject, scanFolderToLocation, ScanFolder } from './utils';
-import { initProviders, listProviders, resolveWork, tryGetProvider } from './backend/registry';
+import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scanFolderToLocation, ScanFolder } from './utils';
+import { requestWorkScan, waitForWorkScanQueueIdle } from './workScanQueue';
+import { initProviders, listProviders, resolveWork } from './backend/registry';
 import type { WorkLocation } from './backend/types';
 import { nameToUUID } from '../scraper/utils';
 import { config } from '../config';
@@ -450,18 +451,13 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
       const hasLyric = await isContainLyric(loc);
       LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
 
-      LOG.task.info(rjcode, `扫描音频文件时长`);
-      const memo = await scrapeWorkMemo(
-        loc,
-        { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
-      );
-
       const insertedMetaOrNull = await insertCustomMetadata(folder.code, loc, hasLyric);
       if (!insertedMetaOrNull) {
         return 'failed';
       }
       folder.code = insertedMetaOrNull.code as string;
-      await db.setWorkMemo(insertedMetaOrNull.id as number, memo);
+      // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
+      requestWorkScan(insertedMetaOrNull.id as number, 'import');
 
       coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
     }
@@ -476,12 +472,6 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
     const hasLyric = await isContainLyric(loc);
     LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
 
-    LOG.task.info(rjcode, `扫描音频文件时长`);
-    const memo = await scrapeWorkMemo(
-      loc,
-      { /* 首次添加的作品肯定没有memo，这里设置一个空object作为初始memo */}
-    );
-    
     const work_id = idConverter.codeToIdNumber(folder.code);
     const result = await getMetadata(work_id, folder.rootFolderName, folder.relativePath, hasLyric); // 获取元数据
 
@@ -490,7 +480,8 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
       return 'failed';
     }
 
-    await db.setWorkMemo(work_id, memo);
+    // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
+    requestWorkScan(work_id, 'import');
     
     // 不要在乎图片是否下载成功，dlsite上一些老作品已经没有图片了，会下载失败
     // 只要元数据插入成功就行
@@ -726,6 +717,8 @@ async function tryProcessFolderListParallel(folderList: Array<ScanFolder>) {
  * 执行扫描
  * createCoverFolder => createSchema => fixVADatabase => getAllFolderList => processAllFolder
  * （不再包含 cleanup：清理已独立为手动操作，见 cleanupScanner.ts）
+ *
+ * 文件信息（清单/mtime/字幕/音频时长）不阻塞本流程：新入库作品交给后台扫描队列处理。
  */
 async function performScan() {
   // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
@@ -745,8 +738,12 @@ async function performScan() {
   const folderResult = await tryProcessFolderListParallel(folderList);
 
   const message = folderResult.updated ?  `扫描完成: 更新 ${folderResult.updated} 个，新增 ${folderResult.added} 个，跳过 ${folderResult.skipped} 个，失败 ${folderResult.failed} 个.` : `扫描完成: 新增 ${folderResult.added} 个，跳过 ${folderResult.skipped} 个，失败 ${folderResult.failed} 个.`;
+  LOG.main.info('作品文件信息（含音频时长）由后台扫描队列继续处理，不影响本次扫描结果');
   LOG.finish(message);
   await waitIpcFlush();
+  // 独立运行时（无父进程托管队列）在本进程内把扫描跑完，避免进程退出丢任务；
+  // fork 子进程的队列为空（请求已转交主进程），这里会立即返回
+  await waitForWorkScanQueueIdle();
 
   db.knex.destroy();
   if (!fixVADatabaseSuccess) {
@@ -863,68 +860,6 @@ async function refreshWorks(query: Knex.QueryBuilder, idColumnName: string, proc
   return counts;
 };
 
-// 扫描一个作品的文件夹中的文件信息
-// 例如音频时长、是否包含歌词文件等
-async function scanWorkFile(work: { dir: string; id: number; memo?: string; root_folder?: string; lyric_status?: string }, index: number, total: number) {
-  const rjcode = idConverter.idNumberToCode(work.id);
-
-  LOG.main.info(`扫描进度：${index+1}/${total}`);
-
-  try {
-    if (!tryGetProvider(work.root_folder)) return "skipped";
-    const loc = resolveWork(work as { root_folder: string; dir: string });
-
-    // lyric status
-    const hasLocalLyric = await isContainLyric(loc);
-    if (await db.updateWorkLocalLyricStatus(hasLocalLyric, work.lyric_status, work.id)) {
-      LOG.main.info(`[${rjcode}] 歌词状态发生改变`);
-    }
-
-    // work memo, for instance, memorize all audio durations
-    const memo = await scrapeWorkMemo(
-      loc,
-      (// 传入旧memo
-        work.memo
-        ? ensureIsJsonObject(work.memo) // 如果work中有memo，就直接用作旧memo
-        : { /* fallback empty object as memo */ } // 没有就回退到空对象
-      )
-    );
-    await db.setWorkMemo(work.id, memo);
-
-    return "updated";
-  } catch(error) {
-    LOG.main.error(`[${rjcode}] 扫描歌词过程中发生错误：${error}`);
-    console.error(error.stack);
-    return "failed";
-  }
-}
-async function scanWorkFileLimited(work: unknown, index: number, total: number): ReturnType<typeof scanWorkFile> {
-  return limitP.call(scanWorkFile, work, index, total);
-}
-async function performWorkFileScan() {
-  // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
-  await initProviders();
-
-  LOG.main.info(`扫描本地文件开始`);
-  const works = await db.knex('t_work').select('id', "root_folder", "dir", "lyric_status", "memo");
-  LOG.main.info(`总计 ${works.length} 个作品`);
-
-  const results = await Promise.all(works.map((work, index) => scanWorkFileLimited(work, index, works.length)));
-
-  const counts = results.reduce((acc, x) => ( acc[x]++, acc ), {
-    updated: 0,
-    skipped: 0,
-    failed: 0,
-  });
-
-  const message = `扫描完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个，跳过 ${counts.skipped} 个.`;
-  LOG.finish(message);
-  await waitIpcFlush();
-  db.knex.destroy();
-  if (counts.failed) process.exit(1);
-  process.exit(0);
-}
-
 // 检查作品缺失的封面类型（本地文件不存在即视为缺失）
 function getLostCoverTypes(rjcode: string): CoverType[] {
   const coverTypes: CoverType[] = ['main', 'sam', '240x240'];
@@ -1023,4 +958,4 @@ export async function performCoverScan(workId?: number) {
   process.exit(0);
 }
 
-export { performScan, performUpdate, performWorkFileScan, processFolder };
+export { performScan, performUpdate, processFolder };
