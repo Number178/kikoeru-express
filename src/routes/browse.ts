@@ -119,18 +119,18 @@ router.post('/local', async (req: express.Request & { user?: { name: string, gro
   }
 });
 
-// POST /api/browse/openlist  body: { name?, url, username?, password?, path? }
-router.post('/openlist', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
-  if (denyNonAdmin(req, res)) return;
+interface OpenListParams {
+  url: string;
+  username: string;
+  password: string;
+  targetPath: string;
+}
 
-  const body = (req.body || {}) as { name?: string; url?: string; username?: string; password?: string; path?: string };
+/** 解析 openlist 入参：编辑已有媒体库时，前端提交的密码是脱敏占位符，按别名回填真实密码 */
+function parseOpenListParams(body: { name?: string; url?: string; username?: string; password?: string; path?: string }): OpenListParams | { error: string } {
   const url = (body.url || '').trim().replace(/\/+$/, '');
-  if (!url) {
-    res.status(400).send({ error: '请先填写 OpenList 地址.' });
-    return;
-  }
+  if (!url) return { error: '请先填写 OpenList 地址.' };
 
-  // 编辑已有媒体库时，前端拿到的是脱敏占位符，按别名回填真实密码
   let password = body.password || '';
   let username = body.username || '';
   if (password === CREDENTIAL_PLACEHOLDER) {
@@ -145,13 +145,95 @@ router.post('/openlist', async (req: express.Request & { user?: { name: string, 
     }
   }
 
-  const targetPath = (body.path || '').trim() || '/';
+  return { url, username, password, targetPath: (body.path || '').trim() || '/' };
+}
+
+/** 把 provider 抛出的错误转成给用户看的文案 */
+function describeOpenListError(err: { name?: string; message: string }, targetPath: string): string {
+  if (err.name === 'RootFolderNotFoundError') {
+    return `OpenList 中不存在该路径（或没有访问权限）：${targetPath}`;
+  }
+  if (err.name === 'RemoteAuthError') {
+    return `OpenList 登录失败，请检查用户名与密码（${err.message.replace(/^.*鉴权失败：/, '')}）`;
+  }
+  return err.message;
+}
+
+// POST /api/browse/check  body: { mode, path, name?, url?, username?, password? }
+// 只校验「该目录是否存在/可访问」，用于添加或编辑媒体库时给出警告
+router.post('/check', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+  if (denyNonAdmin(req, res)) return;
+
+  const body = (req.body || {}) as { mode?: string; path?: string; name?: string; url?: string; username?: string; password?: string };
+  const mode = body.mode === 'openlist' ? 'openlist' : 'local';
+  const rawPath = (body.path || '').trim();
+
+  if (!rawPath) {
+    res.send({ ok: false, error: mode === 'openlist' ? '请填写 OpenList 根路径.' : '请填写文件夹绝对路径.' });
+    return;
+  }
+
+  if (mode === 'local') {
+    const target = path.resolve(rawPath);
+    try {
+      const stat = await fs.promises.stat(target);
+      if (!stat.isDirectory()) {
+        res.send({ ok: false, path: target, error: `不是文件夹：${target}` });
+        return;
+      }
+      res.send({ ok: true, path: target });
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      const reason = code === 'ENOENT' ? '路径不存在'
+        : code === 'EACCES' || code === 'EPERM' ? '没有访问权限'
+        : code === 'ENOTDIR' ? '不是文件夹'
+        : err.message;
+      res.send({ ok: false, path: target, error: `文件夹不可用：${target}（${reason}）` });
+    }
+    return;
+  }
+
+  const params = parseOpenListParams(body);
+  if ('error' in params) {
+    res.send({ ok: false, error: params.error });
+    return;
+  }
+
   const provider = new OpenListProvider('__browse__', {
     name: '__browse__',
-    url,
+    url: params.url,
+    basePath: params.targetPath,
+    username: params.username,
+    password: params.password,
+  });
+
+  try {
+    await provider.init(); // 登录 + 校验路径存在
+    res.send({ ok: true, path: params.targetPath });
+  } catch (err) {
+    res.send({ ok: false, path: params.targetPath, error: describeOpenListError(err, params.targetPath) });
+  } finally {
+    await provider.dispose().catch(() => { /* 忽略释放错误 */ });
+  }
+});
+
+// POST /api/browse/openlist  body: { name?, url, username?, password?, path? }
+router.post('/openlist', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+  if (denyNonAdmin(req, res)) return;
+
+  const params = parseOpenListParams((req.body || {}) as { name?: string; url?: string; username?: string; password?: string; path?: string });
+  if ('error' in params) {
+    res.status(400).send({ error: params.error });
+    return;
+  }
+
+  const { targetPath } = params;
+  const provider = new OpenListProvider('__browse__', {
+    name: '__browse__',
+    url: params.url,
     basePath: targetPath,
-    username,
-    password,
+    username: params.username,
+    password: params.password,
   });
 
   try {
@@ -168,14 +250,7 @@ router.post('/openlist', async (req: express.Request & { user?: { name: string, 
     const parent = targetPath === '/' ? null : path.posix.dirname(targetPath);
     res.send({ path: targetPath, parent, home: '/', entries });
   } catch (err) {
-    // init() 校验路径不存在时抛的是 RootFolderNotFoundError（内部用了占位媒体库名，这里换成可读提示）
-    let message = err.message;
-    if (err.name === 'RootFolderNotFoundError') {
-      message = `OpenList 中不存在该路径（或没有访问权限）：${targetPath}`;
-    } else if (err.name === 'RemoteAuthError') {
-      message = `OpenList 登录失败，请检查用户名与密码（${err.message.replace(/^.*鉴权失败：/, '')}）`;
-    }
-    res.status(400).send({ error: `无法读取 OpenList 目录：${message}` });
+    res.status(400).send({ error: `无法读取 OpenList 目录：${describeOpenListError(err, targetPath)}` });
   } finally {
     await provider.dispose().catch(() => { /* 忽略释放错误 */ });
   }
