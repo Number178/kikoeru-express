@@ -1,0 +1,526 @@
+import path from 'path';
+import fs from 'fs';
+import express from 'express';
+const router = express.Router();
+import { param, query } from 'express-validator';
+import * as db from '../database/db';
+import { config } from '../config';
+import normalize from './utils/normalize';
+import { isValidRequest } from './utils/validate';
+import { scrapeWorkMemo, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { fetchCoverForWork } from '../filesystem/scannerModules';
+import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
+import { resolveWork, requireLocalRoot } from '../filesystem/backend/registry';
+
+const PAGE_SIZE = config.pageSize || 12;
+
+// GET work cover image
+router.get('/cover/:id',
+  param('id').isInt(),
+  (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+    const work_id = parseInt(req.params.id || "0");
+    const type = req.query.type || 'main'; // 'main', 'sam', '240x240', '360x360'
+    const coverPath = getCoverPath(work_id, type);
+    res.sendFile(coverPath, (err) => {
+      if (err) {
+        res.sendFile(path.join(__dirname, '../static/no-image.jpg'), (err2) => {
+          if (err2) {
+            next(err2);
+          }
+        });
+      }
+    });
+});
+
+// GET work metadata
+router.get('/work/:id',
+  param('id').isInt(),
+  (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+    if(!isValidRequest(req, res)) return;
+
+    let username = 'admin';
+    if (config.auth) {
+      username = req.user.name;
+    }
+    db.getWorkMetadata(Number(req.params.id), username)
+      .then(work => {
+        // work is an Array of length 1
+        normalize(work);
+        res.send(work[0]);
+      })
+      .catch(err => next(err));
+  });
+
+router.get('/workInfo/:code',
+  param('code').isString(),
+  (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+    if(!isValidRequest(req, res)) return;
+
+    const code = req.params.code;
+    const id = codeToIdNumber(code);
+
+    let username = 'admin';
+    if (config.auth) {
+      username = req.user.name;
+    }
+    db.getWorkMetadata(id, username)
+      .then(work => {
+        // work is an Array of length 1
+        normalize(work);
+        res.send(work[0]);
+      })
+      .catch(err => next(err));
+  }
+);
+
+// GET track list in work folder
+router.get('/tracks/:id',
+  param('id').isInt(),
+  async (req, res, next) => {
+    if(!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+
+    try {
+      const work = await db.knex('t_work')
+        .select('title', 'root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const loc = resolveWork(work);
+      if (loc) {
+        try {
+          const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+          const tree = toTree(tracks, work.title, work.dir, loc.rootFolderName);
+          naturalSortTree(tree);
+          const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
+          assignImportantPathFlag(tree, pathArr);
+          res.send(tree);
+        } catch (err) {
+          console.error(err);
+          res.status(500).send({error: '获取文件列表失败，请检查文件是否存在或重新扫描清理'});
+        }
+      } else {
+        res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
+      }
+    } catch (err) {
+      next(err);
+    }
+});
+
+// GET list of work ids without any search
+router.get('/works', 
+  query('page').optional({nullable: true}).isInt(),
+  query('order').optional({nullable: true}).isIn(["release", "rating", "dl_count", "price", "rate_average_2dp", "review_count", "id", "created_at", "random", "betterRandom"]),
+  query('sort').optional({nullable: true}).isIn(['desc', 'asc']),
+  query('nsfw').optional({nullable: true}).isInt().isIn([0/* 无年龄限制 */, 1 /* 全年龄 */, 2 /* 仅R18 */]),
+  query('seed').optional({nullable: true}).isInt(),
+   
+  async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+    if(!isValidRequest(req, res)) return;
+
+    const currentPage = parseInt(req.query.page as string) || 1;
+    // 通过 "音声id, 贩卖日, 评价, 用户评价, 售出数, 评论数量, 价格, 平均评价, 全年龄新作， 入库时间， 随机， 随机一个" 排序
+    // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp', 'nsfw', 'created_at']
+    const order = req.query.order || 'release';
+    const sort = req.query.sort || 'desc';
+    const nsfw = parseInt(req.query.nsfw as string || '0');
+    const lyric = req.query.lyric || '';
+    const offset = (currentPage - 1) * PAGE_SIZE;
+    const username = config.auth ? req.user.name : 'admin';
+    const shuffleSeed = req.query.seed ? req.query.seed : 7;
+
+    try {
+      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username)));
+      const totalCount = await db.countQuery(query(), 'id');
+
+      let works = null;
+
+      if (order === 'random') {
+        // 随机排序+分页 hack
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+      } else if (order === 'betterRandom') {
+        // 随心听专用，不支持分页
+        works = await query().limit(1).orderBy(db.knex.raw('random()'));
+      } else {
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
+        .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
+      }
+
+      works = normalize(works);
+    
+      res.send({
+        works,
+        pagination: {
+          currentPage,
+          pageSize: PAGE_SIZE,
+          totalCount,
+        }
+      });
+    } catch(err) {
+      res.status(500).send({error: '服务器错误'});
+      console.error(err);
+      // next(err);
+    }
+});
+
+// GET name of a circle/tag/VA
+router.get('/:field(circle|tag|va)s/:id',
+  param('field').isIn(['circle', 'tag', 'va']),
+  (req, res, next) => {
+    // In case regex matching goes wrong
+    if(!isValidRequest(req, res)) return;
+
+    return db.getMetadata({field: req.params.field, id: req.params.id})
+      .then(item => {
+        if (item) {
+          res.send(item); 
+        } else {
+          const errorMessage= {
+            'circle': `社团${req.params.id}不存在`,
+            'tag': `标签${req.params.id}不存在`,
+            'va': `声优${req.params.id}不存在`
+          };
+          res.status(404).send({error: errorMessage[req.params.field as 'circle' | 'tag' | 'va']});
+        }
+      })
+      .catch(err => next(err));
+});
+
+ 
+router.get('/search', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+  // const keyword = req.params.keyword ? req.params.keyword.trim() : '';
+  const keyword = req.query.keyword ? (req.query.keyword as string).trim() : '';
+  const isAdvance = 1 === parseInt(req.query.isAdvance as string || "0"); // 是否开启高级搜索模式
+
+  const currentPage = parseInt(req.query.page as string) || 1;
+  // 通过 "音声id, 贩卖日, 用户评价， 售出数, 评论数量, 价格, 平均评价, 全年龄新作" 排序
+  // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp', 'nsfw']
+  const order = req.query.order || 'release';
+  const sort = req.query.sort || 'desc';
+  const nsfw = parseInt(req.query.nsfw as string || '0'); 
+  const lyric = req.query.lyric || '';
+  const offset = (currentPage - 1) * PAGE_SIZE;
+  const username = config.auth ? req.user.name : 'admin';
+  const shuffleSeed = req.query.seed ? req.query.seed : 7;
+  
+  try {
+    let query = null;
+    if (isAdvance) {
+      // 临时测试，如果keyword是json字符串，则强制进入高级测试内容
+      const conditions = JSON.parse(keyword);
+      // console.warn(`in advance mode(page = ${currentPage}), search for: `, conditions)
+      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, 
+        db.advanceSearch(conditions, username)
+      ));
+    } else {
+      // console.warn("normal keyword search, keyword = ", keyword)
+      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksByKeyWord(username, keyword)));
+    }
+
+    const totalCount = await db.countQuery(query(), 'id');
+
+    let works = null;
+
+    if (order === 'random') {
+      works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+    } else {
+      works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
+        .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
+    }
+
+    works = normalize(works);
+
+    res.send({
+      works,
+      pagination: {
+        currentPage,
+        pageSize: PAGE_SIZE,
+        totalCount: totalCount
+      }
+    });
+  } catch(err) {
+    res.status(500).send({error: '查询过程中出错'});
+    console.error(err);
+    // next(err);
+  }
+});
+
+// GET list of work ids, restricted by circle/tag/VA
+router.get('/:field(circle|tag|va)s/:id/works',
+  param('field').isIn(['circle', 'tag', 'va']),
+   
+  async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+    // In case regex matching goes wrong
+    if(!isValidRequest(req, res)) return;
+
+    const currentPage = parseInt(req.query.page as string) || 1;
+    // 通过 "音声id, 贩卖日, 用户评价, 售出数, 评论数量, 价格, 平均评价, 全年龄新作" 排序
+    // ['id', 'release', 'rating', 'dl_count', 'review_count', 'price', 'rate_average_2dp, 'nsfw']
+    const order = req.query.order || 'release';
+    const sort = req.query.sort || 'desc'; // ['desc', 'asc]
+    const nsfw = parseInt(req.query.nsfw as string || '0'); 
+    const lyric = req.query.lyric || '';
+    const offset = (currentPage - 1) * PAGE_SIZE;
+    const username = config.auth ? req.user.name : 'admin';
+    const shuffleSeed = req.query.seed ? req.query.seed : 7;
+
+    try {
+      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
+      const totalCount = await db.countQuery(query(), 'id');
+
+      let works = null;
+
+      if (order === 'random') {
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+      } else {
+        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
+        .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
+      }
+
+      works = normalize(works);
+
+      res.send({
+        works,
+        pagination: {
+          currentPage,
+          pageSize: PAGE_SIZE,
+          totalCount: totalCount
+        }
+      });
+    } catch(err) {
+      res.status(500).send({error: '查询过程中出错'});
+      console.error(err);
+      // next(err);
+    }
+});
+
+// GET list of circles/tags/VAs
+router.get('/:field(circle|tag|va)s/',
+  param('field').isIn(['circle', 'tag', 'va']),
+  (req, res, next) => {
+    // In case regex matching goes wrong
+    if(!isValidRequest(req, res)) return;
+
+    const field = req.params.field;
+    db.getLabels(field)
+      .orderBy(`name`, 'asc')
+      .then(list => res.send(list))
+      .catch(err => next(err));
+});
+
+router.post('/uncensor/tags', async function(req, res) {
+  console.log("uncensor tags name");
+  await db.uncensorDlsiteTags();
+  res.send({ result: "finished" });
+});
+
+// 刷新单个作品文件夹中的文件信息记录，例如音频文件发生变动后，通过这个请求重新扫描音频文件时长
+router.post('/work/scan/:id',
+  param('id').isInt(),
+  async function(req, res) {
+    if(!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'lyric_status', 'memo')
+        .where('id', '=', work_id)
+        .first();
+      const loc = resolveWork(work);
+      if (!loc) {
+        res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
+        return;
+      }
+      const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
+      await db.setWorkMemo(work_id, memo);
+      await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+      res.send({ memo });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({error: "刷新作品本地文件失败：" + err.message});
+    }
+  } 
+);
+
+// 抓取单个作品的缺失封面（作品详情页「抓取封面」按钮）
+router.post('/work/:id/cover',
+  param('id').isInt(),
+  async function(req, res) {
+    if(!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+    try {
+      const result = await fetchCoverForWork(work_id);
+      if (result === 'added') {
+        res.send({ result, message: '封面抓取完成' });
+      } else if (result === 'skipped') {
+        res.send({ result, message: '封面已完整，或 DLsite/ASMR ONE 无可用封面' });
+      } else {
+        res.status(500).send({ error: '封面抓取失败（DLsite/ASMR ONE 均无可用封面）' });
+      }
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: "抓取封面失败：" + err.message });
+    }
+  }
+);
+
+router.post('/work/fix/gbk/:id',
+  param('id').isInt(),
+  async (req, res) => {
+    if(!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+
+    try {
+      const work = await db.knex('t_work')
+        .select('title', 'root_folder', 'dir', 'lyric_status', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const loc = resolveWork(work);
+      if (loc) {
+        // 修复乱码会重命名文件：远程只读媒体库不支持（由外层 catch 转成 501）
+        const workdir = requireLocalRoot(loc, '修复文件名乱码');
+        try {
+          await fixGBKShiftJISEncodingBug(workdir);
+
+          const memo = await scrapeWorkMemo(loc, ensureIsJsonObject(work.memo));
+          await db.setWorkMemo(work_id, memo);
+          await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+          res.send({ memo });
+        } catch (err) {
+          res.status(500).send({error: '修复乱码文件夹出现错误' + err.message});
+        }
+      } else {
+        res.status(500).send({error: `找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`});
+      }
+    } catch (err) {
+      // 远程只读媒体库：返回 501 而不是被吞成 500
+      if (err.name === 'UnsupportedOnRemoteError') {
+        res.status(501).send({ error: err.message, remoteReadonly: true });
+        return;
+      }
+      console.error(err);
+      res.status(500).send({error: "修复乱码问题失败：" + err.message});
+    }
+});
+
+// DELETE work record, optionally delete local files
+router.delete('/work/:id',
+  param('id').isInt(),
+  async (req, res, _next) => {
+    if (!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+    const deleteFiles = req.query.deleteFiles === 'true';
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'title')
+        .where('id', '=', work_id)
+        .first();
+
+      if (!work) {
+        res.status(404).send({ error: `作品 id=${work_id} 不存在` });
+        return;
+      }
+
+      let loc = null;
+      try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
+
+      // 远程只读媒体库不删除实际文件，只清理数据库记录与本地封面
+      const remoteFilesKept = deleteFiles && loc !== null && !loc.writable;
+      if (deleteFiles && loc && loc.writable) {
+        const workFolderPath = requireLocalRoot(loc, '删除作品文件');
+        if (fs.existsSync(workFolderPath)) {
+          fs.rmSync(workFolderPath, { recursive: true, force: true });
+          console.log(`已删除本地文件: ${workFolderPath}`);
+        }
+      }
+
+      // 删除封面图片
+      try {
+        deleteCoverImageFromDisk(idNumberToCode(work_id));
+      } catch (e) {
+        console.warn(`删除封面失败: ${(e as Error).message}`);
+      }
+
+      // 删除数据库记录
+      await db.knex.transaction(async (trx) => { await db.removeWork(work_id, async () => trx); });
+
+      res.send({
+        success: true,
+        message: remoteFilesKept
+          ? `作品 "${work.title}" 的数据库记录已删除；该作品位于只读的远程媒体库，实际文件未删除`
+          : `作品 "${work.title}" 已删除`,
+        remoteFilesKept,
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '删除作品失败：' + (err as Error).message });
+    }
+  }
+);
+
+// GET work file location info
+router.get('/work/:id/fileinfo',
+  param('id').isInt(),
+  async (req, res, _next) => {
+    if (!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir')
+        .where('id', '=', work_id)
+        .first();
+
+      if (!work) {
+        res.status(404).send({ error: `作品 id=${work_id} 不存在` });
+        return;
+      }
+
+      let loc = null;
+      try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
+
+      const rootFolderConfig = config.rootFolders.find(rf => rf.name === work.root_folder);
+      const remoteConfig = rootFolderConfig && rootFolderConfig.type === 'openlist' ? rootFolderConfig : null;
+
+      // 远程媒体库没有本地绝对路径。此处**必须保证 path 是字符串而不是 null**：
+      // 既有客户端（如 Kiiteru 的 WorkFileRootFolder.path）把它声明为非可选 String，
+      // 收到 null 会导致整个 fileinfo 响应解码失败，表现为"加载文件信息失败"。
+      // 因此远程库返回 OpenList 上的位置（url + basePath）作为展示用的路径。
+      const remoteBase = remoteConfig
+        ? `${remoteConfig.url.replace(/\/+$/, '')}${remoteConfig.basePath.startsWith('/') ? '' : '/'}${remoteConfig.basePath}`
+        : '';
+      const localRootPath = loc ? loc.provider.getLocalPath('') : null;
+      const localFullPath = loc ? loc.provider.getLocalPath(loc.workRelPath) : null;
+
+      const path = localRootPath || remoteBase || '';
+      // fullPath 在客户端是可选的；远程库给出完整的 OpenList 位置，便于展示
+      const fullPath = localFullPath || (remoteBase && loc ? `${remoteBase}/${loc.workRelPath}` : null);
+
+      res.send({
+        rootFolder: loc ? {
+          name: loc.rootFolderName,
+          path,
+          // 以下为新增字段（既有客户端会忽略）：供管理后台做只读降级判断
+          type: loc.provider.kind,
+          writable: loc.provider.writable,
+          url: remoteConfig ? remoteConfig.url : undefined,
+          basePath: remoteConfig ? remoteConfig.basePath : undefined,
+        } : null,
+        dir: work.dir,
+        fullPath,
+        writable: loc ? loc.writable : false,
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '获取文件信息失败：' + (err as Error).message });
+    }
+  }
+);
+
+export default router;

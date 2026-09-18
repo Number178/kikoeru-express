@@ -1,45 +1,10 @@
-# Git
-.git
+# 默认忽略所有文件和目录
+**/*
 
-# Package
-package/*
-package-macos/*
+# 允许 package.json 和 package-lock.json（用于安装依赖）
+!package.json
+!package-lock.json
 
-# Config
-config/*
-
-# Covers
-covers/*
-
-# SQLite
-sqlite/*
-
-# Node modules
-node_modules
-
-*.md
-
-# Storage
-VoiceWork
-
-# HTTPS
-kikoeru.crt
-kikoeru.key
-
-# Release template
-Release-Template.md
-
-# GitHub
-.github
-
-# Env
-.env
-
-# Use build artifact from muveex/kikoeru-quasar instead
-# dist
-
-# GitHub Actions
-.github
-
-# temp files
-temp
+# 允许 dist 目录（构建产物）
+!dist/
+!dist/**

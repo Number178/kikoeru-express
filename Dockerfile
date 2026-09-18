@@ -2,7 +2,7 @@
 # It copies build artifacts the from front-end image
 # If you want to separate the front-end from the back-end, it should work as well
 
-FROM node:18-alpine as build-dep
+FROM node:22-alpine as build-dep
 
 # Create app directory
 WORKDIR /usr/src/kikoeru
@@ -14,10 +14,10 @@ RUN apk update && apk add python3 make gcc g++
 # A wildcard is used to ensure both package.json AND package-lock.json are copied
 # where available (npm@5+)
 COPY package*.json ./
-RUN npm ci --only=production
+RUN npm ci
 
 # Final stage
-FROM node:18-alpine
+FROM node:22-alpine
 ENV IS_DOCKER=true
 WORKDIR /usr/src/kikoeru
 
@@ -36,4 +36,4 @@ ENTRYPOINT ["/sbin/tini", "--"]
 VOLUME [ "/usr/src/kikoeru/sqlite", "/usr/src/kikoeru/config", "/usr/src/kikoeru/covers"]
 
 EXPOSE 8888
-CMD [ "node", "app.js" ]
+CMD [ "node", "./dist/src/app.js" ]
