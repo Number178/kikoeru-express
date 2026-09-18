@@ -7,7 +7,7 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, ensureIsJsonObject, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
 import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
@@ -91,7 +91,7 @@ router.get('/tracks/:id',
       const loc = resolveWork(work);
       if (loc) {
         try {
-          const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+          const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
           // 还有音频文件没扫到时长 → 立即排入后台扫描队列补扫（不阻塞本次响应，队列逐个作品处理）
           // priority：用户正在打开这个作品，插队优先扫，避免排在批量扫描后面
           if (tracksMissingDuration(tracks)) enqueueWorkScan(work_id, { priority: true, reason: 'tracks-query' });
@@ -337,7 +337,7 @@ router.post('/work/scan/:id',
         res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
         return;
       }
-      const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, ensureIsJsonObject(work.memo));
+      const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
       const workScanQueued = needsDurationScan.length > 0;
@@ -393,7 +393,7 @@ router.post('/work/fix/gbk/:id',
         try {
           await fixGBKShiftJISEncodingBug(workdir);
 
-          const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, ensureIsJsonObject(work.memo));
+          const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
           await db.setWorkMemo(work_id, memo);
           await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
           const workScanQueued = needsDurationScan.length > 0;

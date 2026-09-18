@@ -173,10 +173,11 @@ async function resolveFileMtimeMs(loc: WorkLocation, file: WorkAudioFile): Promi
  *
  * @returns memo，以及「缺少有效时长、需要异步补扫」的文件 memoKey 列表
  */
-async function scrapeWorkMemoLight(loc: WorkLocation, oldMemo: Record<string, unknown>): Promise<{ memo: WorkMemo; needsDurationScan: string[] }> {
-  const oldMemoMtime: Record<string, number> = (oldMemo.mtime as Record<string, number>) || {};
-  const oldMemoDuration: Record<string, number> = (oldMemo.duration as Record<string, number>) || {};
-  const oldMemoDurationFail: Record<string, number> = (oldMemo.durationFail as Record<string, number>) || {};
+async function scrapeWorkMemoLight(loc: WorkLocation, oldMemo: Record<string, unknown> | null | undefined): Promise<{ memo: WorkMemo; needsDurationScan: string[] }> {
+  const old = oldMemo || {};
+  const oldMemoMtime: Record<string, number> = (old.mtime as Record<string, number>) || {};
+  const oldMemoDuration: Record<string, number> = (old.duration as Record<string, number>) || {};
+  const oldMemoDurationFail: Record<string, number> = (old.durationFail as Record<string, number>) || {};
 
   const { audioFiles, isContainLyric } = await listWorkAudioFiles(loc);
   const memo: WorkMemo = { duration: {}, mtime: {}, isContainLyric };
@@ -317,10 +318,11 @@ async function scanWorkDurations(
 /**
  * 把时长扫描的 patch 合并进（重新读取过的）最新 memo，返回新的 memo。
  */
-function applyDurationPatch(memo: Record<string, unknown>, patch: DurationScanPatch): WorkMemo {
-  const duration = { ...((memo.duration as Record<string, number>) || {}) };
-  const mtime = { ...((memo.mtime as Record<string, number>) || {}) };
-  const durationFail = { ...((memo.durationFail as Record<string, number>) || {}) };
+function applyDurationPatch(memo: Record<string, unknown> | null | undefined, patch: DurationScanPatch): WorkMemo {
+  const base = memo || {};
+  const duration = { ...((base.duration as Record<string, number>) || {}) };
+  const mtime = { ...((base.mtime as Record<string, number>) || {}) };
+  const durationFail = { ...((base.durationFail as Record<string, number>) || {}) };
 
   for (const [key, value] of Object.entries(patch.mtime)) mtime[key] = value;
   for (const [key, value] of Object.entries(patch.duration)) {
@@ -353,7 +355,7 @@ function tracksMissingDuration(tracks: Array<{ ext: string; duration?: number }>
  * @param {WorkLocation} loc 作品位置（本地或远程媒体库）
  * @param {readMemo} at least a empty object, or { duration: { "/sub/audio.mp3": 33 }} for storage audio file duration
  */
-const getTrackList = async function (id: number, loc: WorkLocation, readMemo: { duration?: Record<string, number> }) {
+const getTrackList = async function (id: number, loc: WorkLocation, readMemo: { duration?: Record<string, number> } | null | undefined) {
   try {
     const items: { title: string; ext: string; shortFilePath: string }[] = [];
 
@@ -389,7 +391,7 @@ const getTrackList = async function (id: number, loc: WorkLocation, readMemo: { 
     // Sort by folder and title
     const sortedFiles = orderBy(mappedFiles, [v => v.subtitle, v => v.title, v => v.ext]);
 
-    const durationMemo = readMemo.duration ?? { /* fallback */ };
+    const durationMemo = readMemo?.duration ?? { /* fallback */ };
     // Add hash to each file, and attach duration for audio
     const filesAddAudioDuration = await Promise.all(sortedFiles.map(async (file, index) => {
       const track = {
@@ -907,6 +909,20 @@ function ensureIsJsonObject(stringOrObject: unknown): Record<string, unknown> {
   return stringOrObject as Record<string, unknown>;
 }
 
+/**
+ * 解析 t_work.memo，保证拿到对象。
+ *
+ * 为什么不能直接用 ensureIsJsonObject：memo 列是可空的，而入库（insertWorkMetadata）从不写 memo，
+ * 所以**新服务器上刚入库的作品 memo 全是 NULL**；ensureIsJsonObject 对 NULL 只是原样返回
+ * （类型断言骗过了 TS），紧接着读 memo.mtime / memo.duration 就会抛
+ * `Cannot read properties of null (reading 'mtime')`。memo 一律走这里。
+ */
+function parseWorkMemo(raw: unknown): Record<string, unknown> {
+  if (raw === null || raw === undefined) return {};
+  const parsed = ensureIsJsonObject(raw);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+}
+
 function formatSeconds(seconds: number, showMillis = false) {
   const hours = Math.floor(seconds / 3600);
   const h = `${hours}`;
@@ -1001,6 +1017,7 @@ export {
   supportedMediaExtList,
   audioLyricMatchLevel,
   ensureIsJsonObject,
+  parseWorkMemo,
   formatSeconds,
   getCoverPath,
   getMaxAudioFileFolderForExtensions,

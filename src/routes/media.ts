@@ -6,7 +6,7 @@ import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
 import jschardet from 'jschardet';
-import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, ensureIsJsonObject, formatSeconds, ensureDir, parseSafeInt, asleep } from '../filesystem/utils';
+import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, parseWorkMemo, formatSeconds, ensureDir, parseSafeInt, asleep } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
 import { resolveWork, resolveTrackPath, requireLocalRoot } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
@@ -105,7 +105,7 @@ router.get('/stream/:id/:index',
       .then((work) => {
         const loc = resolveWork(work);
         if (loc) {
-          getTrackList(req.params.id, loc, ensureIsJsonObject(work.memo))
+          getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
             .then(async (tracks) => {
               const track = tracks[req.params.index];
               const relPath = resolveTrackPath(loc, track);
@@ -181,7 +181,7 @@ router.get('/download/:id/:index',
       .then((work) => {
         const loc = resolveWork(work);
         if (loc) {
-          getTrackList(req.params.id, loc, ensureIsJsonObject(work.memo))
+          getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
             .then(async (tracks) => {
               const track = tracks[req.params.index];
               const target = await loc.provider.resolveMedia(resolveTrackPath(loc, track), 'download');
@@ -239,7 +239,7 @@ router.get('/query-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
       const track = tracks[track_index];
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
@@ -343,7 +343,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         fileName = path.join(lyricFolder, `${hash}.lrc`);
         fileBuffer = fs.readFileSync(fileName);
       } else {
-        const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+        const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
         const track = tracks[hash];
         // 本地文件歌词：本地库与远程库统一经 provider 读取（远程库没有本地路径）
         fileName = track.title;
@@ -459,7 +459,7 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
       const track = tracks[track_index];
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
@@ -589,7 +589,7 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   if (!loc) {
     throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
   }
-  const tracks = await getTrackList(workId, loc, ensureIsJsonObject(work.memo));
+  const tracks = await getTrackList(workId, loc, parseWorkMemo(work.memo));
   const track = tracks[hashIndex];
 
   const relPath = resolveTrackPath(loc, track);
@@ -811,7 +811,7 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, ensureIsJsonObject(work.memo));
+      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
       const track = tracks[hash];
       const trackRelPath = resolveTrackPath(loc, track);
 

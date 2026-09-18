@@ -5,7 +5,7 @@ import { resolveWork } from './backend/registry';
 import {
   applyDurationPatch,
   asleep,
-  ensureIsJsonObject,
+  parseWorkMemo,
   scanWorkDurations,
   scrapeWorkMemoLight,
 } from './utils';
@@ -422,7 +422,7 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
   };
 
   // 1) 枚举文件：mtime、字幕、缺时长的文件，一次递归枚举全拿到
-  const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, ensureIsJsonObject(work.memo));
+  const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
 
   // 2) 字幕状态与文件清单一起更新
   if (await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, workId)) {
@@ -453,7 +453,7 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
   let merged = memo;
   if (scanned > 0) {
     const fresh = await db.knex('t_work').select('memo').where('id', '=', workId).first();
-    merged = applyDurationPatch(ensureIsJsonObject(fresh ? fresh.memo : work.memo), patch);
+    merged = applyDurationPatch(parseWorkMemo(fresh ? fresh.memo : work.memo), patch);
   }
   await db.setWorkMemo(workId, merged);
 

@@ -4,7 +4,7 @@ import { config } from '../config';
 import { AILyricTaskStatus } from '../common';
 import { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } from '../filesystem/idConverter';
 import { dlsite_tag_uncensored_lut } from '../scraper/dlsite_tag_uncensored_lut';
-import { ensureIsJsonObject } from '../filesystem/utils';
+import { parseWorkMemo } from '../filesystem/utils';
 import { dbSpecifiedFunctionName } from './knexfile';
 import { nameToUUID } from '../scraper/utils';
 import { knexConnections } from './knexfile';
@@ -1029,7 +1029,7 @@ async function getWorkMemo(work_id: number) {
     .where('id', '=', work_id)
     .first();
 
-  return ensureIsJsonObject(work.memo);
+  return parseWorkMemo(work.memo);
 }
 
 // memo 结构见 filesystem/utils.ts 的 WorkMemo（这里只用 object，避免 db 层反向依赖文件系统层）
