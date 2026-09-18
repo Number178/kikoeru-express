@@ -15,6 +15,11 @@ toolsets: [terminal, mcp-chrome-devtools]
 
 # kikoeru-express服务器完整测试流程
 
+> ⚠️ **浏览器控制方式（硬性要求）**：本流程中的网页操作、截图、控制台检查一律使用 **Chrome MCP（`mcp__chrome__*`）**，
+> **禁止使用 Playwright / playwright-core / puppeteer / selenium 等其它浏览器自动化方案**。
+> 若 Chrome MCP 无法附加（例如报 `The browser is already running for ... Use a different userDataDir or stop the running browser first`），
+> 应停止并告知用户处理，不要自行降级到其它工具。
+
 ## 概述
 
 这是一个完整的kikoeru-express媒体服务器测试流程，用于验证服务器的完整功能：
