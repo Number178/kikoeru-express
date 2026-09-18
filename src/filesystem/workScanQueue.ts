@@ -528,7 +528,11 @@ function finishBulkScan(): void {
   bulkFailed = 0;
   bulkCancelled = false;
   bulkStartedAt = null;
-  log(cancelled ? 'warn' : 'info', message);
+
+  // 汇总信息只通过 SCAN_FINISHED 下发一次（与子进程扫描的 LOG.finish 行为保持一致）：
+  // 若同时写进日志缓冲，前端日志区会从 SCAN_MAIN_LOGS 和 SCAN_FINISHED 各拿到一条，显示两遍。
+  // 服务端控制台仍打一行，方便看日志排查。
+  console.log(`[WorkScan] ${message}`);
   listener?.onFinish?.(message);
 }
 
