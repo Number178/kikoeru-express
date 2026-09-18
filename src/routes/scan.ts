@@ -2,6 +2,8 @@ import express from 'express';
 const router = express.Router();
 import { config } from '../config';
 import { cancelBulkWorkScan, enqueueAllWorksForScan, getWorkScanQueueStatus } from '../filesystem/workScanQueue';
+import { parseScanScopePayload } from '../filesystem/scanScope';
+import type { ScanScopePayload } from '../filesystem/scanScope';
 
 /**
  * 作品文件扫描队列的状态查询与控制（管理后台展示用）。
@@ -26,14 +28,15 @@ router.get('/work-queue', (req: express.Request & { user?: { name: string, group
   res.send(getWorkScanQueueStatus());
 });
 
-// POST 扫描全部作品（等价于管理后台的「扫描作品内文件变化」）
+// POST 扫描作品（等价于管理后台的「扫描作品内文件变化」；body.rootFolders 可限定媒体库，省略=全部）
 router.post('/work-queue', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
   if (!isAdmin(req)) {
     res.status(403).send({ error: '只有 admin 账号能启动扫描.' });
     return;
   }
+  const body = req.body as ScanScopePayload | undefined;
   try {
-    res.send(await enqueueAllWorksForScan());
+    res.send(await enqueueAllWorksForScan(parseScanScopePayload(body)));
   } catch (err) {
     console.error('启动作品文件扫描失败：', err);
     res.status(500).send({ error: `启动作品文件扫描失败：${err.message}` });

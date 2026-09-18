@@ -4,6 +4,8 @@ import socketIO from 'socket.io';
 import jwtAuth from 'socketio-jwt-auth'; // 用于 JWT 验证的 socket.io 中间件
 import child_process from 'child_process'; // 子进程
 import { Server } from 'http';
+import { SCAN_ROOT_FOLDERS_ENV, parseScanScopePayload } from './filesystem/scanScope';
+import type { ScanScopePayload } from './filesystem/scanScope';
 import {
   SCAN_CHILD_ENV,
   WORK_SCAN_NEEDED_EVENT,
@@ -81,13 +83,18 @@ export function initSocket(server: Server) {
 
     // fork 扫描子进程并转发其 IPC 消息；子进程结束但未收到 SCAN_FINISHED 时补发事件，
     // 避免海量 IPC 消息积压导致 SCAN_FINISHED 丢失、前端永远停留在"扫描中"
-    const forkScanProcess = (moduleName: string, args: string[] = []) => {
+    const forkScanProcess = (moduleName: string, args: string[] = [], rootFolders: string[] = []) => {
       if (scanner) return;
 
       scanner = child_process.fork(path.join(__dirname, moduleName), args, {
         silent: false,
-        // 标记扫描子进程：音频时长扫描请求会经 IPC 转交主进程的队列（子进程随后就会 exit，自己扫会丢任务）
-        env: { ...process.env, [SCAN_CHILD_ENV]: '1' },
+        env: {
+          ...process.env,
+          // 标记扫描子进程：作品文件扫描请求会经 IPC 转交主进程的队列（子进程随后就会 exit，自己扫会丢任务）
+          [SCAN_CHILD_ENV]: '1',
+          // 本次只扫描这些媒体库（空 = 全部），子进程启动时读取
+          [SCAN_ROOT_FOLDERS_ENV]: rootFolders.join(','),
+        },
       }); // 子进程
       let finished = false;
 
@@ -121,17 +128,17 @@ export function initSocket(server: Server) {
       });
     };
 
-    socket.on('PERFORM_SCAN', () => {
-      forkScanProcess('./filesystem/scanner.js');
+    socket.on('PERFORM_SCAN', (payload?: ScanScopePayload) => {
+      forkScanProcess('./filesystem/scanner.js', [], parseScanScopePayload(payload));
     });
 
-    socket.on('PERFORM_UPDATE', () => {
-      forkScanProcess('./filesystem/updater.js', ['--refreshAll']);
+    socket.on('PERFORM_UPDATE', (payload?: ScanScopePayload) => {
+      forkScanProcess('./filesystem/updater.js', ['--refreshAll'], parseScanScopePayload(payload));
     });
 
-    // 「扫描作品内文件变化」= 把库里所有作品加入主进程的扫描队列（不再 fork 子进程）
-    socket.on('PERFORM_LYRIC_SCAN', () => {
-      enqueueAllWorksForScan()
+    // 「扫描作品内文件变化」= 把（选中媒体库里的）作品加入主进程的扫描队列（不再 fork 子进程）
+    socket.on('PERFORM_LYRIC_SCAN', (payload?: ScanScopePayload) => {
+      enqueueAllWorksForScan(parseScanScopePayload(payload))
         .then((result) => {
           if (!result.started) {
             // 已在运行：让扫描页知道这次没有真正启动，而不是一直停在"扫描中"
@@ -144,13 +151,13 @@ export function initSocket(server: Server) {
         });
     });
 
-    socket.on('PERFORM_COVER_SCAN', () => {
-      forkScanProcess('./filesystem/coverScanner.js');
+    socket.on('PERFORM_COVER_SCAN', (payload?: ScanScopePayload) => {
+      forkScanProcess('./filesystem/coverScanner.js', [], parseScanScopePayload(payload));
     });
 
     // 清理失效作品数据：已从全量扫描流程中独立出来，改为手动触发
-    socket.on('PERFORM_CLEANUP', () => {
-      forkScanProcess('./filesystem/cleanupScanner.js');
+    socket.on('PERFORM_CLEANUP', (payload?: ScanScopePayload) => {
+      forkScanProcess('./filesystem/cleanupScanner.js', [], parseScanScopePayload(payload));
     });
 
     socket.on('KILL_SCAN_PROCESS', () => {

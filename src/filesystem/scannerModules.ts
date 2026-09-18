@@ -8,6 +8,7 @@ import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scrap
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scanFolderToLocation, ScanFolder } from './utils';
 import { requestWorkScan, waitForWorkScanQueueIdle } from './workScanQueue';
+import { applyRootFolderFilter, describeScanScope, filterByScanScope, scanRootFoldersFromEnv } from './scanScope';
 import { initProviders, listProviders, resolveWork } from './backend/registry';
 import type { WorkLocation } from './backend/types';
 import { nameToUUID } from '../scraper/utils';
@@ -527,8 +528,10 @@ export async function performCleanup(workId?: number) {
 
   const trxProvider = db.knex.transactionProvider();
   const trx = await trxProvider();
-  const baseQuery = trx('t_work').select('id', 'root_folder', 'dir');
+  const selectedRootFolders = scanRootFoldersFromEnv();
+  const baseQuery = applyRootFolderFilter(trx('t_work').select('id', 'root_folder', 'dir'), selectedRootFolders);
   const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
+  if (!workId) LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
 
   LOG.main.info(workId
     ? `开始清理失效作品 (作品 ${idConverter.idNumberToCode(workId)})`
@@ -625,17 +628,26 @@ async function fixVADatabase() {
   return success;
 }
 
-// 尝试扫描所有媒体库的文件夹
+// 尝试扫描（本次范围内的）媒体库的文件夹
 // 返回扫描得到的work的文件夹
 async function tryScanRootFolders(): Promise<Array<ScanFolder>> {
+  const selectedRootFolders = scanRootFoldersFromEnv();
   let folderList: Array<ScanFolder> = [];
   try {
-    for (const provider of listProviders()) {
+    // 勾选的媒体库如果没就绪（初始化失败），这里会缺失，单独提示一下，避免用户以为扫过了
+    const readyProviders = listProviders();
+    for (const name of selectedRootFolders) {
+      if (!readyProviders.some((provider) => provider.name === name)) {
+        LOG.main.warn(`媒体库 "${name}" 当前不可用（未就绪），本次扫描跳过`);
+      }
+    }
+
+    for (const provider of filterByScanScope(readyProviders, selectedRootFolders)) {
       for await (const folder of getFolderList(provider, '', 0)) {
         folderList.push(folder);
       }
     }
-    LOG.main.info(`共找到 ${folderList.length} 个音声文件夹.`);
+    LOG.main.info(`扫描范围：${describeScanScope(selectedRootFolders)}，共找到 ${folderList.length} 个音声文件夹.`);
   } catch (err) {
     LOG.main.error(`在扫描根文件夹的过程中出错: ${err.message}`);
     process.exit(1);
@@ -734,6 +746,7 @@ async function performScan() {
   }
 
   const fixVADatabaseSuccess = await fixVADatabase();
+  LOG.main.info(`本次扫描范围：${describeScanScope(scanRootFoldersFromEnv())}`);
   const folderList = await tryScanRootFolders();
   const folderResult = await tryProcessFolderListParallel(folderList);
 
@@ -815,8 +828,10 @@ async function updateVoiceActorLimited(id: number): ReturnType<typeof updateMeta
 }
  
 async function performUpdate(options: UpdateMetadataOption) {
-  const baseQuery = db.knex('t_work').select('id');
+  const selectedRootFolders = scanRootFoldersFromEnv();
+  const baseQuery = applyRootFolderFilter(db.knex('t_work').select('id'), selectedRootFolders);
   const processor = (id: number) => updateMetadataLimited(id, options);
+  LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
 
   const counts = await refreshWorks(baseQuery, 'id', processor);
 
@@ -907,8 +922,10 @@ export async function fetchCoverForWork(id: number): Promise<CoverResult> {
  * @param workId 可选，指定后只处理单个作品
  */
 export async function performCoverScan(workId?: number) {
-  const baseQuery = db.knex('t_work').select('id', 'is_custom_meta');
+  const selectedRootFolders = scanRootFoldersFromEnv();
+  const baseQuery = applyRootFolderFilter(db.knex('t_work').select('id', 'is_custom_meta'), selectedRootFolders);
   const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
+  if (!workId) LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
 
   LOG.main.info(workId
     ? `开始扫描缺失封面 (作品 ${idConverter.idNumberToCode(workId)})`

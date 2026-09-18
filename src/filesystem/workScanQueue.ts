@@ -282,15 +282,18 @@ export function requestWorkScan(
  * 「扫描作品内文件变化」：把库里所有作品依次加入扫描队列（批量）。
  * 与单个作品的扫描是同一条队列、同一套逻辑，只是入队来源不同。
  */
-export async function enqueueAllWorksForScan(): Promise<{ started: boolean; total: number; message: string }> {
+export async function enqueueAllWorksForScan(rootFolders: string[] = []): Promise<{ started: boolean; total: number; message: string }> {
   if (bulkSet.size > 0) {
     return { started: false, total: bulkTotal, message: '作品文件扫描已在运行中，请等待当前扫描结束.' };
   }
 
-  const works = await db.knex('t_work').select('id');
+  // 只扫描选中的媒体库（空数组 = 全部媒体库）
+  const baseQuery = db.knex('t_work').select('id');
+  const works = rootFolders.length ? await baseQuery.whereIn('root_folder', rootFolders) : await baseQuery;
   const ids = works.map((work) => work.id as number);
+  const scopeText = rootFolders.length ? `媒体库 ${rootFolders.join('、')}` : '全部媒体库';
   if (!ids.length) {
-    return { started: false, total: 0, message: '作品库为空，没有需要扫描的作品.' };
+    return { started: false, total: 0, message: `扫描范围（${scopeText}）内没有作品.` };
   }
 
   bulkSet = new Set(ids);
@@ -299,7 +302,7 @@ export async function enqueueAllWorksForScan(): Promise<{ started: boolean; tota
   bulkFailed = 0;
   bulkCancelled = false;
   bulkStartedAt = Date.now();
-  log('info', `开始扫描 ${ids.length} 个作品的文件变化（文件清单/mtime + 音频时长一起处理）`);
+  log('info', `开始扫描 ${ids.length} 个作品的文件变化（范围：${scopeText}；文件清单/mtime + 音频时长一起处理）`);
   enqueueWorkScan(ids, { reason: 'library-scan' });
 
   return { started: true, total: ids.length, message: `已开始扫描 ${ids.length} 个作品（后台逐个作品进行）` };
