@@ -203,6 +203,7 @@ const createSchema = () => knex.schema
       t_work.lyric_status,
       t_work.original_work_id,
       t_work.memo,
+      t_work.root_folder,
       relatedWorks.related_work_ids,
       relatedWorks.related_work_titles,
 		  workWithVa.vaNames,
