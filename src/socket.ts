@@ -4,7 +4,7 @@ import socketIO from 'socket.io';
 import jwtAuth from 'socketio-jwt-auth'; // 用于 JWT 验证的 socket.io 中间件
 import child_process from 'child_process'; // 子进程
 import { Server } from 'http';
-import { SCAN_ROOT_FOLDERS_ENV, parseScanScopePayload } from './filesystem/scanScope';
+import { SCAN_ALL_ROOT_FOLDERS_ENV, SCAN_INCLUDE_ORPHANS_ENV, SCAN_ROOT_FOLDERS_ENV, parseIncludeOrphanWorks, parseScanScopePayload } from './filesystem/scanScope';
 import type { ScanScopePayload } from './filesystem/scanScope';
 import {
   SCAN_CHILD_ENV,
@@ -83,7 +83,13 @@ export function initSocket(server: Server) {
 
     // fork 扫描子进程并转发其 IPC 消息；子进程结束但未收到 SCAN_FINISHED 时补发事件，
     // 避免海量 IPC 消息积压导致 SCAN_FINISHED 丢失、前端永远停留在"扫描中"
-    const forkScanProcess = (moduleName: string, args: string[] = [], rootFolders: string[] = []) => {
+    const forkScanProcess = (
+      moduleName: string,
+      args: string[] = [],
+      rootFolders: string[] = [],
+      includeOrphanWorks = false,
+      allRootFolders = false,
+    ) => {
       if (scanner) return;
 
       scanner = child_process.fork(path.join(__dirname, moduleName), args, {
@@ -94,6 +100,10 @@ export function initSocket(server: Server) {
           [SCAN_CHILD_ENV]: '1',
           // 本次只扫描这些媒体库（空 = 全部），子进程启动时读取
           [SCAN_ROOT_FOLDERS_ENV]: rootFolders.join(','),
+          // 「清理失效作品数据」：是否连带清理所属媒体库已不存在的作品
+          [SCAN_INCLUDE_ORPHANS_ENV]: includeOrphanWorks ? '1' : '0',
+          // 「清理失效作品数据」：勾选框是否全选（全选 ≠ 一个都没勾）
+          [SCAN_ALL_ROOT_FOLDERS_ENV]: allRootFolders ? '1' : '0',
         },
       }); // 子进程
       let finished = false;
@@ -157,7 +167,13 @@ export function initSocket(server: Server) {
 
     // 清理失效作品数据：已从全量扫描流程中独立出来，改为手动触发
     socket.on('PERFORM_CLEANUP', (payload?: ScanScopePayload) => {
-      forkScanProcess('./filesystem/cleanupScanner.js', [], parseScanScopePayload(payload));
+      forkScanProcess(
+        './filesystem/cleanupScanner.js',
+        [],
+        parseScanScopePayload(payload),
+        parseIncludeOrphanWorks(payload?.includeOrphanWorks),
+        parseIncludeOrphanWorks(payload?.allRootFolders),
+      );
     });
 
     socket.on('KILL_SCAN_PROCESS', () => {

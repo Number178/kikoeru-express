@@ -4,6 +4,7 @@ import { config } from '../config';
 import { cancelBulkWorkScan, enqueueAllWorksForScan, getWorkScanQueueStatus } from '../filesystem/workScanQueue';
 import { parseScanScopePayload } from '../filesystem/scanScope';
 import type { ScanScopePayload } from '../filesystem/scanScope';
+import { knex } from '../database/db';
 
 /**
  * 作品文件扫描队列的状态查询与控制（管理后台展示用）。
@@ -50,6 +51,36 @@ router.post('/work-queue/cancel', (req: express.Request & { user?: { name: strin
     return;
   }
   res.send(cancelBulkWorkScan());
+});
+
+/**
+ * GET 统计「所属媒体库已不存在」的作品（root_folder 不在 config.rootFolders 里）。
+ *
+ * 这类作品在扫描页的媒体库勾选框里根本不存在，所以「清理失效作品数据」要在点击后弹窗询问用户
+ * 是否一并清理（见前端 Scanner.vue 的 confirmCleanupOrphanWorks）。
+ */
+router.get('/orphan-works', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
+  if (!isAdmin(req)) {
+    res.status(403).send({ error: '只有 admin 账号能查看作品统计.' });
+    return;
+  }
+  try {
+    const configuredRootFolders = (config.rootFolders || []).map((rf) => rf.name);
+    const rows: Array<{ rootFolder?: string | null; count?: number | string }> = await knex('t_work')
+      .select('root_folder as rootFolder')
+      .count({ count: 'id' })
+      .whereNotIn('root_folder', configuredRootFolders)
+      .groupBy('root_folder');
+
+    const libraries: Array<{ name: string; count: number }> = rows
+      .map((row) => ({ name: String(row.rootFolder || ''), count: Number(row.count) || 0 }))
+      .sort((a, b) => b.count - a.count);
+    const total = libraries.reduce((sum, item) => sum + item.count, 0);
+
+    res.send({ total, libraries });
+  } catch (err) {
+    res.status(500).send({ error: `统计已失效媒体库的作品失败：${err.message}` });
+  }
 });
 
 export default router;

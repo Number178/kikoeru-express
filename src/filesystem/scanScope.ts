@@ -13,12 +13,53 @@
 export const SCAN_ROOT_FOLDERS_ENV = 'KIKOERU_SCAN_ROOT_FOLDERS';
 
 /**
+ * 「清理失效作品数据」专用：是否连带清理「所属媒体库已不存在」的作品。
+ * 这类作品的 root_folder 不在 config.rootFolders 里，勾选框里根本没有它们，
+ * 因此必须由用户在弹窗里明确选择（是/否），不能靠勾选范围推断。
+ */
+export const SCAN_INCLUDE_ORPHANS_ENV = 'KIKOERU_SCAN_INCLUDE_ORPHANS';
+
+/**
+ * 「清理失效作品数据」专用：勾选框是否为「全选」。
+ * 前端全选时 rootFolders 传空数组，与「一个媒体库都没勾」无法区分，
+ * 而清理时两者含义不同（前者=全部已配置媒体库，后者=只清理孤儿作品），所以单独传一个开关。
+ */
+export const SCAN_ALL_ROOT_FOLDERS_ENV = 'KIKOERU_SCAN_ALL_ROOT_FOLDERS';
+
+/**
  * 管理后台扫描请求携带的参数（socket 事件 payload 与 REST body 共用这套形状）。
  * 前端「扫描范围」勾选框全选时传空数组，语义为「全部媒体库」。
  */
 export interface ScanScopePayload {
   /** 本次扫描限定的媒体库别名列表；省略或空数组 = 全部媒体库 */
   rootFolders?: string[];
+  /**
+   * 仅「清理失效作品数据」使用：是否连带清理所属媒体库已不存在的作品。
+   * 省略/false = 不清理这类作品。
+   */
+  includeOrphanWorks?: boolean;
+  /**
+   * 仅「清理失效作品数据」使用：勾选框是否全选（true 时忽略 rootFolders，按「全部已配置媒体库」处理）。
+   * 为 false/省略且 rootFolders 为空时表示「一个已配置的媒体库都没勾」。
+   */
+  allRootFolders?: boolean;
+}
+
+/** 解析「是否清理孤儿作品」开关（socket/REST 的布尔值，或子进程环境变量的 '1'） */
+export function parseIncludeOrphanWorks(raw: boolean | string | null | undefined): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') return raw === '1' || raw.toLowerCase() === 'true';
+  return false;
+}
+
+/** 子进程：读取 fork 时注入的「是否清理孤儿作品」开关 */
+export function includeOrphanWorksFromEnv(): boolean {
+  return parseIncludeOrphanWorks(process.env[SCAN_INCLUDE_ORPHANS_ENV]);
+}
+
+/** 子进程：读取 fork 时注入的「勾选框是否全选」开关 */
+export function allRootFoldersFromEnv(): boolean {
+  return parseIncludeOrphanWorks(process.env[SCAN_ALL_ROOT_FOLDERS_ENV]);
 }
 
 /**

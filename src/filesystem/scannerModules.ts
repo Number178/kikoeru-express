@@ -8,7 +8,7 @@ import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scrap
 import * as db from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scanFolderToLocation, ScanFolder } from './utils';
 import { requestWorkScan, waitForWorkScanQueueIdle } from './workScanQueue';
-import { applyRootFolderFilter, describeScanScope, filterByScanScope, scanRootFoldersFromEnv } from './scanScope';
+import { allRootFoldersFromEnv, applyRootFolderFilter, describeScanScope, filterByScanScope, includeOrphanWorksFromEnv, scanRootFoldersFromEnv } from './scanScope';
 import { initProviders, listProviders, resolveWork } from './backend/registry';
 import type { WorkLocation } from './backend/types';
 import { nameToUUID } from '../scraper/utils';
@@ -528,10 +528,44 @@ export async function performCleanup(workId?: number) {
 
   const trxProvider = db.knex.transactionProvider();
   const trx = await trxProvider();
+
+  // 媒体库分三类：
+  //   ① 已勾选且存在 ② 未勾选但存在 ③ 已不存在（root_folder 不在 config 里，勾选框里没有它们）
+  // ①② 由勾选框决定；③ 由用户点按钮时的弹窗单独决定（是/否），不能靠勾选范围推断。
+  const configuredRootFolders = (config.rootFolders || []).map((rf) => rf.name);
   const selectedRootFolders = scanRootFoldersFromEnv();
-  const baseQuery = applyRootFolderFilter(trx('t_work').select('id', 'root_folder', 'dir'), selectedRootFolders);
-  const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
-  if (!workId) LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
+  const includeOrphanWorks = includeOrphanWorksFromEnv();
+  // 勾选框全选时前端传空数组（另用 allRootFolders 标记区分「全选」与「一个都没勾」）：
+  // 全选 = 全部已配置媒体库；一个都没勾且要清理孤儿作品 = 只清理孤儿作品；两者都没有 = 没有可清理对象
+  const scopedRootFolders = allRootFoldersFromEnv()
+    ? configuredRootFolders
+    : selectedRootFolders;
+
+  const buildCleanupQuery = () => {
+    const query = trx('t_work').select('id', 'root_folder', 'dir');
+    if (!scopedRootFolders.length && !includeOrphanWorks) {
+      // 一个媒体库都没配置且不清理孤儿作品：没有可清理的对象
+      return query.whereRaw('1 = 0');
+    }
+    if (!scopedRootFolders.length) {
+      // 一个已配置的媒体库都没勾、但用户选择清理孤儿作品：只清理孤儿作品
+      return query.whereNotIn('root_folder', configuredRootFolders);
+    }
+    return query.where((builder) => {
+      builder.whereIn('root_folder', scopedRootFolders);
+      if (includeOrphanWorks) {
+        // 孤儿作品：root_folder 不属于任何已配置的媒体库（configuredRootFolders 为空时即全部作品）
+        builder.orWhereNotIn('root_folder', configuredRootFolders);
+      }
+    });
+  };
+
+  const baseQuery = buildCleanupQuery();
+  const works = workId ? await trx('t_work').select('id', 'root_folder', 'dir').where('id', '=', workId) : await baseQuery;
+  if (!workId) {
+    const scopeText = scopedRootFolders.length ? describeScanScope(scopedRootFolders) : '无';
+    LOG.main.info(`本次清理范围：已存在媒体库（${scopeText}）${includeOrphanWorks ? ' + 所属媒体库已不存在的作品' : ''}`);
+  }
 
   LOG.main.info(workId
     ? `开始清理失效作品 (作品 ${idConverter.idNumberToCode(workId)})`
