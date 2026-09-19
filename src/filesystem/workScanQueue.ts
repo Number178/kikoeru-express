@@ -135,6 +135,11 @@ export interface WorkScanQueueStatus {
   recent: WorkScanRecentItem[];
   /** 自服务器启动以来的累计值 */
   totals: { processed: number; succeeded: number; failed: number };
+  /**
+   * 「本次排队」进度：队列由空闲变为非空算一轮，把这一轮里入队的作品全算进去
+   * （批量扫描、导入入库、打开作品触发的扫描都会计入）。中途又入队时 total 变大、done 不变。
+   */
+  round: { total: number; done: number; failed: number };
   /** 批量扫描进度（没有批量任务时为 running=false / total=0） */
   bulk: WorkScanBulkStatus;
   logs: WorkScanLog[];
@@ -164,6 +169,15 @@ let finishedWorks = 0;
 let lastBulk: WorkScanLastBulk | null = null;
 let logs: WorkScanLog[] = [];
 let listener: WorkScanListener | null = null;
+
+/**
+ * 「本次排队」进度：队列由空闲变为非空 → 再次排空算一轮。
+ * 与批量扫描无关：导入入库、打开作品、手动重扫产生的零散入队同样计入，
+ * 这样进度条在任何入队来源下都会前进（见扫描页的「作品进度」）。
+ */
+let roundTotal = 0;
+let roundDone = 0;
+let roundFailed = 0;
 
 /** 当前批量扫描里「还没扫完」的作品 id；空集合表示没有进行中的批量扫描 */
 let bulkSet = new Set<number>();
@@ -234,6 +248,12 @@ export function enqueueWorkScan(
 
   const reason = options.reason || 'unknown';
   const idle = !running && pending.length === 0;
+  if (idle) {
+    // 新一轮排队开始：重置「本次排队」进度
+    roundTotal = 0;
+    roundDone = 0;
+    roundFailed = 0;
+  }
   for (const id of ids) {
     if (pendingSet.has(id)) {
       if (options.priority) {
@@ -248,6 +268,7 @@ export function enqueueWorkScan(
       continue;
     }
     pendingSet.add(id);
+    roundTotal++;
     const entry: PendingEntry = { id, reason, queuedAt: Date.now() };
     if (options.priority) pending.unshift(entry);
     else pending.push(entry);
@@ -344,6 +365,7 @@ export function getWorkScanQueueStatus(): WorkScanQueueStatus {
     })),
     recent: recent.map((item) => ({ ...item })),
     totals: { ...totals },
+    round: { total: roundTotal, done: roundDone, failed: roundFailed },
     bulk: {
       running: bulkSet.size > 0,
       total: bulkTotal,
@@ -498,6 +520,9 @@ function finishWorkBookkeeping(
 
   finishedWorks++;
 
+  roundDone++;
+  if (result.failed > 0 || note) roundFailed++;
+
   if (!bulkSet.delete(workId)) return;
 
   bulkDone++;
@@ -549,6 +574,7 @@ export function cancelBulkWorkScan(): { cancelled: boolean; removed: number; mes
     pending.splice(i, 1);
     pendingSet.delete(entry.id);
     bulkSet.delete(entry.id);
+    roundTotal = Math.max(0, roundTotal - 1);   // 这些作品不会再扫，从「本次排队」总数里扣掉
     removed++;
   }
 
