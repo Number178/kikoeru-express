@@ -55,9 +55,12 @@ interface Config {
   coverFolderDir: string;
   databaseFolderDir: string;
   lyricFolderDir: string;
+  /** @deprecated 转码已迁到 audio_cache/<番号>/transcode；仅为兼容旧 config.json 保留 */
   transcodeFolderDir: string;
+  /** @deprecated 转码临时目录已迁到 audio_cache/<番号>/transcode/temp；仅为兼容旧 config.json 保留 */
   transcodeTempFolderDir: string;
   audioCacheFolderDir: string;
+  /** @deprecated LUFS 已落 t_track.lufs；仅为兼容旧 config.json 保留 */
   persistentLUFSCachePath: string;
   coverUseDefaultPath: boolean;
   dbUseDefaultPath: boolean;
@@ -129,6 +132,8 @@ const defaultConfig: Config = {
   coverFolderDir: './covers',
   databaseFolderDir: './sqlite',
   lyricFolderDir: './sqlite/lyrics', // lyric folder reuse databaseFolderDir relative path, for instance: ./sqlite/lyrics
+  // transcodeFolderDir / transcodeTempFolderDir / persistentLUFSCachePath 已废弃，
+  // 转码与波形/LUFS 统一到 audio_cache + t_track；保留字段仅为兼容旧 config.json
   transcodeFolderDir: "./sqlite/transcode",
   transcodeTempFolderDir: "./sqlite/transcode/temp",
   audioCacheFolderDir: "./sqlite/audio_cache", // 统一音频缓存根目录（waveform / transcode 等）

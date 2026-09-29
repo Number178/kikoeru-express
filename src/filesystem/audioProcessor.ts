@@ -1,7 +1,6 @@
 import path from 'path';
 import ffmpeg from 'fluent-ffmpeg';
 import fs from 'fs';
-import { genUniqueRandomName } from './utils';
 import { getSourceUserAgent } from './backend/sourceUserAgent';
 import { getAudioFileDuration } from './utils';
 import { noop } from 'lodash';
@@ -42,17 +41,6 @@ export function genTranscodeTaskIdentifier(workId: number, hashIndex: number, ta
   return `${workId}_${hashIndex}_${targetBitRate}`;
 }
 
-// 获得转码输出文件路径，m4a
-export function genTranscodeOutputPath(workId: number, hashIndex: number, targetBitRate: number, transcodeOutputDirectory: string): string {
-  const transcodeName = `${workId}_${hashIndex}_${targetBitRate}.m4a`; // default to aac
-  return path.join(transcodeOutputDirectory, transcodeName);
-}
-
-// 获取临时转码输出文件路径，m4a
-export function genTranscodeTempOutputPath(transcodeTempOutputDirectory: string): string {
-  const transcodeTempName = genUniqueRandomName() + '.m4a';
-  return path.join(transcodeTempOutputDirectory, transcodeTempName);
-}
 
 // fluent-ffmpeg 的进度回调字段。percent 我们不采用它给出的值（见 convertAudioToM4a）
 type ProgressCallbackParam = {"frames": number; "currentFps": number; "currentKbps": number; "targetSize": number; "timemark": string; "percent"?: number; };
@@ -129,42 +117,6 @@ export async function convertAudioToM4a(
     });
   }
 
-// 获取文件夹中的文件列表及其最后访问时间
-function getFilesWithAccessTime(folder: string): { file: string; lastAccessTime: number; isFile: boolean }[] {
-  const files = fs.readdirSync(folder);
-  return files.map((file) => {
-    const filePath = path.join(folder, file);
-    const stats = fs.statSync(filePath);
-    return {
-      file: file,
-      lastAccessTime: stats.atimeMs, // 文件的最后访问时间
-      isFile: stats.isFile(),
-    };
-  }).filter(item => item.isFile); // 只保留文件，过滤掉文件夹
-}
-
-// 删除最近未访问的文件
-export function deleteOldFiles(folder: string, maxFiles: number): void {
-  console.warn(`清理转码缓存, maxFiles = ${maxFiles}, folder = ${folder}`);
-  const files = getFilesWithAccessTime(folder);
-
-  // 按最后访问时间排序（最早的排在前面）
-  files.sort((a, b) => a.lastAccessTime - b.lastAccessTime);
-
-  // 计算需要删除的文件数量
-  const filesToDelete = Math.max(0, files.length - maxFiles);
-
-  // 删除最早访问的文件
-  for (let i = 0; i < filesToDelete; i++) {
-    const filePath = path.join(folder, files[i].file);
-    try {
-      fs.unlinkSync(filePath);
-    } catch(err) {
-      console.log(`Deleted file failed: ${files[i].file}`, err);
-    }
-    console.log(`Deleted file: ${files[i].file}`);
-  }
-}
 
 /**
  * 计算音频LUFS值

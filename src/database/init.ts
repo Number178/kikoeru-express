@@ -58,16 +58,6 @@ const initDatabase = async () => {
     }
   }
 
-  function ensureTranscodeDir() {
-    // 创建转码文件夹
-    if (!ensureDir(config.transcodeFolderDir)) {
-      console.error(` ! 在创建存放转码文件的文件夹时出错`);
-    }
-    if (!ensureDir(config.transcodeTempFolderDir)) {
-      console.error(` ! 在创建存放临时转码文件的文件夹时出错`);
-    }
-  }
-
   const databaseExist = await checkDatabaseExists();
 
   // 迁移或创建数据库结构
@@ -110,7 +100,6 @@ const initDatabase = async () => {
   }
 
   ensureAudioCacheDir();
-  ensureTranscodeDir();
   await fixDatabase();
 };
 
