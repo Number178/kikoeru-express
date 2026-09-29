@@ -14,8 +14,8 @@ import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
 import * as audioProcessor from '../filesystem/audioProcessor';
-import { PersistentCache } from '../utils/PersistentCache';
 import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
+import * as trackStore from '../database/trackStore';
 import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
 import type { AudioWaveform } from '../filesystem/audioWaveform';
 import { encodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
@@ -49,49 +49,7 @@ function getRecentTranscodeFailure(identifier: string): { message: string; at: n
   return failure;
 }
 
-interface AudioInfo {
-  loudnorm: number;
-  peakLevels: Array<{ ptsTime: number; peakLevel: number }>;
-}
-
-const lufsCalculateTaskStatus = new Map(); // 记录lufs响度数据计算任务，避免对同一个任务反复计算浪费算力
-
-/**
- * key → 下一次允许补算 peaks 的时间戳（调度时写入，成功则清除）。
- * 作用有两个：避免并发请求把同一曲目重复压进 heavy 队列；
- * 以及让「peaks 算失败后缓存里留下 peakLevels: []」的曲目在冷却结束后被重新补算。
- * （远程库按设计跳过 peaks，不会进这里。）
- */
-const lufsPeaksRetryAfter = new Map<string, number>();
-const LUFS_PEAKS_RETRY_COOLDOWN_MS = 5 * 60 * 1000; // 5 分钟内不重复补算，避免坏文件反复占用 heavy 队列
-
-const lufsPersistentCache = new PersistentCache<AudioInfo>(
-  config.persistentLUFSCachePath,
-  500,
-  (data: Record<string, unknown>) => {
-    return !!data && data.loudnorm !== undefined && data.peakLevels !== undefined;
-  }
-);
-
-/**
- * 后台补算峰值（不阻塞响应）。
- * 调度时就写入冷却时间戳：既避免同一个曲目被并发请求重复压进 heavy 队列，
- * 也让失败的曲目在冷却结束后能被下一次请求重新补算（成功则清掉，不再补）。
- */
-function scheduleAudioPeaks(lufsKey: string, source: string, audioInfo: AudioInfo) {
-  lufsPeaksRetryAfter.set(lufsKey, Date.now() + LUFS_PEAKS_RETRY_COOLDOWN_MS);
-  void heavyTaskQueue.add(async () => {
-    const peakLevels = await audioProcessor.getAudioPeaks(source);
-    audioInfo.peakLevels = peakLevels;
-    lufsPersistentCache.set(lufsKey, audioInfo);
-    lufsPeaksRetryAfter.delete(lufsKey);
-    console.log("peakLevels compute finished for: ", lufsKey, `${peakLevels.length} pts`);
-  }).catch((err) => {
-    // 只记录失败，不影响已经返回给客户端的 loudnorm 结果；
-    // 冷却时间戳保持不变，下一次请求过后会再补一次
-    console.error("peakLevels compute failed for: ", lufsKey, err);
-  });
-}
+const lufsCalculateTaskStatus = new Map(); // 记录 lufs 计算任务，避免同一 track 反复计算
 
 
 // GET (stream) a specific track from work folder
@@ -793,18 +751,19 @@ router.post('/pre-transcode/:id/:index',
     }
 });
 
-// 计算音频文件的响度loudnorm，其中loudnorm.input_i是LUFS，如果有缓存，则直接取缓存数据
+// 计算音频文件的响度 loudnorm（整段 ebur128 只读统计，input_i 即 LUFS）。
+// 结果落 t_track.lufs（惰性重建），命中直接返回；旧 peakLevels 由 waveform 取代，恒为空数组以保持响应形状。
 router.get('/calculate/loudnorm/:id/:hash',
   param('id').isInt(),
   param('hash').isInt(),
   async (req, res, next) => {
     if (!isValidRequest(req, res)) return;
-    const work_id = req.params.id;
-    const hash = req.params.hash; // hash可以表示歌词文件的hash，也可以是ai翻译歌词任务的id
+    const work_id = Number(req.params.id);
+    const seq = Number(req.params.hash);
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -814,73 +773,66 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = getTrackBySeq(tracks, hash);
-      const trackRelPath = resolveTrackPath(loc, track);
+      const trackRow = await trackStore.getTrackRow(work_id, seq);
+      if (!trackRow) {
+        res.status(404).send({ error: `找不到 track: ${work_id}/${seq}` });
+        return;
+      }
 
       // 本地库给绝对路径；远程库给签名直链，ffmpeg/ffprobe 原生支持 http(s) 输入
-      // （直链可能需要特定 UA，audioProcessor 内部按 source 自动补上）
-      const localPath = loc.provider.getLocalPath(trackRelPath);
-      const source = localPath || await loc.provider.resolveSource(trackRelPath);
+      const localPath = loc.provider.getLocalPath(trackRow.rel_path);
+      const source = localPath || await loc.provider.resolveSource(trackRow.rel_path);
+      const taskKey = `${work_id}/${seq}`;
 
-      // 缓存 / 任务去重的 key：
-      //  - 本地库沿用绝对路径，保持已有 LUFSCache 继续命中
-      //  - 远程库用「媒体库:相对路径」，不能用直链——签名每次都不同，缓存必然失效
-      const lufsKey = localPath || `${loc.rootFolderName}:${trackRelPath}`;
-
-      let audioInfo: AudioInfo = {
-        loudnorm: 0,
-        peakLevels: [],
+      const emptyLoudnorm = {
+        input_i: '', input_tp: '', input_lra: '', input_thresh: '',
+        output_i: '', output_tp: '', output_lra: '', output_thresh: '',
+        normalization_type: '', target_offset: '',
       };
+      const fromCache = (lufs: number | string) => ({
+        loudnorm: { ...emptyLoudnorm, input_i: Number(lufs).toFixed(2) },
+        peakLevels: [] as Array<{ ptsTime: number; peakLevel: number }>,
+      });
 
-      // 有计算任务，等待计算完成
-      if (lufsCalculateTaskStatus.has(lufsKey)) {
-        await lufsCalculateTaskStatus.get(lufsKey);
+      // 已有缓存：直接返回（持久化的只有 input_i 标量）
+      if (trackRow.lufs !== null && trackRow.lufs !== undefined) {
+        res.send(fromCache(trackRow.lufs));
+        return;
       }
 
-      if (lufsPersistentCache.has(lufsKey)) {
-        // 获取缓存，直接返回
-        audioInfo = lufsPersistentCache.get(lufsKey);
-
-        // 本地曲目缓存里 peaks 为空 = 上次算失败了（远程库按设计就是空，不补算）。
-        // 冷却结束后补算一次，这样历史上被「空 peaks」污染的缓存条目也能自愈。
-        if (localPath && audioInfo.peakLevels.length === 0) {
-          const peaksRetryAt = lufsPeaksRetryAfter.get(lufsKey) || 0;
-          if (Date.now() >= peaksRetryAt) {
-            console.log("retry computing peakLevels for: ", lufsKey);
-            scheduleAudioPeaks(lufsKey, source, audioInfo);
-          }
-        }
-      } else {
-        console.log("start computing loudnorm for: ", lufsKey);
-        const loudnormComputeTask = lightTaskQueue.add(async () => {
-          return await audioProcessor.calculateLUFSReadOnly(source); // 整段单遍 ebur128 只读统计：不分段、不归一化输出，实测已足够快
-        });
-        lufsCalculateTaskStatus.set(lufsKey, loudnormComputeTask);
-
-        let loudnorm: number;
-        try {
-          loudnorm = await loudnormComputeTask;
-        } finally {
-          // 无论成功失败都要摘掉"进行中"标记：否则失败后该 key 永久卡住，
-          // 后续请求会一直拿到这个已 reject 的旧 promise（远程库直链超时/失效时很容易触发）
-          lufsCalculateTaskStatus.delete(lufsKey);
-        }
-        audioInfo.loudnorm = loudnorm;
-        console.log("finished computing loudnorm for: ", lufsKey, loudnorm);
-
-        lufsPersistentCache.set(lufsKey, audioInfo);
-
-        // 电平信息后台计算。远程库**跳过**：peaks 必须把整个文件完整过一遍，
-        // 相当于再完整下载一次，对远程直链性价比太低 —— 远程只提供 loudnorm。
-        if (localPath) {
-          scheduleAudioPeaks(lufsKey, source, audioInfo);
-        } else {
-          console.log("skip peakLevels for remote track: ", lufsKey);
+      // 同一 track 计算去重：等待进行中的任务，若已完成则命中缓存
+      if (lufsCalculateTaskStatus.has(taskKey)) {
+        await lufsCalculateTaskStatus.get(taskKey);
+        const fresh = await trackStore.getTrackRow(work_id, seq);
+        if (fresh && fresh.lufs !== null && fresh.lufs !== undefined) {
+          res.send(fromCache(fresh.lufs));
+          return;
         }
       }
 
-      res.send(audioInfo); 
+      console.log("start computing loudnorm for: ", taskKey);
+      const loudnormComputeTask = lightTaskQueue.add(async () => {
+        return await audioProcessor.calculateLUFSReadOnly(source); // 整段单遍 ebur128 只读统计
+      });
+      lufsCalculateTaskStatus.set(taskKey, loudnormComputeTask);
+
+      let loudnorm: unknown;
+      try {
+        loudnorm = await loudnormComputeTask;
+      } finally {
+        // 无论成功失败都要摘掉"进行中"标记，避免失败后该 key 永久卡住
+        lufsCalculateTaskStatus.delete(taskKey);
+      }
+
+      // calculateLUFSReadOnly 实际 resolve 的是 loudnorm 同结构对象（类型上标注为 number）
+      const result = loudnorm as { input_i?: string } & Record<string, unknown>;
+      const lufsValue = Number(result && result.input_i);
+      if (Number.isFinite(lufsValue)) {
+        await trackStore.updateTrackLufs(work_id, seq, lufsValue);
+      }
+      console.log("finished computing loudnorm for: ", taskKey, result && result.input_i);
+
+      res.send({ loudnorm: result, peakLevels: [] });
     } catch(e) {
       next(e);
     }

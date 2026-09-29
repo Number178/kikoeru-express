@@ -116,6 +116,13 @@ export async function updateTrackFileMeta(
   await db.knex('t_track').where('id', '=', id).update(patch);
 }
 
+/** 写入 LUFS（原 LUFSCache.loudnorm），并记录更新时间 */
+export async function updateTrackLufs(workId: number, seq: number, lufs: number): Promise<void> {
+  await db.knex('t_track')
+    .where({ work_id: workId, seq })
+    .update({ lufs, lufs_updated_at: Date.now() });
+}
+
 /** 删除 track 行（文件已从磁盘消失） */
 export async function deleteTrackRows(ids: number[]): Promise<void> {
   if (ids.length === 0) return;
