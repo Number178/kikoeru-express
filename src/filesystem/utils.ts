@@ -21,6 +21,7 @@ const execFile = util.promisify(child_process.execFile);
 
 import { FileSystemProvider, WorkLocation } from './backend/types';
 import { getSourceUserAgent } from './backend/sourceUserAgent';
+import * as trackStore from '../database/trackStore';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -348,74 +349,175 @@ function tracksMissingDuration(tracks: Array<{ ext: string; duration?: number }>
   return tracks.some((track) => supportedMediaExtList.includes(track.ext) && track.duration === undefined);
 }
 
+/** 文件类型归类；返回 null 表示该文件不纳入 track 索引 */
+function classifyWorkFileType(ext: string): 'audio' | 'image' | 'text' | 'unknown' | null {
+  if (supportedMediaExtList.includes(ext)) return 'audio';
+  if (supportedImageExtList.includes(ext)) return 'image';
+  if (supportedSubtitleExtList.includes(ext) || ext === '.txt') return 'text';
+  if (ext === '.pdf') return 'unknown';
+  return null;
+}
+
+interface WorkFileEntry {
+  /** 相对媒体库根（= t_track.rel_path） */
+  relPath: string;
+  /** 相对作品目录（= 旧 memo / hash 排序用的 key） */
+  memoKey: string;
+  title: string;
+  subtitle: string | null;
+  ext: string;
+  fileType: 'audio' | 'image' | 'text' | 'unknown';
+  size: number;
+  mtime: number;
+}
+
 /**
- * Returns list of playable tracks in a given folder. Track is an object
- * containing 'title', 'subtitle' and 'hash'.
- * @param {Number} id Work identifier. Currently, RJ/RE code.
- * @param {WorkLocation} loc 作品位置（本地或远程媒体库）
- * @param {readMemo} at least a empty object, or { duration: { "/sub/audio.mp3": 33 }} for storage audio file duration
+ * 枚举作品内纳入索引的文件，并按**与旧实现完全一致**的规则排序。
+ * 顺序决定首次 seed 时 seq / hash 的分配，必须与改造前逐字节一致。
+ */
+async function listWorkFileEntries(loc: WorkLocation): Promise<WorkFileEntry[]> {
+  const items: WorkFileEntry[] = [];
+  for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
+    const ext = path.extname(entry.name).toLowerCase();
+    const fileType = classifyWorkFileType(ext);
+    if (!fileType) continue;
+    const memoKey = toMemoKey(loc.workRelPath, entry.relPath);
+    const dirName = path.posix.dirname(memoKey);
+    // listRecursive 为了枚举性能不附带 size/mtime（本地/远程一致）；这里按需补一次 stat
+    let size = entry.size || 0;
+    let mtime = entry.mtimeMs || 0;
+    if (size === 0 && mtime === 0) {
+      let st = null;
+      try { st = await loc.provider.stat(entry.relPath); } catch { st = null; }
+      if (st) { size = st.size || 0; mtime = st.mtimeMs || 0; }
+    }
+    items.push({
+      relPath: entry.relPath,
+      memoKey,
+      title: entry.name,
+      subtitle: dirName === '.' ? null : dirName,
+      ext,
+      fileType,
+      size,
+      mtime,
+    });
+  }
+  return orderBy(items, [(v: WorkFileEntry) => v.subtitle, (v: WorkFileEntry) => v.title, (v: WorkFileEntry) => v.ext]);
+}
+
+function toNewTrackRow(e: WorkFileEntry): trackStore.NewTrackRow {
+  return { rel_path: e.relPath, ext: e.ext, file_type: e.fileType, size: e.size, mtime: e.mtime };
+}
+
+/** 同一作品的 t_track seed/sync 串行化，避免并发重复插入 */
+const workTrackLocks = new Map<number, Promise<unknown>>();
+function withWorkTrackLock<T>(id: number, fn: () => Promise<T>): Promise<T> {
+  const prev = workTrackLocks.get(id) ?? Promise.resolve();
+  const run: Promise<T> = prev.then(() => fn(), () => fn());
+  workTrackLocks.set(id, run.then((): void => {}).catch((): void => {}));
+  return run;
+}
+
+/** 首次为该作品注入 t_track：按当前磁盘顺序分配 seq = 0..n-1，复刻既有 hash */
+async function seedWorkTracksUnlocked(id: number, loc: WorkLocation): Promise<void> {
+  const entries = await listWorkFileEntries(loc);
+  await trackStore.allocateAndInsert(id, entries.map(toNewTrackRow));
+}
+
+/**
+ * 扫描后把磁盘状态同步进 t_track：新增（seq = 高水位 +1）、删除、属性变更。
+ * hash/seq 一旦分配就稳定不变；文件内容变化只更新属性并让派生缓存失效。
+ */
+async function syncWorkTracks(id: number, loc: WorkLocation): Promise<void> {
+  return withWorkTrackLock(id, () => syncWorkTracksUnlocked(id, loc));
+}
+
+async function syncWorkTracksUnlocked(id: number, loc: WorkLocation): Promise<void> {
+  const entries = await listWorkFileEntries(loc);
+  const existing = await trackStore.getTrackRows(id);
+  if (existing.length === 0) {
+    await trackStore.allocateAndInsert(id, entries.map(toNewTrackRow));
+    return;
+  }
+  const entryByRel = new Map(entries.map((e) => [e.relPath, e]));
+  const existingByRel = new Map(existing.map((r) => [r.rel_path, r]));
+
+  const toAdd: trackStore.NewTrackRow[] = [];
+  for (const e of entries) {
+    if (!existingByRel.has(e.relPath)) toAdd.push(toNewTrackRow(e));
+  }
+  const toDeleteIds: number[] = [];
+  for (const r of existing) {
+    if (!entryByRel.has(r.rel_path)) toDeleteIds.push(r.id);
+  }
+  for (const e of entries) {
+    const r = existingByRel.get(e.relPath);
+    if (!r) continue;
+    const contentChanged = Number(r.size) !== e.size || Number(r.mtime) !== e.mtime;
+    if (contentChanged || r.ext !== e.ext || r.file_type !== e.fileType) {
+      await trackStore.updateTrackFileMeta(
+        r.id,
+        { ext: e.ext, file_type: e.fileType, size: e.size, mtime: e.mtime },
+        contentChanged,
+      );
+    }
+  }
+  if (toAdd.length > 0) await trackStore.allocateAndInsert(id, toAdd);
+  if (toDeleteIds.length > 0) await trackStore.deleteTrackRows(toDeleteIds);
+}
+
+/**
+ * 返回作品的 track 列表（按 seq 升序）。
+ * 身份/属性来源改为 t_track：读取表；表为空时用当前磁盘顺序惰性 seed（复刻既有 hash）。
  */
 const getTrackList = async function (id: number, loc: WorkLocation, readMemo: { duration?: Record<string, number> } | null | undefined) {
   try {
-    const items: { title: string; ext: string; shortFilePath: string }[] = [];
-
-    for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
-      const ext = path.extname(entry.name).toLowerCase();
-
-      if (!(supportedMediaExtList.includes(ext)
-        || supportedSubtitleExtList.includes(ext)
-        || supportedImageExtList.includes(ext)
-        || ext === '.txt'
-        || ext === '.pdf')) {
-        continue;
-      }
-
-      items.push({
-        title: entry.name,
-        ext,
-        // memo / track 的 key：相对作品目录、无前导斜杠，与改造前保持一致
-        shortFilePath: toMemoKey(loc.workRelPath, entry.relPath),
+    let rows = await trackStore.getTrackRows(id);
+    if (rows.length === 0 && loc) {
+      await withWorkTrackLock(id, async () => {
+        const current = await trackStore.getTrackRows(id);
+        if (current.length === 0) await seedWorkTracksUnlocked(id, loc);
       });
+      rows = await trackStore.getTrackRows(id);
     }
 
-    // subtitle 形态与改造前一致：子目录为 'sub'，作品根目录下的文件为 null
-    const mappedFiles = items.map((item) => {
-      const dirName = path.posix.dirname(item.shortFilePath);
-      return {
-        title: item.title,
-        subtitle: dirName === '.' ? null : dirName,
-        ext: item.ext,
-        shortFilePath: item.shortFilePath,
-      };
-    });
-    // Sort by folder and title
-    const sortedFiles = orderBy(mappedFiles, [v => v.subtitle, v => v.title, v => v.ext]);
-
     const durationMemo = readMemo?.duration ?? { /* fallback */ };
-    // Add hash to each file, and attach duration for audio
-    const filesAddAudioDuration = await Promise.all(sortedFiles.map(async (file, index) => {
-      const track = {
-        title: file.title,
-        subtitle: file.subtitle,
-        hash: `${id}/${index}`,
-        ext: file.ext,
-        duration: undefined as number | undefined,
+    return rows.map((row) => {
+      const memoKey = loc ? toMemoKey(loc.workRelPath, row.rel_path) : row.rel_path;
+      const dirName = path.posix.dirname(memoKey);
+      const track: TrackItem = {
+        title: path.posix.basename(row.rel_path),
+        subtitle: dirName === '.' ? null : dirName,
+        hash: trackStore.makeTrackHash(id, Number(row.seq)),
+        seq: Number(row.seq),
+        relPath: row.rel_path,
+        ext: row.ext,
+        duration: undefined,
       };
-
-      if (supportedMediaExtList.includes(track.ext) && (undefined !== durationMemo[file.shortFilePath])) {
-        track.duration = durationMemo[file.shortFilePath];
+      if (supportedMediaExtList.includes(track.ext) && durationMemo[memoKey] !== undefined) {
+        track.duration = durationMemo[memoKey];
       }
-
       return track;
-    }));
-
-    return filesAddAudioDuration;
+    });
   } catch (err) {
-    console.log('getTracList error = ', err);
+    console.log('getTrackList error = ', err);
     // eslint-disable-next-line preserve-caught-error
     throw new Error(`Failed to get tracklist from disk: ${err}`);
   }
 };
+
+/**
+ * 兼容入口：路由拿到的 hash 形如 "{workId}/{seq}" 或纯 seq；按 (work_id, seq) 精确查找。
+ * 不再使用数组下标，避免删除文件后 seq 出现空隙导致错位。
+ */
+function getTrackBySeq<T extends { seq?: number }>(tracks: T[], seqOrHash: string | number): T | undefined {
+  const raw = String(seqOrHash ?? '');
+  const seqPart = raw.includes('/') ? raw.split('/').pop() : raw;
+  const seq = Number(seqPart);
+  if (!Number.isFinite(seq)) return undefined;
+  return tracks.find((t) => Number(t.seq) === seq);
+}
+
 
 // 切分文件夹路径，"a/b/c\d\f" => ["a", "b", "c", "d", "f"]
 function splitPathFolders(path: string) {
@@ -710,6 +812,10 @@ interface TrackItem {
   title: string;
   subtitle: string | null;
   hash: string;
+  /** t_track.seq：作品内稳定序号，路由按它精确查找 */
+  seq: number;
+  /** 相对 rootFolder 的路径（= t_track.rel_path） */
+  relPath: string;
   ext: string;
   duration?: number;
 }
@@ -1004,6 +1110,8 @@ export {
   isContainLyric,
   getAudioFileDuration,
   getTrackList,
+  syncWorkTracks,
+  getTrackBySeq,
   toTree,
   naturalSortTree,
   getFolderList,

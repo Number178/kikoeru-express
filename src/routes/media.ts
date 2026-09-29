@@ -6,7 +6,7 @@ import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
 import jschardet from 'jschardet';
-import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, parseWorkMemo, formatSeconds, ensureDir, parseSafeInt, asleep } from '../filesystem/utils';
+import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, parseWorkMemo, formatSeconds, ensureDir, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
 import { resolveWork, resolveTrackPath, requireLocalRoot } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
@@ -110,7 +110,7 @@ router.get('/stream/:id/:index',
         if (loc) {
           getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
             .then(async (tracks) => {
-              const track = tracks[req.params.index];
+              const track = getTrackBySeq(tracks, req.params.index);
               const relPath = resolveTrackPath(loc, track);
               const extName = path.extname(track.title).toLocaleLowerCase();
               const isTextFile = extName === '.txt' || extName === '.lrc';
@@ -186,7 +186,7 @@ router.get('/download/:id/:index',
         if (loc) {
           getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
             .then(async (tracks) => {
-              const track = tracks[req.params.index];
+              const track = getTrackBySeq(tracks, req.params.index);
               const target = await loc.provider.resolveMedia(resolveTrackPath(loc, track), 'download');
 
               if (target.type === 'redirect') {
@@ -243,7 +243,7 @@ router.get('/query-lrc/:id/:index',
       }
 
       const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = tracks[track_index];
+      const track = getTrackBySeq(tracks, track_index);
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
@@ -347,7 +347,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         fileBuffer = fs.readFileSync(fileName);
       } else {
         const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-        const track = tracks[hash];
+        const track = getTrackBySeq(tracks, hash);
         // 本地文件歌词：本地库与远程库统一经 provider 读取（远程库没有本地路径）
         fileName = track.title;
         fileBuffer = await loc.provider.readFile(resolveTrackPath(loc, track));
@@ -463,7 +463,7 @@ router.get('/check-lrc/:id/:index',
       }
 
       const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = tracks[track_index];
+      const track = getTrackBySeq(tracks, track_index);
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
 
@@ -593,7 +593,7 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
     throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
   }
   const tracks = await getTrackList(workId, loc, parseWorkMemo(work.memo));
-  const track = tracks[hashIndex];
+  const track = getTrackBySeq(tracks, hashIndex);
 
   const relPath = resolveTrackPath(loc, track);
   // ffmpeg/ffprobe 原生支持 http(s) 输入：本地库给绝对路径，远程库给签名直链
@@ -815,7 +815,7 @@ router.get('/calculate/loudnorm/:id/:hash',
       }
 
       const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = tracks[hash];
+      const track = getTrackBySeq(tracks, hash);
       const trackRelPath = resolveTrackPath(loc, track);
 
       // 本地库给绝对路径；远程库给签名直链，ffmpeg/ffprobe 原生支持 http(s) 输入
@@ -950,7 +950,7 @@ router.get('/calculate/waveform/:id/:hash',
       }
 
       const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = tracks[hash];
+      const track = getTrackBySeq(tracks, hash);
       const trackRelPath = resolveTrackPath(loc, track);
 
       const localPath = loc.provider.getLocalPath(trackRelPath);

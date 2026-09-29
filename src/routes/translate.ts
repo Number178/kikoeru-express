@@ -6,7 +6,7 @@ const router = express.Router();
 import { query, param, body } from 'express-validator';
 import * as db from '../database/db';
 import { config } from '../config';
-import { getTrackList } from '../filesystem/utils';
+import { getTrackList, getTrackBySeq } from '../filesystem/utils';
 import { resolveWork, resolveTrackPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
 import { AILyricTaskStatus } from '../common';
@@ -81,7 +81,7 @@ router.put('/translate/:id/:index',
     let audioPath: string;
     try {
       const tracks = await getTrackList(work_id, loc, {/* dummy memo */} );
-      const track = tracks[Number(file_id)];
+      const track = getTrackBySeq(tracks, file_id);
       audioPath = path.posix.join(track.subtitle || '', track.title);
       filePath = resolveTrackPath(loc, track);
       if (!(await loc.provider.exists(filePath))) {

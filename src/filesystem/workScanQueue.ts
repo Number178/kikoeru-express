@@ -8,6 +8,7 @@ import {
   parseWorkMemo,
   scanWorkDurations,
   scrapeWorkMemoLight,
+  syncWorkTracks,
 } from './utils';
 
 /**
@@ -478,6 +479,9 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
     merged = applyDurationPatch(parseWorkMemo(fresh ? fresh.memo : work.memo), patch);
   }
   await db.setWorkMemo(workId, merged);
+
+  // 5) 同步 t_track：新增（seq = 高水位 +1）/ 删除 / 属性变更；已有 hash 稳定不变
+  await syncWorkTracks(workId, loc);
 
   const durationMs = Date.now() - startedAt;
   if (scanned > 0) {

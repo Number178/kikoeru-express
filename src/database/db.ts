@@ -4,7 +4,6 @@ import { config } from '../config';
 import { AILyricTaskStatus } from '../common';
 import { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } from '../filesystem/idConverter';
 import { dlsite_tag_uncensored_lut } from '../scraper/dlsite_tag_uncensored_lut';
-import { parseWorkMemo } from '../filesystem/utils';
 import { dbSpecifiedFunctionName } from './knexfile';
 import { nameToUUID } from '../scraper/utils';
 import { knexConnections } from './knexfile';
@@ -1023,13 +1022,27 @@ async function markWorkAILyricStatus(work_id: number, username: string, hasLyric
   await updateWorkAILyricStatus(hasLyric, work.lyric_status, work.id);
 }
 
+// memo 列可能为 NULL，这里本地做与 filesystem/utils.parseWorkMemo 等价的处理。
+// 不能从 utils 导入：utils 现在会读取 t_track（经 database/trackStore）访问 db，会形成循环依赖。
+function parseWorkMemoLocal(raw: unknown): Record<string, unknown> {
+  if (raw === null || raw === undefined) return {};
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 async function getWorkMemo(work_id: number) {
   const work = await knex('t_work')
     .select('id', 'memo')
     .where('id', '=', work_id)
     .first();
 
-  return parseWorkMemo(work.memo);
+  return parseWorkMemoLocal(work.memo);
 }
 
 // memo 结构见 filesystem/utils.ts 的 WorkMemo（这里只用 object，避免 db 层反向依赖文件系统层）
