@@ -114,6 +114,16 @@ export function resolveTrackPath(loc: WorkLocation, track: { subtitle?: string |
 }
 
 /**
+ * 把 t_track.rel_path（**相对作品目录**）拼成**相对媒体库根**的路径。
+ *
+ * t_track 不再重复存作品目录（已在 t_work.dir），但 FileSystemProvider 的所有
+ * relPath 参数都要求「相对媒体库根」，因此访问文件前统一经此函数拼接。
+ */
+export function toRootFolderRelPath(loc: WorkLocation, trackRelPath: string): string {
+  return path.posix.join(loc.workRelPath, trackRelPath || '');
+}
+
+/**
  * 写型功能守卫：远程只读媒体库直接抛 UnsupportedOnRemoteError（路由层映射为 HTTP 501）。
  * 覆盖 /save-lrc、GBK 修复、DELETE ?deleteFiles=true、syncer 目标校验等。
  * @returns 该媒体库对应的本地绝对根路径（仅本地库会走到这里）

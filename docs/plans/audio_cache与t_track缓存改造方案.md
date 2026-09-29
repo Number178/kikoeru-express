@@ -1,9 +1,12 @@
 # 音频缓存（audio_cache）与 t_track 持久化改造方案
 
-> 状态：**待审核（v2）** — 本文档仅为方案与清单，**未改动任何代码**
+> 状态：**已实现（v3）**
 > 分析基线：kikoeru-express v0.6.16
 > 关联：waveform 方案 B（KWAV v4）、旧 peakLevels、LUFS、transcode、DB 迁移
-> v2 变更：按审批结论落实 D1/D2/D4/D5/D6；t_track 去掉 title/subtitle/hash；rel_path 改为相对 rootFolder；D3 待确认。
+> v2 变更：按审批结论落实 D1/D2/D4/D5/D6；t_track 去掉 title/subtitle/hash；D3 待确认。
+> v3 变更：t_track.rel_path 由「相对 rootFolder（含作品目录）」改为**相对作品目录**，
+> 作品目录已在 t_work.dir 中，不再在每行重复存一份；provider 访问文件时用
+> `path.posix.join(loc.workRelPath, rel_path)` 还原为「相对媒体库根」。
 
 ---
 
@@ -91,7 +94,7 @@
 | created_at / updated_at | timestamps | |
 | work_id | bigInteger | FK → t_work.id，onDelete CASCADE |
 | seq | integer | 作品内稳定序号，创建后不再变；hash 由 work_id + seq 拼出 |
-| rel_path | string | **相对 rootFolder** 的 POSIX 路径（无前导斜杠），唯一 |
+| rel_path | string | **相对作品目录**的 POSIX 路径（无前导斜杠），作品内唯一；作品目录见 t_work.dir |
 | ext | string | 扩展名，小写 |
 | file_type | string | audio / image / text / unknown |
 | size | bigInteger | 文件大小（字节） |
@@ -112,10 +115,13 @@
 说明（按审批结论）：
 
 - **不存 title / subtitle**：文件名与子目录都能从 rel_path 推导（title = basename(rel_path)；
-  subtitle = 相对作品目录的 dirname）。展示层需要时再拼。
+  subtitle = dirname(rel_path)，作品根为 null）。展示层需要时再拼。
 - **不存 hash**：hash 只是外部兼容字符串，格式 "{workId}/{seq}"；
   入库/查询一律用 work_id + seq 两个列，需要 hash 字符串时再拼。
-- rel_path 是「相对 rootFolder」的完整相对路径（含作品目录），因此与 root_folder 组合可唯一定位文件。
+- **不存作品目录前缀**：rel_path 只到作品目录为止（含子目录），作品目录本身在 t_work.dir 中，
+  因此 (work_id, rel_path) 唯一即可定位文件，避免每行重复一段 dir 前缀。
+- provider 的 relPath 参数约定是「相对媒体库根」，因此访问文件时统一用
+  `toRootFolderRelPath(loc, rel_path)`（= join(dir, rel_path)）还原。
 
 ### 4.2 约束与索引
 
@@ -194,7 +200,7 @@
 
 输入：作品 id + WorkLocation。步骤：
 
-1. 用与当前 getTrackList 相同的过滤与排序列出文件（entry.relPath 即 rootFolder 相对路径，直接作 rel_path）；
+1. 用与当前 getTrackList 相同的过滤与排序列出文件（provider 的 entry.relPath 相对媒体库根，去掉 loc.workRelPath 前缀后作 rel_path）；
 2. 若 t_track 中该作品已有记录 → 跳过（已注入）；
 3. 否则按顺序插入 seq = 0, 1, 2, ...；
 4. 同步写入 rel_path / ext / file_type / size / mtime；
@@ -217,7 +223,7 @@
 - 按 work_id 查询 t_track，按 seq 升序；
 - 对每行拼出展示字段与兼容字段：
     title    = basename(rel_path)
-    subtitle = dirname(相对作品目录的 rel_path)，作品根为 null
+    subtitle = dirname(rel_path)，作品根为 null
     hash     = makeTrackHash(work_id, seq)
 - 返回 TrackItem：{ title, subtitle, hash, ext, duration }；
 - 不再在请求路径里做「列盘 + 排序 + 分配 hash」。
@@ -292,8 +298,8 @@
 | D4 | 已确认：duration/mtime/durationFail 迁入 t_track，memo 只留 isContainLyric |
 | D5 | 已确认：惰性重建（不批量导入旧 LUFSCache.json / 旧 transcode） |
 | D6 | 已确认：waveform 文件名为 <seq>.kwav |
-| 附加 | t_track 去掉 title/subtitle/hash；rel_path 相对 rootFolder；hash 由 work_id+seq 拼出、查询前先 parse |
+| 附加 | t_track 去掉 title/subtitle/hash；rel_path 相对作品目录（v3 修正，原 v2 为相对 rootFolder）；hash 由 work_id+seq 拼出、查询前先 parse |
 
 ---
 
-（本文档为 v2 方案；D1–D6 已全部确认，Phase 0 已开始实现。）
+（本文档为 v3 方案；D1–D6 已全部确认。Phase 0–5 已实现，v3 为 rel_path 语义修正。）

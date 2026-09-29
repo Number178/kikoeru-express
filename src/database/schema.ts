@@ -48,7 +48,7 @@ const createSchema = () => knex.schema
   })
   .createTable('t_track', (table) => {
     // track 身份与属性的事实来源。身份 = (work_id, seq)，hash 字符串 "{workId}/{seq}" 不入库。
-    // rel_path 是相对 rootFolder 的 POSIX 路径（含作品目录），与 root_folder 组合唯一定位文件。
+    // rel_path 是相对作品目录的 POSIX 路径（作品目录见 t_work.dir，不重复存），与 work_id 组合唯一定位文件。
     // 派生数据（waveform / transcode / lufs）通过本表登记的位置定位。
     table.bigIncrements('id');
     table.timestamps(true, true);

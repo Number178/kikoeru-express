@@ -587,7 +587,9 @@ router.get('/work/:id/trackinfo',
       const cacheDir = workCacheDir(config.audioCacheFolderDir, work_id);
 
       const tracks = rows.map((row) => {
-        const memoKey = loc ? path.posix.relative(loc.workRelPath, row.rel_path) : row.rel_path;
+        // t_track.rel_path 相对作品目录；rootRelPath 是相对媒体库根的路径（provider 使用 / 排查用）
+        const relPath = row.rel_path;
+        const rootRelPath = loc ? path.posix.join(loc.workRelPath, relPath) : relPath;
 
         // 顺带核对 waveform 登记与实际文件是否一致（只 stat，不读取内容）
         let waveformFile: { path: string; exists: boolean; size: number; mtime: number } | null = null;
@@ -604,8 +606,8 @@ router.get('/work/:id/trackinfo',
         return {
           id: Number(row.id),
           seq: Number(row.seq),
-          relPath: row.rel_path,
-          memoKey,
+          relPath,
+          rootRelPath,
           ext: row.ext,
           fileType: row.file_type,
           size: Number(row.size),
@@ -625,8 +627,9 @@ router.get('/work/:id/trackinfo',
           createdAt: (row as unknown as { created_at?: string }).created_at ?? null,
           updatedAt: (row as unknown as { updated_at?: string }).updated_at ?? null,
           // 旧 memo 仍是时长的实际来源（D4 迁移尚未执行），并列展示便于对照
-          memoDuration: durationMemo[memoKey] !== undefined ? durationMemo[memoKey] : null,
-          memoDurationFail: durationFailMemo[memoKey] !== undefined ? durationFailMemo[memoKey] : null,
+          // memo 的 key 与 t_track.rel_path 同形（都相对作品目录）
+          memoDuration: durationMemo[relPath] !== undefined ? durationMemo[relPath] : null,
+          memoDurationFail: durationFailMemo[relPath] !== undefined ? durationFailMemo[relPath] : null,
           waveformFile,
         };
       });

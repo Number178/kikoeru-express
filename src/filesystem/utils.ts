@@ -30,6 +30,9 @@ import * as trackStore from '../database/trackStore';
  * 改造前实现为 `file.replace(path.join(dir, '/'), '')`，而 path.join(dir, '/') 归一化后
  * 会**保留尾部斜杠**（'/a/b' → '/a/b/'），因此结果不带前导斜杠。历史 memo 的
  * duration/mtime key 都是这个形态（已核对线上数据库），改错会导致已有音频时长全部失效。
+ *
+ * 该相对路径同时就是 t_track.rel_path 的形态：t_track 只存「相对作品目录」的路径，
+ * 作品目录本身已在 t_work.dir 中，不再重复存一遍。
  */
 function toMemoKey(workRelPath: string, fileRelPath: string): string {
   return path.posix.relative(workRelPath, fileRelPath);
@@ -359,10 +362,8 @@ function classifyWorkFileType(ext: string): 'audio' | 'image' | 'text' | 'unknow
 }
 
 interface WorkFileEntry {
-  /** 相对媒体库根（= t_track.rel_path） */
+  /** 相对作品目录的 POSIX 路径（= t_track.rel_path = 旧 memo / hash 排序用的 key） */
   relPath: string;
-  /** 相对作品目录（= 旧 memo / hash 排序用的 key） */
-  memoKey: string;
   title: string;
   subtitle: string | null;
   ext: string;
@@ -381,8 +382,9 @@ async function listWorkFileEntries(loc: WorkLocation, statMissing = true): Promi
     const ext = path.extname(entry.name).toLowerCase();
     const fileType = classifyWorkFileType(ext);
     if (!fileType) continue;
-    const memoKey = toMemoKey(loc.workRelPath, entry.relPath);
-    const dirName = path.posix.dirname(memoKey);
+    // provider 的 entry.relPath 相对媒体库根；t_track.rel_path 存相对作品目录的路径（去掉 dir 前缀）
+    const relPath = toMemoKey(loc.workRelPath, entry.relPath);
+    const dirName = path.posix.dirname(relPath);
     // listRecursive 为了枚举性能不附带 size/mtime（本地/远程一致）；这里按需补一次 stat
     let size = entry.size || 0;
     let mtime = entry.mtimeMs || 0;
@@ -392,8 +394,7 @@ async function listWorkFileEntries(loc: WorkLocation, statMissing = true): Promi
       if (st) { size = st.size || 0; mtime = st.mtimeMs || 0; }
     }
     items.push({
-      relPath: entry.relPath,
-      memoKey,
+      relPath,
       title: entry.name,
       subtitle: dirName === '.' ? null : dirName,
       ext,
@@ -505,7 +506,8 @@ const getTrackList = async function (
 
     const durationMemo = readMemo?.duration ?? { /* fallback */ };
     return rows.map((row) => {
-      const memoKey = loc ? toMemoKey(loc.workRelPath, row.rel_path) : row.rel_path;
+      // t_track.rel_path 已是相对作品目录的路径，与旧 memo 的 key 同形
+      const memoKey = row.rel_path;
       const dirName = path.posix.dirname(memoKey);
       const track: TrackItem = {
         title: path.posix.basename(row.rel_path),
@@ -836,7 +838,7 @@ interface TrackItem {
   hash: string;
   /** t_track.seq：作品内稳定序号，路由按它精确查找 */
   seq: number;
-  /** 相对 rootFolder 的路径（= t_track.rel_path） */
+  /** 相对作品目录的路径（= t_track.rel_path） */
   relPath: string;
   ext: string;
   duration?: number;

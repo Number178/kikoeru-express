@@ -5,7 +5,7 @@ exports.up = async function(knex) {
   if (!hasTrack) {
     await knex.schema.createTable('t_track', function(table) {
       // track 身份 = (work_id, seq)；hash 字符串 "{workId}/{seq}" 不入库
-      // rel_path 相对 rootFolder（含作品目录）
+      // rel_path 相对作品目录（作品目录见 t_work.dir，不重复存）
       table.bigIncrements('id');
       table.timestamps(true, true);
       table.bigInteger('work_id').notNullable().defaultTo(0);

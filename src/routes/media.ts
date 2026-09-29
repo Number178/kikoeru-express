@@ -8,7 +8,7 @@ import path from 'path';
 import jschardet from 'jschardet';
 import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, parseWorkMemo, formatSeconds, ensureDir, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
-import { resolveWork, resolveTrackPath, requireLocalRoot } from '../filesystem/backend/registry';
+import { resolveWork, resolveTrackPath, requireLocalRoot, toRootFolderRelPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
 import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
@@ -556,7 +556,8 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   if (!trackRow) {
     throw new Error(`找不到 track: ${workId}/${hashIndex}`);
   }
-  const relPath = trackRow.rel_path;
+  // t_track.rel_path 相对作品目录；provider 需要相对媒体库根的路径
+  const relPath = toRootFolderRelPath(loc, trackRow.rel_path);
   // ffmpeg/ffprobe 原生支持 http(s) 输入：本地库给绝对路径，远程库给签名直链
   const source = await loc.provider.resolveSource(relPath);
   if (!supportedMediaExtList.includes(trackRow.ext)) {
@@ -782,9 +783,11 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
+      // t_track.rel_path 相对作品目录；provider 需要相对媒体库根的路径
+      const rootRelPath = toRootFolderRelPath(loc, trackRow.rel_path);
       // 本地库给绝对路径；远程库给签名直链，ffmpeg/ffprobe 原生支持 http(s) 输入
-      const localPath = loc.provider.getLocalPath(trackRow.rel_path);
-      const source = localPath || await loc.provider.resolveSource(trackRow.rel_path);
+      const localPath = loc.provider.getLocalPath(rootRelPath);
+      const source = localPath || await loc.provider.resolveSource(rootRelPath);
       const taskKey = `${work_id}/${seq}`;
 
       const emptyLoudnorm = {
@@ -957,9 +960,11 @@ router.get('/calculate/waveform/:id/:hash',
         return;
       }
 
+      // t_track.rel_path 相对作品目录；provider 需要相对媒体库根的路径
+      const rootRelPath = toRootFolderRelPath(loc, trackRow.rel_path);
       // 本地库给绝对路径；远程库给签名直链（ffmpeg/ffprobe 原生支持 http 输入）
-      const localPath = loc.provider.getLocalPath(trackRow.rel_path);
-      const source = localPath || await loc.provider.resolveSource(trackRow.rel_path);
+      const localPath = loc.provider.getLocalPath(rootRelPath);
+      const source = localPath || await loc.provider.resolveSource(rootRelPath);
 
       const format = String(req.query.format || 'bin');
 
