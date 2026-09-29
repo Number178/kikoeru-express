@@ -16,6 +16,9 @@ import { AILyricTaskStatus } from '../common';
 import * as audioProcessor from '../filesystem/audioProcessor';
 import { PersistentCache } from '../utils/PersistentCache';
 import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
+import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
+import type { AudioWaveform } from '../filesystem/audioWaveform';
+import { encodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
@@ -879,6 +882,107 @@ router.get('/calculate/loudnorm/:id/:hash',
 
       res.send(audioInfo); 
     } catch(e) {
+      next(e);
+    }
+  }
+);
+
+// ─────────────────────────────────────────────────────────────
+// 方案 B：如实返回该 track 的属性 + 波形（紧凑二进制），与旧的 /calculate/loudnorm 平行存在。
+//   - 以原文件为准：ffprobe 读出源采样率/声道数/编码，按原始采样率、原始声道数解码聚合，
+//     不做客户端指定的重采样/上混下混；客户端如何再处理是客户端的事；
+//   - 计算/存储永远是基准分辨率 DEFAULT_WAVEFORM_BUCKET_SEC=0.05s（将来持久化也按此存）；
+//     客户端可传 resolution（秒/桶，>=0.05s）请求更粗的数据，服务端在 0.05s 数据上合并返回，不重新解码；
+//   - KWAV 二进制头部如实携带源 sampleRate / channels / duration（codec 见 format=json 与响应头）；
+//   - 远程库同样支持：会完整解码一次，结果按 track key 缓存，避免重复下载。
+// 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回） / format=bin|json
+// ─────────────────────────────────────────────────────────────
+const WAVEFORM_CACHE_TTL_MS = 30 * 60 * 1000;
+const WAVEFORM_CACHE_MAX = 200;
+const waveformCache = new Map<string, { at: number; buffer: Buffer; waveform: AudioWaveform }>();
+
+function evictWaveformCache(): void {
+  const now = Date.now();
+  for (const [key, entry] of waveformCache) {
+    if (now - entry.at > WAVEFORM_CACHE_TTL_MS) waveformCache.delete(key);
+  }
+  while (waveformCache.size > WAVEFORM_CACHE_MAX) {
+    const oldest = waveformCache.keys().next().value;
+    if (oldest === undefined) break;
+    waveformCache.delete(oldest);
+  }
+}
+
+function sendWaveform(res: express.Response, buffer: Buffer, waveform: AudioWaveform, format: string): void {
+  if (format === 'json') {
+    res.send(waveform);
+    return;
+  }
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('X-Waveform-Format', 'KWAV/' + WAVEFORM_VERSION);
+  res.setHeader('X-Waveform-Buckets', String(waveform.buckets));
+  res.setHeader('X-Waveform-Sample-Rate', String(waveform.sampleRate));
+  res.setHeader('X-Waveform-Channels', String(waveform.channels));
+  if (waveform.codec) res.setHeader('X-Waveform-Codec', waveform.codec);
+  res.setHeader('X-Waveform-Duration', waveform.durationSec.toFixed(3));
+  res.setHeader('X-Waveform-Bucket-Duration', waveform.bucketDurationSec.toFixed(6));
+  res.send(buffer);
+}
+
+router.get('/calculate/waveform/:id/:hash',
+  param('id').isInt(),
+  param('hash').isInt(),
+  async (req, res, next) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const hash = req.params.hash;
+
+    try {
+      const work = await db.knex('t_work')
+        .select('root_folder', 'dir', 'memo')
+        .where('id', '=', work_id)
+        .first();
+
+      const loc = resolveWork(work);
+      if (!loc) {
+        res.status(500).send({ error: '找不到文件夹: "' + work.root_folder + '"，请尝试重启服务器或重新扫描.' });
+        return;
+      }
+
+      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
+      const track = tracks[hash];
+      const trackRelPath = resolveTrackPath(loc, track);
+
+      const localPath = loc.provider.getLocalPath(trackRelPath);
+      const source = localPath || await loc.provider.resolveSource(trackRelPath);
+      const cacheBase = localPath || (loc.rootFolderName + ':' + trackRelPath);
+
+      const format = String(req.query.format || 'bin');
+
+      // 客户端可选分辨率：计算/缓存永远按基准 0.05s，更粗的请求在基准数据上合并
+      let resolution = Number(req.query.resolution !== undefined ? req.query.resolution : req.query.bucketDurationSec);
+      if (!Number.isFinite(resolution) || resolution <= 0) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
+      if (resolution < DEFAULT_WAVEFORM_BUCKET_SEC) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
+      if (resolution > 60) resolution = 60;
+
+      // 缓存 key 只取决于源文件 + 格式版本（基准分辨率），与请求的分辨率无关
+      const cacheKey = cacheBase + '#v' + WAVEFORM_VERSION;
+
+      let base = waveformCache.get(cacheKey);
+      if (!base || Date.now() - base.at >= WAVEFORM_CACHE_TTL_MS) {
+        const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
+        base = { at: Date.now(), buffer: encodeAudioWaveform(waveform), waveform };
+        waveformCache.set(cacheKey, base);
+        evictWaveformCache();
+      }
+
+      if (resolution > base.waveform.bucketDurationSec) {
+        const merged = mergeAudioWaveform(base.waveform, resolution);
+        sendWaveform(res, encodeAudioWaveform(merged), merged, format);
+      } else {
+        sendWaveform(res, base.buffer, base.waveform, format);
+      }
+    } catch (e) {
       next(e);
     }
   }

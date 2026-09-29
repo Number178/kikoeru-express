@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>getAudioPeaks / 方案B 对照查看器</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b1220; color: #e2e8f0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header, .panel { max-width: 1240px; margin: 0 auto; padding: 16px 20px; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  h2.sub { font-size: 15px; margin: 0 0 8px; color: #cbd5e1; }
+  .meta { font-size: 12px; color: #94a3b8; line-height: 1.8; margin-bottom: 10px; word-break: break-all; }
+  .meta b { color: #e2e8f0; }
+  audio { width: 100%; margin: 6px 0; }
+  .audio-sticky { position: sticky; top: 0; z-index: 30; background: #0b1220; border-bottom: 1px solid #1e293b; padding: 8px 20px; }
+  .audio-sticky audio { display: block; width: 100%; max-width: 1240px; margin: 0 auto; }
+  .fallback { font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+  .playhead-info { display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px; margin-bottom: 10px; }
+  .playhead-info b { color: #f8fafc; font-variant-numeric: tabular-nums; }
+  .waveinfo { font-size: 12px; color: #94a3b8; line-height: 1.8; margin-bottom: 8px; }
+  .waveinfo b { color: #e2e8f0; }
+  .waveinfo .good { color: #34d399; }
+  canvas { width: 100%; height: 260px; display: block; background: #0f172a; border-radius: 6px; border: 1px solid #1e293b; cursor: crosshair; }
+  #mini { height: 46px; cursor: ew-resize; margin-bottom: 8px; }
+  #waveDiff { height: 64px; cursor: default; }
+  .hint { font-size: 12px; color: #64748b; margin-top: 8px; }
+  .table-wrap { max-height: 380px; overflow: auto; border: 1px solid #1e293b; border-radius: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 3px 8px; text-align: right; border-bottom: 1px solid #172033; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { position: sticky; top: 0; background: #111c30; color: #94a3b8; z-index: 1; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: #16233b; }
+  tbody tr.active { background: #1d4ed8; color: #fff; }
+  .legend { display: inline-flex; gap: 14px; font-size: 12px; color: #94a3b8; margin-left: 10px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+  .zoombar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; }
+  .zoombar button { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
+  .zoombar button:hover { background: #273449; }
+  .zoombar label { font-size: 12px; color: #94a3b8; display: inline-flex; align-items: center; gap: 4px; }
+  .zoombar .range { font-size: 12px; color: #94a3b8; font-variant-numeric: tabular-nums; margin-left: auto; }
+</style>
+</head>
+<body>
+  <div class="audio-sticky">
+    <audio id="audio" controls preload="metadata"></audio>
+  </div>
+  <header>
+    <h1>getAudioPeaks / 方案B 对照查看器</h1>
+    <div class="meta" id="meta"></div>
+    <div class="fallback">
+      音频无法自动加载？手动选择文件：<input type="file" id="filePicker" accept="audio/*,video/*">
+    </div>
+    <div class="zoombar">
+      <button id="zoomIn" title="放大（也可在波形上滚轮向上）">＋</button>
+      <button id="zoomOut" title="缩小（滚轮向下）">－</button>
+      <button id="zoomReset" title="双击波形也可重置">重置</button>
+      <label><input type="checkbox" id="follow" checked> 跟随播放头</label>
+      <span class="range" id="viewRange">-</span>
+    </div>
+    <canvas id="mini" width="1200" height="46" title="缩略图：点击/拖动可快速定位；蓝框为当前视图范围"></canvas>
+  </header>
+
+  <section class="panel">
+    <h2 class="sub">① 旧接口：getAudioPeaks 的 peakLevels（[{ptsTime, peakLevel}]，JSON）</h2>
+    <div class="playhead-info">
+      <div>音频时间：<b id="curTime">0.000</b> s</div>
+      <div>当前 peak：<b id="curIndex">-</b> / <span id="totalCount">-</span></div>
+      <div>peak 时间：<b id="curPts">-</b> s</div>
+      <div>peak 电平：<b id="curLevel">-</b> dBFS</div>
+      <div>时间差(音频-peak)：<b id="delta">-</b> s</div>
+    </div>
+    <canvas id="wave" width="1200" height="260"></canvas>
+    <div class="hint">按 ptsTime 摆放（跳变采样，约 1% 时间覆盖）。滚轮缩放、拖动平移、双击重置；单击跳转。</div>
+  </section>
+
+  <section class="panel">
+    <h2 class="sub">② 方案 B：PCM 聚合波形（内联 KWAV 二进制）
+      <span class="legend"><span><span class="swatch" style="background:#34d399"></span>L peak</span><span><span class="swatch" style="background:#7dd3fc"></span>L rms</span><span><span class="swatch" style="background:#fb923c"></span>R peak</span><span><span class="swatch" style="background:#f472b6"></span>R rms</span></span>
+      <label style="margin-left:12px;font-size:12px;color:#94a3b8"><input type="checkbox" id="overlay"> 叠加 L/R 同一轨</label>
+      <label style="margin-left:12px;font-size:12px;color:#94a3b8"><input type="checkbox" id="bipolar"> 真实波形(正负半周)</label>
+    </h2>
+    <div class="waveinfo" id="waveInfo"></div>
+    <div class="playhead-info">
+      <div>当前桶：<b id="curWBucket">-</b></div>
+      <div>桶 peak：<b id="curWPeak">-</b> dBFS</div>
+      <div>桶 rms：<b id="curWRms">-</b> dBFS</div>
+      <div>视口内桶数：<b id="curWVisible">-</b></div>
+      <div>L−R：<b id="curWDiff">-</b> dB</div>
+    </div>
+    <canvas id="waveB" width="1200" height="260"></canvas>
+    <canvas id="waveDiff" width="1200" height="64"></canvas>
+    <div class="hint">时间轴与 ① 完全一致，逐样本聚合（100% 覆盖）。默认画上下对称的峰值包络；勾选「真实波形(正负半周)」后按正/负峰值分别向上、向下绘制。下方差异带：绿=左声道更响、橙=右声道更响（±30dB 封顶）。</div>
+  </section>
+
+  <section class="panel">
+    <h2 class="sub">③ 旧 peakLevels 明细</h2>
+    <div class="table-wrap">
+      <table id="peakTable">
+        <thead>
+          <tr><th>#</th><th>ptsTime (s)</th><th>peakLevel (dBFS)</th><th>线性幅度</th><th>相对最大值</th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+<script>
+const DATA = __DATA_JSON__;
+const peaks = DATA.peaks || [];
+const audio = document.getElementById('audio');
+const canvas = document.getElementById('wave');
+const ctx = canvas.getContext('2d');
+const canvasB = document.getElementById('waveB');
+const ctxB = canvasB.getContext('2d');
+const canvasD = document.getElementById('waveDiff');
+const ctxD = canvasD.getContext('2d');
+const mini = document.getElementById('mini');
+const ctxM = mini.getContext('2d');
+const tbody = document.querySelector('#peakTable tbody');
+const tableWrap = document.querySelector('.table-wrap');
+const H = 260, HMINI = 46, HD = 64;
+const BG = '#0f172a', GRID = '#1e293b', CENTER = '#334155';
+const LOW = [34, 211, 238], HIGH = [251, 191, 36];
+let duration = DATA.durationSec || 0;
+let maxAmp = 1e-9;
+for (let i = 0; i < peaks.length; i++) {
+  const a = Math.pow(10, peaks[i].peakLevel / 20);
+  if (a > maxAmp) maxAmp = a;
+}
+const rows = [];
+let currentIndex = -1;
+let lastRow = null;
+let wave = null;
+
+// ── 视图窗口（归一化 0..1）──
+let viewA = 0, viewB = 1;
+const MIN_SPAN = 0.0015;
+let followPlayhead = true;
+let overlayMode = false;
+let bipolarMode = false;
+let dragging = null;
+let miniDragging = false;
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function parseWaveform(bytes) {
+  if (bytes.length < 40) throw new Error('waveform too small');
+  const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+  if (magic !== 'KWAV') throw new Error('bad magic: ' + magic);
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const flags = dv.getUint8(5);
+  const channels = dv.getUint8(7) || 1;
+  const durationSec = dv.getFloat64(8, true);
+  const sampleRate = dv.getUint32(16, true);
+  const bucketSizeSamples = dv.getUint32(20, true);
+  const buckets = dv.getUint32(24, true);
+  const dbFloor = dv.getFloat32(28, true);
+  const dbCeil = dv.getFloat32(32, true);
+  const span = dbCeil - dbFloor;
+  const dequant = (q) => dbFloor + (q / 255) * span;
+  let off = 40;
+  const readBlocks = () => {
+    const out = [];
+    for (let c = 0; c < channels; c++) {
+      const arr = new Float32Array(buckets);
+      for (let i = 0; i < buckets; i++) arr[i] = dequant(bytes[off + i]);
+      off += buckets;
+      out.push(arr);
+    }
+    return out;
+  };
+  const p = (flags & 1) ? readBlocks() : [];
+  const r = (flags & 2) ? readBlocks() : [];
+  const pos = (flags & 4) ? readBlocks() : [];
+  const neg = (flags & 4) ? readBlocks() : [];
+  return { durationSec: durationSec, sampleRate: sampleRate, channels: channels, bucketSizeSamples: bucketSizeSamples, bucketDurationSec: sampleRate > 0 ? bucketSizeSamples / sampleRate : 0, buckets: buckets, dbFloor: dbFloor, dbCeil: dbCeil, peaks: p, rms: r, pos: pos, neg: neg };
+}
+
+// 时间 <-> 桶：用整数样本数计算，避免浮点边界错位
+function waveBucketAt(t) { return Math.floor(t * wave.sampleRate / wave.bucketSizeSamples); }
+function waveBucketTime(i) { return i * wave.bucketSizeSamples / wave.sampleRate; }
+
+if (DATA.waveform && DATA.waveform.b64) {
+  try { wave = parseWaveform(b64ToBytes(DATA.waveform.b64)); } catch (e) { console.error('parse waveform failed', e); }
+}
+if (wave && wave.durationSec > duration) duration = wave.durationSec;
+
+function mix(a, b, t) {
+  return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' +
+                  Math.round(a[1] + (b[1] - a[1]) * t) + ',' +
+                  Math.round(a[2] + (b[2] - a[2]) * t) + ')';
+}
+function cssW(cv) { return cv.clientWidth || 1200; }
+function viewStart() { return viewA * duration; }
+function viewEnd() { return viewB * duration; }
+function viewSpan() { return Math.max(1e-6, viewEnd() - viewStart()); }
+function xOfTime(t, W) { return ((t - viewStart()) / viewSpan()) * W; }
+
+function clampView(a, b) {
+  let span = b - a;
+  if (span < MIN_SPAN) span = MIN_SPAN;
+  if (span > 1) span = 1;
+  if (a < 0) a = 0;
+  if (a + span > 1) a = 1 - span;
+  if (a < 0) a = 0;
+  viewA = a;
+  viewB = a + span;
+}
+
+function applyZoom(cv, clientX, factor) {
+  const rect = cv.getBoundingClientRect();
+  const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const cursor = viewA + rel * (viewB - viewA);
+  let span = (viewB - viewA) * factor;
+  if (span < MIN_SPAN) span = MIN_SPAN;
+  if (span > 1) span = 1;
+  let a = cursor - rel * span;
+  if (a < 0) a = 0;
+  if (a + span > 1) a = 1 - span;
+  viewA = a; viewB = a + span;
+}
+
+function panBy(deltaFrac) {
+  clampView(viewA + deltaFrac, viewB + deltaFrac);
+}
+
+function drawAxes(g, W) {
+  const s = viewStart(), e = viewEnd();
+  g.lineWidth = 1;
+  g.strokeStyle = GRID;
+  const margin = 26;
+  const fracs = [0, 0.25, 0.5, 0.75, 1];
+  for (let k = 0; k < fracs.length; k++) {
+    const y = margin + (H - 2 * margin) * fracs[k];
+    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke();
+  }
+  g.fillStyle = '#64748b';
+  g.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+  g.textBaseline = 'alphabetic';
+  for (let k = 0; k < fracs.length; k++) {
+    const x = fracs[k] * W;
+    const label = (s + fracs[k] * (e - s)).toFixed(2) + 's';
+    const wpx = g.measureText(label).width;
+    let tx = x + 4;
+    if (tx + wpx > W) tx = x - wpx - 4;
+    g.fillText(label, tx, H - 6);
+  }
+}
+
+function drawLegacy() {
+  const W = cssW(canvas);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  const margin = 26, cy = H / 2, half = (H - margin * 2) / 2;
+  drawAxes(ctx, W);
+
+  const s = viewStart(), e = viewEnd();
+  const barW = 2;
+  for (let i = 0; i < peaks.length; i++) {
+    const p = peaks[i];
+    if (p.ptsTime < s || p.ptsTime > e) continue;
+    const x = xOfTime(p.ptsTime, W);
+    const norm = Math.min(1, Math.pow(10, p.peakLevel / 20) / maxAmp);
+    const h = norm * half;
+    ctx.strokeStyle = mix(LOW, HIGH, Math.pow(norm, 0.6));
+    ctx.lineWidth = barW;
+    ctx.beginPath(); ctx.moveTo(x, cy - h); ctx.lineTo(x, cy + h); ctx.stroke();
+  }
+
+  ctx.strokeStyle = CENTER; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+
+  if (currentIndex >= 0 && currentIndex < peaks.length) {
+    const x = xOfTime(peaks[currentIndex].ptsTime, W);
+    if (x >= -2 && x <= W + 2) {
+      ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, margin - 8); ctx.lineTo(x, H - margin + 8); ctx.stroke();
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath(); ctx.arc(x, cy, 3, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  const t = audio.currentTime || 0;
+  const px = xOfTime(t, W);
+  ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
+}
+
+function drawWave() {
+  const W = cssW(canvasB);
+  ctxB.clearRect(0, 0, W, H);
+  ctxB.fillStyle = BG; ctxB.fillRect(0, 0, W, H);
+  const margin = 26;
+  drawAxes(ctxB, W);
+
+  let visible = 0;
+  if (wave) {
+    const spanDb = (wave.dbCeil - wave.dbFloor) || 1;
+    const norm = (db) => Math.max(0, Math.min(1, (db - wave.dbFloor) / spanDb));
+    const s = viewStart(), e = viewEnd();
+    let b0 = Math.floor(s * wave.sampleRate / wave.bucketSizeSamples);
+    let b1 = Math.ceil(e * wave.sampleRate / wave.bucketSizeSamples);
+    if (b0 < 0) b0 = 0;
+    if (b1 > wave.buckets) b1 = wave.buckets;
+    visible = Math.max(0, b1 - b0);
+    const bucketPx = visible > 0 ? W / visible : W;
+    const barW = Math.max(1, Math.min(bucketPx, 64));
+    const xOf = (i) => {
+      const t = waveBucketTime(i);
+      return ((t - s) / Math.max(1e-6, e - s)) * W;
+    };
+    const chCount = wave.channels;
+    const overlay = overlayMode && chCount === 2;
+    const lanes = overlay ? [[0, 1]] : [[0], [1]].slice(0, chCount);
+    const laneH = H / lanes.length;
+    const laneMargin = Math.min(26, laneH * 0.18);
+    const peakColor = ['rgb(52,211,153)', 'rgb(251,146,60)'];
+    const rmsColor = ['rgb(125,211,252)', 'rgb(244,114,182)'];
+    for (let li = 0; li < lanes.length; li++) {
+      const group = lanes[li];
+      const laneTop = li * laneH;
+      const cy = laneTop + laneH / 2;
+      const half = Math.max(1, (laneH - laneMargin * 2) / 2);
+      ctxB.strokeStyle = CENTER; ctxB.lineWidth = 1;
+      ctxB.beginPath(); ctxB.moveTo(0, cy); ctxB.lineTo(W, cy); ctxB.stroke();
+
+      for (let gi = 0; gi < group.length; gi++) {
+        const c = group[gi];
+        ctxB.strokeStyle = rmsColor[c]; ctxB.lineWidth = Math.max(1, barW * (overlay ? 0.8 : 1)); ctxB.beginPath();
+        for (let i = b0; i < b1; i++) {
+          const x = xOf(i); const h = norm(wave.rms[c][i]) * half;
+          ctxB.moveTo(x, cy - h); ctxB.lineTo(x, cy + h);
+        }
+        ctxB.stroke();
+      }
+      const canBipolar = bipolarMode && wave.pos && wave.pos.length === chCount;
+      for (let gi = 0; gi < group.length; gi++) {
+        const c = group[gi];
+        ctxB.strokeStyle = peakColor[c]; ctxB.lineWidth = barW; ctxB.beginPath();
+        if (canBipolar) {
+          for (let i = b0; i < b1; i++) {
+            const x = xOf(i);
+            const up = norm(wave.pos[c][i]) * half;
+            const dn = norm(wave.neg[c][i]) * half;
+            ctxB.moveTo(x, cy - up); ctxB.lineTo(x, cy + dn);
+          }
+        } else {
+          for (let i = b0; i < b1; i++) {
+            const x = xOf(i); const h = norm(wave.peaks[c][i]) * half;
+            ctxB.moveTo(x, cy - h); ctxB.lineTo(x, cy + h);
+          }
+        }
+        ctxB.stroke();
+      }
+
+      ctxB.fillStyle = '#94a3b8';
+      ctxB.font = '11px ui-monospace, monospace';
+      ctxB.textBaseline = 'alphabetic';
+      ctxB.fillText(overlay ? 'L/R' : (chCount === 2 ? (group[0] === 0 ? 'L' : 'R') : 'M'), 6, laneTop + 14);
+    }
+  }
+
+  if (wave) {
+    const t = audio.currentTime || 0;
+    const b = Math.max(0, Math.min(wave.buckets - 1, waveBucketAt(t)));
+    const x = ((waveBucketTime(b) - viewStart()) / viewSpan()) * W;
+    if (x >= -2 && x <= W + 2) {
+      ctxB.strokeStyle = '#f8fafc'; ctxB.lineWidth = 1;
+      ctxB.beginPath(); ctxB.moveTo(x, 4); ctxB.lineTo(x, H - 4); ctxB.stroke();
+    }
+  }
+
+  const t2 = audio.currentTime || 0;
+  const px = xOfTime(t2, W);
+  ctxB.strokeStyle = '#ef4444'; ctxB.lineWidth = 2;
+  ctxB.beginPath(); ctxB.moveTo(px, 0); ctxB.lineTo(px, H); ctxB.stroke();
+
+  document.getElementById('curWVisible').textContent = String(visible);
+}
+
+function drawDiff() {
+  const W = cssW(canvasD);
+  ctxD.clearRect(0, 0, W, HD);
+  ctxD.fillStyle = BG; ctxD.fillRect(0, 0, W, HD);
+  const cy = HD / 2;
+  ctxD.strokeStyle = CENTER; ctxD.lineWidth = 1;
+  ctxD.beginPath(); ctxD.moveTo(0, cy); ctxD.lineTo(W, cy); ctxD.stroke();
+  ctxD.fillStyle = '#94a3b8';
+  ctxD.font = '10px ui-monospace, monospace';
+  ctxD.textBaseline = 'alphabetic';
+  ctxD.fillText('L louder', 4, 12);
+  ctxD.fillText('R louder', 4, HD - 4);
+
+  if (wave && wave.channels === 2) {
+    const s = viewStart(), e = viewEnd();
+    let b0 = Math.floor(s * wave.sampleRate / wave.bucketSizeSamples);
+    let b1 = Math.ceil(e * wave.sampleRate / wave.bucketSizeSamples);
+    if (b0 < 0) b0 = 0;
+    if (b1 > wave.buckets) b1 = wave.buckets;
+    const visible = Math.max(0, b1 - b0);
+    const barW = Math.max(1, Math.min(W / Math.max(1, visible), 64));
+    const maxDiff = 30;
+    const half = HD / 2 - 4;
+    const xOf = (i) => ((waveBucketTime(i) - s) / Math.max(1e-6, e - s)) * W;
+    ctxD.lineWidth = barW;
+    ctxD.strokeStyle = 'rgb(52,211,153)'; ctxD.beginPath();
+    for (let i = b0; i < b1; i++) {
+      const d = wave.peaks[0][i] - wave.peaks[1][i];
+      if (d < 0.5) continue;
+      const h = Math.min(d, maxDiff) / maxDiff * half;
+      const x = xOf(i);
+      ctxD.moveTo(x, cy); ctxD.lineTo(x, cy - h);
+    }
+    ctxD.stroke();
+    ctxD.strokeStyle = 'rgb(251,146,60)'; ctxD.beginPath();
+    for (let i = b0; i < b1; i++) {
+      const d = wave.peaks[0][i] - wave.peaks[1][i];
+      if (d > -0.5) continue;
+      const h = Math.min(-d, maxDiff) / maxDiff * half;
+      const x = xOf(i);
+      ctxD.moveTo(x, cy); ctxD.lineTo(x, cy + h);
+    }
+    ctxD.stroke();
+  }
+
+  const t = audio.currentTime || 0;
+  const px = xOfTime(t, W);
+  ctxD.strokeStyle = '#ef4444'; ctxD.lineWidth = 2;
+  ctxD.beginPath(); ctxD.moveTo(px, 0); ctxD.lineTo(px, HD); ctxD.stroke();
+}
+
+function drawMini() {
+  const W = cssW(mini);
+  ctxM.clearRect(0, 0, W, HMINI);
+  ctxM.fillStyle = BG; ctxM.fillRect(0, 0, W, HMINI);
+  const cy = HMINI / 2, half = HMINI / 2 - 4;
+  if (wave) {
+    const spanDb = (wave.dbCeil - wave.dbFloor) || 1;
+    const cols = new Float32Array(W);
+    for (let i = 0; i < wave.buckets; i++) {
+      const x = Math.min(W - 1, Math.floor(i / wave.buckets * W));
+      let v = 0;
+      for (let c = 0; c < wave.channels; c++) {
+        const cv = (wave.peaks[c][i] - wave.dbFloor) / spanDb;
+        if (cv > v) v = cv;
+      }
+      const nv = v < 0 ? 0 : v > 1 ? 1 : v;
+      if (nv > cols[x]) cols[x] = nv;
+    }
+    ctxM.strokeStyle = '#34d399'; ctxM.lineWidth = 1; ctxM.beginPath();
+    for (let x = 0; x < W; x++) {
+      const h = cols[x] * half;
+      ctxM.moveTo(x + 0.5, cy - h); ctxM.lineTo(x + 0.5, cy + h);
+    }
+    ctxM.stroke();
+  }
+  const x0 = viewA * W, x1 = viewB * W;
+  ctxM.fillStyle = 'rgba(56,189,248,0.18)'; ctxM.fillRect(x0, 0, Math.max(1, x1 - x0), HMINI);
+  ctxM.strokeStyle = '#38bdf8'; ctxM.strokeRect(x0 + 0.5, 0.5, Math.max(1, x1 - x0 - 1), HMINI - 1);
+  const t = audio.currentTime || 0;
+  const px = duration > 0 ? (t / duration) * W : 0;
+  ctxM.strokeStyle = '#ef4444'; ctxM.lineWidth = 1.5;
+  ctxM.beginPath(); ctxM.moveTo(px, 0); ctxM.lineTo(px, HMINI); ctxM.stroke();
+}
+
+function setCurrent(idx, t) {
+  const changed = idx !== currentIndex;
+  currentIndex = idx;
+  const elIndex = document.getElementById('curIndex');
+  const elPts = document.getElementById('curPts');
+  const elLevel = document.getElementById('curLevel');
+  const elDelta = document.getElementById('delta');
+  if (idx >= 0 && idx < peaks.length) {
+    const p = peaks[idx];
+    elIndex.textContent = String(idx + 1);
+    elPts.textContent = p.ptsTime.toFixed(3);
+    elLevel.textContent = p.peakLevel.toFixed(2);
+    elDelta.textContent = (t - p.ptsTime).toFixed(3);
+    if (changed) {
+      if (lastRow) lastRow.classList.remove('active');
+      const row = rows[idx];
+      if (row) {
+        row.classList.add('active');
+        const wrapRect = tableWrap.getBoundingClientRect();
+        const rowRect = row.getBoundingClientRect();
+        if (rowRect.top < wrapRect.top || rowRect.bottom > wrapRect.bottom) {
+          tableWrap.scrollTop += (rowRect.top - wrapRect.top) - (tableWrap.clientHeight - rowRect.height) / 2;
+        }
+      }
+      lastRow = row || null;
+    }
+  } else {
+    elIndex.textContent = '-'; elPts.textContent = '-'; elLevel.textContent = '-'; elDelta.textContent = '-';
+  }
+}
+
+function refreshRange() {
+  const s = viewStart(), e = viewEnd();
+  document.getElementById('viewRange').textContent =
+    '视图 ' + s.toFixed(2) + 's – ' + e.toFixed(2) + 's（跨度 ' + (e - s).toFixed(2) + 's，' +
+    ((viewB - viewA) * 100).toFixed(2) + '%）';
+}
+
+function followIfNeeded() {
+  if (!followPlayhead || audio.paused || duration <= 0) return;
+  const t = audio.currentTime;
+  const span = viewSpan();
+  const s = viewStart(), e = viewEnd();
+  if (t < s + span * 0.1 || t > e - span * 0.1) {
+    let a = (t - span * 0.33) / duration;
+    clampView(a, a + span / duration);
+  }
+}
+
+function update() {
+  followIfNeeded();
+  const t = audio.currentTime || 0;
+  document.getElementById('curTime').textContent = t.toFixed(3);
+
+  let idx = -1, best = Infinity;
+  for (let i = 0; i < peaks.length; i++) {
+    const d = Math.abs(peaks[i].ptsTime - t);
+    if (d < best) { best = d; idx = i; }
+  }
+  setCurrent(idx, t);
+
+  if (wave) {
+    const b = Math.max(0, Math.min(wave.buckets - 1, waveBucketAt(t)));
+    document.getElementById('curWBucket').textContent = String(b + 1) + ' / ' + wave.buckets;
+    if (wave.channels === 1) {
+      document.getElementById('curWPeak').textContent = wave.peaks[0][b].toFixed(2);
+      document.getElementById('curWRms').textContent = wave.rms[0][b].toFixed(2);
+      document.getElementById('curWDiff').textContent = '-';
+    } else {
+      document.getElementById('curWPeak').textContent = 'L ' + wave.peaks[0][b].toFixed(2) + ' / R ' + wave.peaks[1][b].toFixed(2);
+      document.getElementById('curWRms').textContent = 'L ' + wave.rms[0][b].toFixed(2) + ' / R ' + wave.rms[1][b].toFixed(2);
+      const d = wave.peaks[0][b] - wave.peaks[1][b];
+      document.getElementById('curWDiff').textContent = (d >= 0 ? 'L+' : 'R+') + Math.abs(d).toFixed(1);
+    }
+  }
+
+  refreshRange();
+  drawLegacy();
+  drawWave();
+  drawDiff();
+  drawMini();
+  requestAnimationFrame(update);
+}
+
+function buildTable() {
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < peaks.length; i++) {
+    const p = peaks[i];
+    const amp = Math.pow(10, p.peakLevel / 20);
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td>' + (i + 1) + '</td><td>' + p.ptsTime.toFixed(3) + '</td><td>' +
+                   p.peakLevel.toFixed(2) + '</td><td>' + amp.toFixed(5) + '</td><td>' +
+                   (100 * Math.min(1, amp / maxAmp)).toFixed(1) + '%</td>';
+    (function (time) {
+      tr.addEventListener('click', function () { audio.currentTime = time; });
+    })(p.ptsTime);
+    rows.push(tr);
+    frag.appendChild(tr);
+  }
+  tbody.appendChild(frag);
+  document.getElementById('totalCount').textContent = String(peaks.length);
+}
+
+function fmtKb(bytes) {
+  if (!isFinite(bytes)) return '-';
+  if (bytes < 1024) return bytes + ' B';
+  return (bytes / 1024).toFixed(2) + ' KB';
+}
+
+function buildMeta() {
+  const lines = [];
+  lines.push('数据源 JSON：<b>' + (DATA.jsonPath || '-') + '</b>');
+  lines.push('音频文件：<b>' + (DATA.source || '-') + '</b>');
+  lines.push('frameInterval：<b>' + DATA.frameInterval + '</b>　旧采样点：<b>' + peaks.length +
+             '</b>　数据时长：<b>' + (DATA.durationSec || 0).toFixed(1) + ' s</b>');
+  document.getElementById('meta').innerHTML = lines.join('<br>');
+
+  const wi = document.getElementById('waveInfo');
+  if (DATA.waveform) {
+    const w = DATA.waveform;
+    const legacy = DATA.legacyMinifiedBytes || DATA.legacyJsonBytes || 0;
+    const ratio = w.bytes > 0 ? (legacy / w.bytes) : 0;
+    wi.innerHTML =
+      '格式 <b>' + w.encoding + '</b>　声道 <b>' + w.channels + '</b>　桶数 <b>' + w.buckets + '</b>（旧 ' + peaks.length + ' 点）　' +
+      '每桶 <b>' + w.bucketDurationSec.toFixed(3) + 's</b>　分析采样率 <b>' + w.sampleRate + ' Hz</b>　' +
+      '时长 <b>' + w.durationSec.toFixed(1) + 's</b><br>' +
+      '旧 peakLevels JSON（压缩）<b>' + fmtKb(legacy) + '</b>　→　方案B KWAV 二进制 <b class="good">' +
+      fmtKb(w.bytes) + '</b>（base64 内联 ' + fmtKb(w.b64.length) + '）　体积比 <b>' + ratio.toFixed(1) + 'x</b>';
+  } else {
+    wi.innerHTML = '<span style="color:#f59e0b">方案B 波形不可用' + (DATA.waveformError ? '：' + DATA.waveformError : '') + '</span>';
+  }
+}
+
+// ── 交互：滚轮缩放 / 拖拽平移 / 单击跳转 / 双击重置 ──
+function bindCanvas(cv) {
+  cv.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    applyZoom(cv, e.clientX, e.deltaY > 0 ? 1.25 : 0.8);
+  }, { passive: false });
+
+  cv.addEventListener('pointerdown', function (e) {
+    cv.setPointerCapture(e.pointerId);
+    dragging = { cv: cv, x: e.clientX, startA: viewA, startB: viewB, moved: false, rect: cv.getBoundingClientRect() };
+  });
+  cv.addEventListener('pointermove', function (e) {
+    if (!dragging || dragging.cv !== cv) return;
+    const dx = e.clientX - dragging.x;
+    if (Math.abs(dx) > 3) dragging.moved = true;
+    const span = dragging.startB - dragging.startA;
+    const d = -(dx / dragging.rect.width) * span;
+    clampView(dragging.startA + d, dragging.startB + d);
+  });
+  cv.addEventListener('pointerup', function (e) {
+    if (!dragging || dragging.cv !== cv) return;
+    const wasDrag = dragging.moved;
+    const rect = dragging.rect;
+    dragging = null;
+    if (!wasDrag && duration > 0) {
+      const rel = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      audio.currentTime = Math.max(0, Math.min(duration, (viewA + rel * (viewB - viewA)) * duration));
+    }
+  });
+  cv.addEventListener('dblclick', function () { viewA = 0; viewB = 1; });
+}
+bindCanvas(canvas);
+bindCanvas(canvasB);
+
+function miniSetView(clientX) {
+  const rect = mini.getBoundingClientRect();
+  const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+  const span = viewB - viewA;
+  let a = rel - span / 2;
+  clampView(a, a + span);
+}
+mini.addEventListener('pointerdown', function (e) {
+  mini.setPointerCapture(e.pointerId);
+  miniDragging = true;
+  miniSetView(e.clientX);
+});
+mini.addEventListener('pointermove', function (e) { if (miniDragging) miniSetView(e.clientX); });
+mini.addEventListener('pointerup', function () { miniDragging = false; });
+
+document.getElementById('zoomIn').addEventListener('click', function () {
+  applyZoom(canvasB, canvasB.getBoundingClientRect().left + canvasB.clientWidth / 2, 0.5);
+});
+document.getElementById('zoomOut').addEventListener('click', function () {
+  applyZoom(canvasB, canvasB.getBoundingClientRect().left + canvasB.clientWidth / 2, 2);
+});
+document.getElementById('zoomReset').addEventListener('click', function () { viewA = 0; viewB = 1; });
+document.getElementById('follow').addEventListener('change', function (e) { followPlayhead = e.target.checked; });
+document.getElementById('overlay').addEventListener('change', function (e) { overlayMode = e.target.checked; });
+document.getElementById('bipolar').addEventListener('change', function (e) { bipolarMode = e.target.checked; });
+
+document.getElementById('filePicker').addEventListener('change', function (e) {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  audio.src = URL.createObjectURL(f);
+  audio.load();
+});
+
+audio.addEventListener('loadedmetadata', function () {
+  if (isFinite(audio.duration) && audio.duration > 0) duration = audio.duration;
+  drawLegacy(); drawWave(); drawMini();
+});
+audio.addEventListener('error', function () {
+  document.getElementById('meta').insertAdjacentHTML('beforeend',
+    '<br><span style="color:#f87171">音频加载失败：请确认音频相对路径可访问，或用下方“手动选择文件”。</span>');
+});
+
+function resizeCanvas(cv, cssH) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth || 1200;
+  cv.width = Math.round(w * dpr);
+  cv.height = Math.round(cssH * dpr);
+  cv.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+function resize() {
+  resizeCanvas(canvas, H);
+  resizeCanvas(canvasB, H);
+  resizeCanvas(canvasD, HD);
+  resizeCanvas(mini, HMINI);
+  drawLegacy(); drawWave(); drawDiff(); drawMini();
+}
+window.addEventListener('resize', resize);
+
+buildMeta();
+buildTable();
+if (DATA.audioSrc) audio.src = DATA.audioSrc;
+resize();
+requestAnimationFrame(update);
+</script>
+</body>
+</html>
