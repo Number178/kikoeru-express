@@ -55,11 +55,12 @@
     "peaks:viewer": "node --require ./scripts/ts-runtime.js scripts/waveform/peaks-viewer.ts",
     "waveform:bench": "node --require ./scripts/ts-runtime.js scripts/waveform/waveform-bench.ts",
     "build": "tsc && npm run copy-assets",
-    "build:watch": "npm run copy-assets && tsc --watch",
+    "build:watch": "npm run copy-assets && tsc --watch --preserveWatchOutput",
     "copy-assets": "shx cp -r static dist/src && shx rm -rf dist/src/public && shx cp -r ../kikoeru-quasar/dist/pwa/ dist/src/public/",
     "lint": "eslint src --ext .js,.ts",
     "lint:fix": "eslint src --ext .js,.ts --fix",
     "type-check": "tsc --noEmit",
+    "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "test": "npm run lint && cross-env NODE_ENV=test mocha test/"
   },
   "author": "Watanuki-Kimihiro",

@@ -20,6 +20,14 @@
     "sourceMap": false,
     "moduleResolution": "node"
   },
+  // watch 模式在 macOS 上偶发丢文件事件，导致“过期诊断”滞留到重启；
+  // 同步目录监听 + 轮询回退可以显著减少这种假报错。
+  "watchOptions": {
+    "watchFile": "useFsEvents",
+    "watchDirectory": "useFsEvents",
+    "fallbackPolling": "dynamicPriority",
+    "synchronousWatchDirectory": true
+  },
   "include": [
     "*.ts",
     "src/**/*"

@@ -147,10 +147,10 @@ router.get('/works',
 
       if (order === 'random') {
         // 随机排序+分页 hack
-        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+        works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
       } else if (order === 'betterRandom') {
         // 随心听专用，不支持分页
-        works = await query().limit(1).orderBy(db.knex.raw('random()'));
+        works = await query().limit(1).orderByRaw('random()');
       } else {
         works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
@@ -232,7 +232,7 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
     let works = null;
 
     if (order === 'random') {
-      works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+      works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
     } else {
       works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
@@ -281,7 +281,7 @@ router.get('/:field(circle|tag|va)s/:id/works',
       let works = null;
 
       if (order === 'random') {
-        works = await query().offset(offset).limit(PAGE_SIZE).orderBy(db.knex.raw('id % ?', shuffleSeed));
+        works = await query().offset(offset).limit(PAGE_SIZE).orderByRaw('id % ?', [shuffleSeed]);
       } else {
         works = await query().offset(offset).limit(PAGE_SIZE).orderBy(order as string, sort as string)
         .orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
