@@ -7,7 +7,7 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk } from '../filesystem/utils';
+import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk, consumeWorkScanNeeded, syncWorkTracks } from '../filesystem/utils';
 import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
@@ -80,7 +80,7 @@ router.get('/tracks/:id',
   param('id').isInt(),
   async (req, res, next) => {
     if(!isValidRequest(req, res)) return;
-    const work_id = req.params.id;
+    const work_id = Number(req.params.id);
 
     try {
       const work = await db.knex('t_work')
@@ -91,10 +91,13 @@ router.get('/tracks/:id',
       const loc = resolveWork(work);
       if (loc) {
         try {
-          const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-          // 还有音频文件没扫到时长 → 立即排入后台扫描队列补扫（不阻塞本次响应，队列逐个作品处理）
+          // sync：请求作品信息时做一次轻量同步（只按 rel_path 增删），保证新增文件立刻出现在列表里
+          const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo), { sync: true });
+          // 有音频没扫到时长，或本次发现 t_track 有增删 → 排入后台扫描队列（不阻塞本次响应，队列逐个作品处理）
           // priority：用户正在打开这个作品，插队优先扫，避免排在批量扫描后面
-          if (tracksMissingDuration(tracks)) enqueueWorkScan(work_id, { priority: true, reason: 'tracks-query' });
+          if (tracksMissingDuration(tracks) || consumeWorkScanNeeded(work_id)) {
+            enqueueWorkScan(work_id, { priority: true, reason: 'tracks-query' });
+          }
           const tree = toTree(tracks, work.title, work.dir, loc.rootFolderName);
           naturalSortTree(tree);
           const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
@@ -340,6 +343,8 @@ router.post('/work/scan/:id',
       const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+      // 同步 t_track：用户手动扫描，包含非音频文件的新增/删除（全量 stat 更新属性）
+      await syncWorkTracks(work_id, loc);
       const workScanQueued = needsDurationScan.length > 0;
       // priority：用户手动重扫该作品，插队优先处理（时长等文件信息由队列统一补扫）
       if (workScanQueued) enqueueWorkScan(work_id, { priority: true, reason: 'manual-rescan' });
