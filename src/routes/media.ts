@@ -19,7 +19,7 @@ import * as trackStore from '../database/trackStore';
 import * as audioCache from '../filesystem/audioCache';
 import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
 import type { AudioWaveform } from '../filesystem/audioWaveform';
-import { encodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
+import { encodeAudioWaveform, decodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
@@ -884,17 +884,64 @@ function sendWaveform(res: express.Response, buffer: Buffer, waveform: AudioWave
   res.send(buffer);
 }
 
+/**
+ * 读取或计算基准分辨率波形：
+ *   L1 内存缓存 → L2 t_track 登记的 kwav 文件 → L3 重新计算并落盘 + 登记。
+ * 文件内容变化时 syncWorkTracks 会清空 t_track.waveform_path，从而让 L1/L2 失效并重算。
+ */
+async function loadOrComputeBaseWaveform(workId: number, seq: number, source: string): Promise<{ at: number; buffer: Buffer; waveform: AudioWaveform }> {
+  const cacheKey = workId + '/' + seq;
+  const wantFormat = 'KWAV/' + WAVEFORM_VERSION;
+  const row = await trackStore.getTrackRow(workId, seq);
+
+  if (row && row.waveform_path && row.waveform_format === wantFormat) {
+    const l1 = waveformCache.get(cacheKey);
+    if (l1 && Date.now() - l1.at < WAVEFORM_CACHE_TTL_MS) return l1;
+    const abs = path.join(config.audioCacheFolderDir, row.waveform_path);
+    try {
+      const buffer = fs.readFileSync(abs);
+      const waveform = decodeAudioWaveform(buffer);
+      const entry = { at: Date.now(), buffer, waveform };
+      waveformCache.set(cacheKey, entry);
+      evictWaveformCache();
+      return entry;
+    } catch (e) {
+      console.error('read persisted waveform failed: ', abs, e);
+    }
+  } else {
+    // 登记缺失/失效（文件变化或格式升级）：清掉 L1，重新计算
+    waveformCache.delete(cacheKey);
+  }
+
+  const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
+  const buffer = encodeAudioWaveform(waveform);
+  try {
+    const abs = audioCache.genWaveformPath(config.audioCacheFolderDir, workId, seq);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const tmp = abs + '.tmp';
+    fs.writeFileSync(tmp, buffer);
+    fs.renameSync(tmp, abs);
+    await trackStore.updateTrackWaveform(workId, seq, audioCache.relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
+  } catch (e) {
+    console.error('persist waveform failed: ', e);
+  }
+  const entry = { at: Date.now(), buffer, waveform };
+  waveformCache.set(cacheKey, entry);
+  evictWaveformCache();
+  return entry;
+}
+
 router.get('/calculate/waveform/:id/:hash',
   param('id').isInt(),
   param('hash').isInt(),
   async (req, res, next) => {
     if (!isValidRequest(req, res)) return;
-    const work_id = req.params.id;
-    const hash = req.params.hash;
+    const work_id = Number(req.params.id);
+    const seq = Number(req.params.hash);
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -904,32 +951,25 @@ router.get('/calculate/waveform/:id/:hash',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
-      const track = getTrackBySeq(tracks, hash);
-      const trackRelPath = resolveTrackPath(loc, track);
+      const trackRow = await trackStore.getTrackRow(work_id, seq);
+      if (!trackRow) {
+        res.status(404).send({ error: '找不到 track: ' + work_id + '/' + seq });
+        return;
+      }
 
-      const localPath = loc.provider.getLocalPath(trackRelPath);
-      const source = localPath || await loc.provider.resolveSource(trackRelPath);
-      const cacheBase = localPath || (loc.rootFolderName + ':' + trackRelPath);
+      // 本地库给绝对路径；远程库给签名直链（ffmpeg/ffprobe 原生支持 http 输入）
+      const localPath = loc.provider.getLocalPath(trackRow.rel_path);
+      const source = localPath || await loc.provider.resolveSource(trackRow.rel_path);
 
       const format = String(req.query.format || 'bin');
 
-      // 客户端可选分辨率：计算/缓存永远按基准 0.05s，更粗的请求在基准数据上合并
+      // 客户端可选分辨率：计算/存储永远按基准 0.05s，更粗的请求在基准数据上合并
       let resolution = Number(req.query.resolution !== undefined ? req.query.resolution : req.query.bucketDurationSec);
       if (!Number.isFinite(resolution) || resolution <= 0) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
       if (resolution < DEFAULT_WAVEFORM_BUCKET_SEC) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
       if (resolution > 60) resolution = 60;
 
-      // 缓存 key 只取决于源文件 + 格式版本（基准分辨率），与请求的分辨率无关
-      const cacheKey = cacheBase + '#v' + WAVEFORM_VERSION;
-
-      let base = waveformCache.get(cacheKey);
-      if (!base || Date.now() - base.at >= WAVEFORM_CACHE_TTL_MS) {
-        const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
-        base = { at: Date.now(), buffer: encodeAudioWaveform(waveform), waveform };
-        waveformCache.set(cacheKey, base);
-        evictWaveformCache();
-      }
+      const base = await loadOrComputeBaseWaveform(work_id, seq, source);
 
       if (resolution > base.waveform.bucketDurationSec) {
         const merged = mergeAudioWaveform(base.waveform, resolution);

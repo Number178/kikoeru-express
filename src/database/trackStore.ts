@@ -116,6 +116,18 @@ export async function updateTrackFileMeta(
   await db.knex('t_track').where('id', '=', id).update(patch);
 }
 
+/** 登记 waveform 文件（相对 audio_cache 的路径）与格式/分辨率 */
+export async function updateTrackWaveform(workId: number, seq: number, waveformPath: string, format: string, resolution: number): Promise<void> {
+  await db.knex('t_track')
+    .where({ work_id: workId, seq })
+    .update({
+      waveform_path: waveformPath,
+      waveform_format: format,
+      waveform_resolution: resolution,
+      waveform_updated_at: Date.now(),
+    });
+}
+
 /** 写入 LUFS（原 LUFSCache.loudnorm），并记录更新时间 */
 export async function updateTrackLufs(workId: number, seq: number, lufs: number): Promise<void> {
   await db.knex('t_track')
