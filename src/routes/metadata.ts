@@ -7,7 +7,7 @@ import * as db from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
-import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk, consumeWorkScanNeeded, syncWorkTracks } from '../filesystem/utils';
+import { scrapeWorkMemoLight, tracksMissingDuration, fixGBKShiftJISEncodingBug, getTrackList, toTree, parseWorkMemo, naturalSortTree, getMaxAudioFileFolderForExtensions, assignImportantPathFlag, getCoverPath, deleteCoverImageFromDisk, consumeWorkScanNeeded, syncWorkTracks, migrateDurationsFromMemo, rowsMissingDuration } from '../filesystem/utils';
 import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
@@ -93,14 +93,27 @@ router.get('/tracks/:id',
       const loc = resolveWork(work);
       if (loc) {
         try {
+          const oldMemo = parseWorkMemo(work.memo);
           // sync：请求作品信息时做一次轻量同步（只按 rel_path 增删），保证新增文件立刻出现在列表里
-          const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo), { sync: true });
-          // 有音频没扫到时长，或本次发现 t_track 有增删 → 排入后台扫描队列（不阻塞本次响应，队列逐个作品处理）
+          const tracks = await getTrackList(work_id, loc, oldMemo, { sync: true });
+          // D4：打开作品时先把历史 memo 里的时长惰性迁移进 t_track（文件未变才采用），
+          // 迁移后再读一次，t_track 是时长的唯一来源
+          const migrated = await migrateDurationsFromMemo(work_id, oldMemo);
+          // 迁移后 memo 不再保留时长字段（D4：memo 只留 isContainLyric 等作品级信息）
+          if (oldMemo.duration !== undefined || oldMemo.mtime !== undefined || oldMemo.durationFail !== undefined) {
+            const cleaned = { ...oldMemo };
+            delete cleaned.duration;
+            delete cleaned.mtime;
+            delete cleaned.durationFail;
+            await db.setWorkMemo(work_id, cleaned);
+          }
+          const finalTracks = migrated > 0 ? await getTrackList(work_id, loc, oldMemo) : tracks;
+          // 还有音频没扫到时长，或本次发现 t_track 有增删 → 排入后台扫描队列（不阻塞本次响应，队列逐个作品处理）
           // priority：用户正在打开这个作品，插队优先扫，避免排在批量扫描后面
-          if (tracksMissingDuration(tracks) || consumeWorkScanNeeded(work_id)) {
+          if (tracksMissingDuration(finalTracks) || consumeWorkScanNeeded(work_id)) {
             enqueueWorkScan(work_id, { priority: true, reason: 'tracks-query' });
           }
-          const tree = toTree(tracks, work.title, work.dir, loc.rootFolderName);
+          const tree = toTree(finalTracks, work.title, work.dir, loc.rootFolderName);
           naturalSortTree(tree);
           const pathArr = getMaxAudioFileFolderForExtensions(tree, config.importantWorkTreeOption);
           assignImportantPathFlag(tree, pathArr);
@@ -342,12 +355,16 @@ router.post('/work/scan/:id',
         res.status(500).send({error: "扫描作品文件失败，没有找到rootFolder: " + work.root_folder});
         return;
       }
-      const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
+      const oldMemo = parseWorkMemo(work.memo);
+      const { memo } = await scrapeWorkMemoLight(loc);
       await db.setWorkMemo(work_id, memo);
       await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
       // 同步 t_track：用户手动扫描，包含非音频文件的新增/删除（全量 stat 更新属性）
       await syncWorkTracks(work_id, loc);
-      const workScanQueued = needsDurationScan.length > 0;
+      // D4：顺手把历史 memo 的时长迁移进 t_track（文件未变才采用）
+      await migrateDurationsFromMemo(work_id, oldMemo);
+      const rows = await getTrackRows(work_id);
+      const workScanQueued = rowsMissingDuration(rows);
       // priority：用户手动重扫该作品，插队优先处理（时长等文件信息由队列统一补扫）
       if (workScanQueued) enqueueWorkScan(work_id, { priority: true, reason: 'manual-rescan' });
       res.send({ memo, workScanQueued });
@@ -400,10 +417,15 @@ router.post('/work/fix/gbk/:id',
         try {
           await fixGBKShiftJISEncodingBug(workdir);
 
-          const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
+          const oldMemo = parseWorkMemo(work.memo);
+          const { memo } = await scrapeWorkMemoLight(loc);
           await db.setWorkMemo(work_id, memo);
           await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
-          const workScanQueued = needsDurationScan.length > 0;
+          await syncWorkTracks(work_id, loc);
+          // 文件名已改变 → 旧 memo 的时长 key 多已失效，migrate 只会命中未变文件
+          await migrateDurationsFromMemo(work_id, oldMemo);
+          const rows = await getTrackRows(work_id);
+          const workScanQueued = rowsMissingDuration(rows);
           // 文件名已改变，交给后台扫描队列重扫（含时长）
           if (workScanQueued) enqueueWorkScan(work_id, { priority: true, reason: 'gbk-fix' });
           res.send({ memo, workScanQueued });
@@ -552,7 +574,7 @@ router.get('/work/:id/trackinfo',
 
     try {
       const work = await db.knex('t_work')
-        .select('id', 'title', 'root_folder', 'dir', 'memo', 'track_max_seq')
+        .select('id', 'title', 'root_folder', 'dir', 'track_max_seq')
         .where('id', '=', work_id)
         .first();
 
@@ -579,10 +601,6 @@ router.get('/work/:id/trackinfo',
         trackTableReady = false;
         console.error('读取 t_track 失败（可能尚未执行迁移）：', err);
       }
-
-      const memo = parseWorkMemo(work.memo);
-      const durationMemo = (memo.duration as Record<string, number>) || {};
-      const durationFailMemo = (memo.durationFail as Record<string, number>) || {};
 
       const cacheDir = workCacheDir(config.audioCacheFolderDir, work_id);
 
@@ -626,10 +644,6 @@ router.get('/work/:id/trackinfo',
           transcode: row.transcode,
           createdAt: (row as unknown as { created_at?: string }).created_at ?? null,
           updatedAt: (row as unknown as { updated_at?: string }).updated_at ?? null,
-          // 旧 memo 仍是时长的实际来源（D4 迁移尚未执行），并列展示便于对照
-          // memo 的 key 与 t_track.rel_path 同形（都相对作品目录）
-          memoDuration: durationMemo[relPath] !== undefined ? durationMemo[relPath] : null,
-          memoDurationFail: durationFailMemo[relPath] !== undefined ? durationFailMemo[relPath] : null,
           waveformFile,
         };
       });
@@ -638,7 +652,6 @@ router.get('/work/:id/trackinfo',
         total: tracks.length,
         audio: tracks.filter(t => t.fileType === 'audio').length,
         withDuration: tracks.filter(t => t.duration !== null && t.duration !== undefined).length,
-        withMemoDuration: tracks.filter(t => t.memoDuration !== null).length,
         withLufs: tracks.filter(t => t.lufs !== null && t.lufs !== undefined).length,
         withWaveform: tracks.filter(t => !!t.waveformPath).length,
         withTranscode: tracks.filter(t => t.transcode !== null && t.transcode !== undefined).length,

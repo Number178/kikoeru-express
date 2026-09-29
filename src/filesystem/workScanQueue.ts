@@ -1,10 +1,11 @@
 import { config } from '../config';
 import * as db from '../database/db';
+import * as trackStore from '../database/trackStore';
 import * as idConverter from './idConverter';
 import { resolveWork } from './backend/registry';
 import {
-  applyDurationPatch,
   asleep,
+  migrateDurationsFromMemo,
   parseWorkMemo,
   scanWorkDurations,
   scrapeWorkMemoLight,
@@ -15,10 +16,10 @@ import {
  * 作品文件扫描队列（主进程，唯一的一条扫描队列）。
  *
  * 一个作品 = 一个任务，任务内容固定是「把这个作品的文件信息扫一遍」：
- *   1. 递归枚举文件，得到每个音频文件的 mtime、是否包含本地字幕、哪些文件缺时长（scrapeWorkMemoLight）；
- *   2. 顺带更新作品的本地字幕状态；
- *   3. 对缺时长/文件已变更的音频文件跑 ffprobe 补齐时长（scanWorkDurations）；
- *   4. 把文件清单 + mtime + 时长一次性写回 t_work.memo（单写者，不会互相覆盖）。
+ *   1. 轻量扫描判断是否含本地字幕（scrapeWorkMemoLight），memo 收敛为 { isContainLyric }；
+ *   2. 同步 t_track（文件清单 / 属性增删）；
+ *   3. 把历史 memo 的时长惰性迁移进 t_track（migrateDurationsFromMemo）；
+ *   4. 对 t_track 里仍缺时长的音频跑 ffprobe 写回 t_track（scanWorkDurations）。
  *
  * 也就是说 **mtime/字幕/时长是同一次扫描的产物，不拆成两条队列**；队列一次只处理一个作品
  * （作品内并行 ffprobe 数量 = config.workScanConcurrency），避免一次性占用过多资源。
@@ -444,21 +445,30 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
     currentFile: null,
   };
 
-  // 1) 枚举文件：mtime、字幕、缺时长的文件，一次递归枚举全拿到
-  const { memo, needsDurationScan } = await scrapeWorkMemoLight(loc, parseWorkMemo(work.memo));
+  // 1) 轻量扫描：只判断作品内是否有本地字幕（D4 后 memo 不再存时长）
+  const oldMemo = parseWorkMemo(work.memo);
+  const { memo } = await scrapeWorkMemoLight(loc);
 
-  // 2) 字幕状态与文件清单一起更新
+  // 2) 字幕状态
   if (await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, workId)) {
     log('info', `[${rjcode}] 歌词状态发生改变：${memo.isContainLyric ? '有' : '无'}本地字幕`);
   }
 
-  // 3) 补齐音频时长（缺时长 / 文件已变更的文件）
-  current.filesTotal = needsDurationScan.length;
-  current.phase = needsDurationScan.length > 0 ? 'probing' : 'writing';
+  // 3) memo 收敛为 { isContainLyric }（旧 memo 的时长在下一步迁移）
+  await db.setWorkMemo(workId, memo);
 
-  const { patch, scanned, succeeded, failed } = await scanWorkDurations(
+  // 4) 同步 t_track：新增（seq = 高水位 +1）/ 删除 / 属性变更；已有 hash 稳定不变
+  await syncWorkTracks(workId, loc);
+
+  // 5) D4 迁移：把历史 memo 的时长惰性搬进 t_track（文件未变才采用）
+  await migrateDurationsFromMemo(workId, oldMemo);
+
+  // 6) 补齐 t_track 里仍缺时长的音频（新增 / 文件已变更 / 迁移未覆盖的）
+  current.phase = 'probing';
+  const rows = await trackStore.getTrackRows(workId);
+  const { scanned, succeeded, failed } = await scanWorkDurations(
     loc,
-    memo,
+    rows,
     config.workScanConcurrency,
     (progress) => {
       if (!current || current.id !== workId) return;
@@ -469,19 +479,7 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
       current.currentFile = progress.currentFile;
     },
   );
-
-  // 4) 写回 memo：以本次扫描的清单为基础，探测结果作为增量合并进去；
-  //    写前重读一次，避免覆盖此刻其它路径（例如详情页手动重扫）写入的字段
   current.phase = 'writing';
-  let merged = memo;
-  if (scanned > 0) {
-    const fresh = await db.knex('t_work').select('memo').where('id', '=', workId).first();
-    merged = applyDurationPatch(parseWorkMemo(fresh ? fresh.memo : work.memo), patch);
-  }
-  await db.setWorkMemo(workId, merged);
-
-  // 5) 同步 t_track：新增（seq = 高水位 +1）/ 删除 / 属性变更；已有 hash 稳定不变
-  await syncWorkTracks(workId, loc);
 
   const durationMs = Date.now() - startedAt;
   if (scanned > 0) {

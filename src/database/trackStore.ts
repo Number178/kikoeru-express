@@ -135,6 +135,18 @@ export async function updateTrackLufs(workId: number, seq: number, lufs: number)
     .update({ lufs, lufs_updated_at: Date.now() });
 }
 
+/**
+ * 写入/清除单条 track 的音频时长（D4：时长以 t_track 为准，不再写 t_work.memo）。
+ * probeMtime 记录「探测时的文件 mtime」（整数毫秒）：探测失败时 duration 为 null
+ * 但 probeMtime 有值，表示该 mtime 版本已尝试过，文件再次变化后才会重试。
+ */
+export async function updateTrackDuration(id: number, duration: number | null, probeMtime: number | null): Promise<void> {
+  await db.knex('t_track').where('id', '=', id).update({
+    duration,
+    duration_probe_mtime: probeMtime,
+  });
+}
+
 /** 删除 track 行（文件已从磁盘消失） */
 export async function deleteTrackRows(ids: number[]): Promise<void> {
   if (ids.length === 0) return;

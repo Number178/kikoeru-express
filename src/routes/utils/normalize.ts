@@ -56,12 +56,11 @@ export default function normalize(works: object[], options: { dateOnly?: boolean
       record.updated_at = strftime('%F', record.updated_at as unknown as Date);
     }
 
-    // memo中存储了音频时长信息
-    const parsedMemo = record.memo ? ensureIsJsonObject(record.memo) : {} as Record<string, unknown>;
-    const durationMap = (parsedMemo as Record<string, unknown>).duration || {};
-    const totalDuration = Object.values(durationMap as Record<string, number>).reduce((acc: number, x: number) => acc + x, 0);
+    // D4：总时长来自 staticMetadata.total_duration（t_track.duration 之和），
+    // 不再从 t_work.memo.duration 逐个相加；对外仍以 memo.totalDuration 暴露（兼容既有客户端）。
+    const totalDuration = Number((record as Record<string, unknown>).total_duration) || 0;
+    delete (record as Record<string, unknown>).total_duration;
     record.memo = {
-      duration: durationMap,
       totalDuration: totalDuration,
     };
     return record;

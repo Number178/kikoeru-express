@@ -5,6 +5,7 @@ import { AILyricTaskStatus } from '../common';
 import { idNumberToCode, codeToIdNumber, idSplitter, ID_TYPE_LIST, getMinCustomNumber, getMaxCustomNumber, isValidWorkId } from '../filesystem/idConverter';
 import { dlsite_tag_uncensored_lut } from '../scraper/dlsite_tag_uncensored_lut';
 import { dbSpecifiedFunctionName } from './knexfile';
+import { rebuildStaticMetadataView } from './views';
 import { nameToUUID } from '../scraper/utils';
 import { knexConnections } from './knexfile';
 import mysql from 'mysql2';
@@ -125,6 +126,19 @@ async function fixDatabase(){
     }
   } catch (error) {
     console.error('修复数据库失败', error);
+  }
+
+  // D4：确保 staticMetadata 视图带 total_duration（t_track.duration 汇总）。
+  // 老库没有新增 migration，靠这里每次启动幂等补齐；建库路径由 schema.ts 直接包含。
+  try {
+    await knex.select('total_duration').from('staticMetadata').limit(1);
+  } catch {
+    try {
+      await rebuildStaticMetadataView(knex);
+      console.log('已重建 staticMetadata 视图（补充 total_duration）');
+    } catch (err) {
+      console.error('重建 staticMetadata 视图失败', err);
+    }
   }
 }
 

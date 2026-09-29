@@ -1,12 +1,16 @@
 # 音频缓存（audio_cache）与 t_track 持久化改造方案
 
-> 状态：**已实现（v3）**
+> 状态：**已实现（v4）**
 > 分析基线：kikoeru-express v0.6.16
 > 关联：waveform 方案 B（KWAV v4）、旧 peakLevels、LUFS、transcode、DB 迁移
 > v2 变更：按审批结论落实 D1/D2/D4/D5/D6；t_track 去掉 title/subtitle/hash；D3 待确认。
 > v3 变更：t_track.rel_path 由「相对 rootFolder（含作品目录）」改为**相对作品目录**，
 > 作品目录已在 t_work.dir 中，不再在每行重复存一份；provider 访问文件时用
 > `path.posix.join(loc.workRelPath, rel_path)` 还原为「相对媒体库根」。
+> v4 变更：**D4 落地**。音频时长/探测状态以 t_track 为准，memo 收敛为 { isContainLyric }；
+> 打开作品 / 手动扫描时把历史 memo 的时长惰性迁移进 t_track（mtime 一致才采用），
+> 未被覆盖的音频由扫描队列 ffprobe 补齐；作品「总时长」改由 staticMetadata.total_duration
+> （t_track.duration 之和）汇总，不再从 memo.duration 逐个相加。
 
 ---
 
@@ -99,8 +103,8 @@
 | file_type | string | audio / image / text / unknown |
 | size | bigInteger | 文件大小（字节） |
 | mtime | bigInteger | 修改时间（ms） |
-| duration | float null | 音频时长（秒）；原 t_work.memo.duration |
-| duration_probe_mtime | bigInteger null | 最近一次时长探测时的 mtime；duration 为空且等于 mtime 表示已知失败，不再重试（原 memo.durationFail） |
+| duration | float null | 音频时长（秒）；唯一来源（旧值来自 t_work.memo.duration，已惰性迁移） |
+| duration_probe_mtime | bigInteger null | 最近一次时长探测时的 mtime（整数毫秒）；duration 为空且等于 mtime 表示该版本已探测失败，文件 mtime 变化后重试（原 memo.durationFail） |
 | sample_rate | integer null | 音频采样率 |
 | channels | integer null | 声道数 |
 | bit_rate | integer null | 码率 |
@@ -270,7 +274,8 @@
 ## 9. 兼容性与回滚
 
 - hash：seed 复用当前顺序，**存量 URL 不变**；新逻辑只保证「注入后稳定」。
-- **D4 已确认**：duration / mtime / durationFail 从 t_work.memo 迁入 t_track，memo 只保留 isContainLyric；
+- **D4 已实现**：duration / mtime / durationFail 从 t_work.memo 迁入 t_track，memo 只保留 isContainLyric；
+  打开作品（GET /tracks/:id）或手动扫描时惰性迁移历史 memo 时长，未被覆盖的音频由扫描队列 ffprobe 补齐；
   迁移阶段可短暂双写，Phase 1 稳定后停止写 memo 的这三个字段。
 - LUFSCache.json、旧 transcode 目录在对应 Phase 完成前**不删除**，可随时回滚到旧实现。
 - 远程库：t_track 同样适用；transcode / LUFS 对远程的策略沿用现有约定。
@@ -295,7 +300,7 @@
 | D1 | 已确认：audio_cache/<番号> |
 | D2 | 已确认：t_work.track_max_seq 高水位计数器 |
 | D3 | 已确认：parse hash 后按 (work_id, seq) 精确查找 |
-| D4 | 已确认：duration/mtime/durationFail 迁入 t_track，memo 只留 isContainLyric |
+| D4 | ✅ 已实现：duration/mtime/durationFail 迁入 t_track，memo 只留 isContainLyric；打开作品时惰性迁移，缺失时长由扫描队列补齐 |
 | D5 | 已确认：惰性重建（不批量导入旧 LUFSCache.json / 旧 transcode） |
 | D6 | 已确认：waveform 文件名为 <seq>.kwav |
 | 附加 | t_track 去掉 title/subtitle/hash；rel_path 相对作品目录（v3 修正，原 v2 为相对 rootFolder）；hash 由 work_id+seq 拼出、查询前先 parse |
