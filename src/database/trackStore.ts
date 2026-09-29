@@ -1,7 +1,7 @@
 /**
  * trackStore.ts —— t_track 表的数据访问层。
  *
- * 设计（见 docs/plans/audio_cache与t_track缓存改造方案.md）:
+ * 设计（见 .ai/plans/audio_cache与t_track缓存改造方案.md）:
  *   - track 身份 = (work_id, seq)；hash 字符串 "{workId}/{seq}" 只是外部兼容表示，不入库；
  *   - rel_path 是相对作品目录的 POSIX 路径（作品目录见 t_work.dir，不重复存）；
  *   - seq 由 t_work.track_max_seq 高水位计数器分配，删除不复用；
