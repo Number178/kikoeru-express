@@ -29,7 +29,7 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 
 ## 1. 完整交互流程（客户端实现步骤）
 
-> 第 0 步：先做能力探测 `GET /api/caniuse?apiName=waveform`；`supported == false` 时直接降级，不要调用后面的波形接口（见 §2.1）。
+> 第 0 步：先做能力探测 `GET /api/caniuse?apiName=waveform`；`supported == false` 时直接降级，不要调用后面的波形接口（接口说明见 `.ai/knownledge/服务器能力探测接口caniuse.md`）。
 
 1. `GET /api/tracks/:id` 拿到文件树，取某个 `type == "audio"` 节点的 `hash`，拆出 `seq`。
 2. `GET /api/media/calculate/waveform/{workId}/{seq}`
@@ -49,30 +49,7 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 
 ## 2. 接口详情
 
-### 2.1 `GET /api/caniuse`（能力探测，支持批量）
-
-判断服务器是否支持某功能，**不要只靠 version**。用这个接口显式查询：
-
-```
-GET /api/caniuse?apiName=waveform
-GET /api/caniuse?apiName=waveform&apiName=lufs     # 重复传参
-GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
-```
-
-| 参数 | 必填 | 说明 |
-| --- | --- | --- |
-| `apiName` | 是 | 一个或多个能力名，可重复传参或逗号分隔；大小写不敏感。目前支持：`waveform` |
-
-| 状态码 | body |
-| --- | --- |
-| 200 | `{"results":[{"apiName":"waveform","supported":true},{"apiName":"foo","supported":false}]}` |
-| 400 | 一个都没传 / 全为空 / 参数校验失败 |
-
-- 结果按**首次出现顺序**去重（大小写不敏感），回显原始写法。
-- 不认识的能力返回 `supported:false`（不是错误）。
-- 客户端应在使用波形功能前探测 `waveform`，`supported == true` 才调用波形接口；为 false 时降级（例如不显示波形）。
-
-### 2.2 `GET /api/tracks/:id`
+### 2.1 `GET /api/tracks/:id`
 
 获取作品文件树。`id` 为 workId。返回一个**数组**（根节点列表）。
 
@@ -92,7 +69,7 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 
 `folder` 节点只有 `{type, title, children}`。
 
-### 2.3 `GET /api/media/calculate/waveform/:id/:hash`
+### 2.2 `GET /api/media/calculate/waveform/:id/:hash`
 
 取波形数据。`:id` = workId，`:hash` = **纯整数 seq**。
 
@@ -127,7 +104,7 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 
 `notifyUrl` 是相对路径，客户端需拼接服务器 base（与其它 `/api/...` 一致）。
 
-### 2.4 `GET /api/media/calculate/waveform/stream_notify/:id/:hash`
+### 2.3 `GET /api/media/calculate/waveform/stream_notify/:id/:hash`
 
 SSE 进度通知。`:id` = workId，`:hash` = **纯整数 seq**。
 
@@ -169,7 +146,7 @@ data: {"state":"done","percent":100,"updatedAt":1790694741004}
   - 否则 → 立即 `{state:"idle", percent:0}` 并结束（**不会启动计算**）。
 - track 不存在 → `404` + `{"error":"..."}`（不是 SSE，直接是 JSON 错误）。
 
-### 2.5 相关作品接口（获取 workId / 展示）
+### 2.4 相关作品接口（获取 workId / 展示）
 
 | 接口 | 说明 |
 | --- | --- |
