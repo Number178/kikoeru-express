@@ -133,7 +133,7 @@ router.get('/tracks/:id',
 // GET list of work ids without any search
 router.get('/works', 
   query('page').optional({nullable: true}).isInt(),
-  query('order').optional({nullable: true}).isIn(["release", "rating", "dl_count", "price", "rate_average_2dp", "review_count", "id", "created_at", "random", "betterRandom"]),
+  query('order').optional({nullable: true}).isIn(["release", "rating", "dl_count", "price", "rate_average_2dp", "review_count", "id", "created_at", "random", "betterRandom", "total_duration"]),
   query('sort').optional({nullable: true}).isIn(['desc', 'asc']),
   query('nsfw').optional({nullable: true}).isInt().isIn([0/* 无年龄限制 */, 1 /* 全年龄 */, 2 /* 仅R18 */]),
   query('seed').optional({nullable: true}).isInt(),
