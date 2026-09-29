@@ -867,6 +867,26 @@ function sendWaveform(res: express.Response, buffer: Buffer): void {
  *   L1 内存缓存 → L2 t_track 登记的 kwav 文件 → L3 重新计算并落盘 + 登记。
  * 文件内容变化时 syncWorkTracks 会清空 t_track.waveform_path，从而让 L1/L2 失效并重算。
  */
+/** 进行中的波形计算任务（key = "workId/seq"）；同一 track 的并发首次请求共用一个计算 Promise */
+const waveformComputeTasks = new Map<string, Promise<{ buffer: Buffer; waveform: AudioWaveform }>>();
+
+/** 解码聚合 → 编码 → 原子落盘 → 登记 t_track；返回编码后的 buffer 与解码后的 waveform */
+async function computeAndPersistWaveform(workId: number, seq: number, source: string, wantFormat: string): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
+  const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
+  const buffer = encodeAudioWaveform(waveform);
+  try {
+    const abs = audioCache.genWaveformPath(config.audioCacheFolderDir, workId, seq);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    const tmp = abs + '.tmp';
+    fs.writeFileSync(tmp, buffer);
+    fs.renameSync(tmp, abs);
+    await trackStore.updateTrackWaveform(workId, seq, audioCache.relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
+  } catch (e) {
+    console.error('persist waveform failed: ', e);
+  }
+  return { buffer, waveform };
+}
+
 async function loadOrComputeBaseWaveform(workId: number, seq: number, source: string): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
   const wantFormat = 'KWAV/' + WAVEFORM_VERSION;
   const row = await trackStore.getTrackRow(workId, seq);
@@ -883,20 +903,21 @@ async function loadOrComputeBaseWaveform(workId: number, seq: number, source: st
     }
   }
 
-  // 未登记 / 读盘失败：重新计算并落盘登记
-  const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
-  const buffer = encodeAudioWaveform(waveform);
+  // 计算去重（思路同 loudnorm 的 lufsCalculateTaskStatus）：同一 track 的并发首次请求
+  // 共用同一个计算 Promise，避免各自解码一遍；队列串行时也不会把时间线性叠加。
+  const key = workId + '/' + seq;
+  const inflight = waveformComputeTasks.get(key);
+  if (inflight) return inflight;
+
+  // 注意：从这里到 set() 之间没有任何 await，保证并发请求能观察到刚登记的任务
+  const task = computeAndPersistWaveform(workId, seq, source, wantFormat);
+  waveformComputeTasks.set(key, task);
   try {
-    const abs = audioCache.genWaveformPath(config.audioCacheFolderDir, workId, seq);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    const tmp = abs + '.tmp';
-    fs.writeFileSync(tmp, buffer);
-    fs.renameSync(tmp, abs);
-    await trackStore.updateTrackWaveform(workId, seq, audioCache.relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
-  } catch (e) {
-    console.error('persist waveform failed: ', e);
+    return await task;
+  } finally {
+    // 无论成功失败都摘掉“进行中”标记，失败后下次请求可重试
+    waveformComputeTasks.delete(key);
   }
-  return { buffer, waveform };
 }
 
 router.get('/calculate/waveform/:id/:hash',
