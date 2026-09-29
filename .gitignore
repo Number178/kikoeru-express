@@ -140,6 +140,3 @@ dist_*/
 temp/
 pkg-dist/
 .DS_Store
-
-# Test screenshots
-docs/test-screenshots/
