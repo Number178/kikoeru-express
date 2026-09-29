@@ -12,6 +12,8 @@ import { enqueueWorkScan } from '../filesystem/workScanQueue';
 import { fetchCoverForWork } from '../filesystem/scannerModules';
 import { codeToIdNumber, idNumberToCode } from '../filesystem/idConverter';
 import { resolveWork, requireLocalRoot } from '../filesystem/backend/registry';
+import { getTrackRows } from '../database/trackStore';
+import { workCacheDir } from '../filesystem/audioCache';
 
 const PAGE_SIZE = config.pageSize || 12;
 
@@ -535,6 +537,138 @@ router.get('/work/:id/fileinfo',
     } catch (err) {
       console.error(err);
       res.status(500).send({ error: '获取文件信息失败：' + (err as Error).message });
+    }
+  }
+);
+
+// GET work internal data —— 供管理后台「作品数据检查」面板展示：媒体库/路径 + t_track 明细 + 缓存登记
+// 纯只读接口，不改动任何数据；t_track 与 t_work.memo 的时长并存展示，便于对照迁移进度。
+router.get('/work/:id/trackinfo',
+  param('id').isInt(),
+  async (req, res, _next) => {
+    if (!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+
+    try {
+      const work = await db.knex('t_work')
+        .select('id', 'title', 'root_folder', 'dir', 'memo', 'track_max_seq')
+        .where('id', '=', work_id)
+        .first();
+
+      if (!work) {
+        res.status(404).send({ error: `作品 id=${work_id} 不存在` });
+        return;
+      }
+
+      let loc = null;
+      try { loc = resolveWork(work); } catch { /* 媒体库已从配置中移除 */ }
+
+      const rootFolderConfig = config.rootFolders.find(rf => rf.name === work.root_folder);
+      const remoteConfig = rootFolderConfig && rootFolderConfig.type === 'openlist' ? rootFolderConfig : null;
+      const remoteBase = remoteConfig
+        ? `${remoteConfig.url.replace(/\/+$/, '')}${remoteConfig.basePath.startsWith('/') ? '' : '/'}${remoteConfig.basePath}`
+        : '';
+
+      // t_track 表可能尚未迁移（旧库）：不报错，返回空明细并提示
+      let rows: Awaited<ReturnType<typeof getTrackRows>> = [];
+      let trackTableReady = true;
+      try {
+        rows = await getTrackRows(work_id);
+      } catch (err) {
+        trackTableReady = false;
+        console.error('读取 t_track 失败（可能尚未执行迁移）：', err);
+      }
+
+      const memo = parseWorkMemo(work.memo);
+      const durationMemo = (memo.duration as Record<string, number>) || {};
+      const durationFailMemo = (memo.durationFail as Record<string, number>) || {};
+
+      const cacheDir = workCacheDir(config.audioCacheFolderDir, work_id);
+
+      const tracks = rows.map((row) => {
+        const memoKey = loc ? path.posix.relative(loc.workRelPath, row.rel_path) : row.rel_path;
+
+        // 顺带核对 waveform 登记与实际文件是否一致（只 stat，不读取内容）
+        let waveformFile: { path: string; exists: boolean; size: number; mtime: number } | null = null;
+        if (row.waveform_path) {
+          const abs = path.join(config.audioCacheFolderDir, row.waveform_path);
+          try {
+            const st = fs.statSync(abs);
+            waveformFile = { path: abs, exists: true, size: st.size, mtime: st.mtimeMs };
+          } catch {
+            waveformFile = { path: abs, exists: false, size: 0, mtime: 0 };
+          }
+        }
+
+        return {
+          id: Number(row.id),
+          seq: Number(row.seq),
+          relPath: row.rel_path,
+          memoKey,
+          ext: row.ext,
+          fileType: row.file_type,
+          size: Number(row.size),
+          mtime: Number(row.mtime),
+          duration: row.duration,
+          durationProbeMtime: row.duration_probe_mtime,
+          sampleRate: row.sample_rate,
+          channels: row.channels,
+          bitRate: row.bit_rate,
+          lufs: row.lufs,
+          lufsUpdatedAt: row.lufs_updated_at,
+          waveformPath: row.waveform_path,
+          waveformFormat: row.waveform_format,
+          waveformResolution: row.waveform_resolution,
+          waveformUpdatedAt: row.waveform_updated_at,
+          transcode: row.transcode,
+          createdAt: (row as unknown as { created_at?: string }).created_at ?? null,
+          updatedAt: (row as unknown as { updated_at?: string }).updated_at ?? null,
+          // 旧 memo 仍是时长的实际来源（D4 迁移尚未执行），并列展示便于对照
+          memoDuration: durationMemo[memoKey] !== undefined ? durationMemo[memoKey] : null,
+          memoDurationFail: durationFailMemo[memoKey] !== undefined ? durationFailMemo[memoKey] : null,
+          waveformFile,
+        };
+      });
+
+      const summary = {
+        total: tracks.length,
+        audio: tracks.filter(t => t.fileType === 'audio').length,
+        withDuration: tracks.filter(t => t.duration !== null && t.duration !== undefined).length,
+        withMemoDuration: tracks.filter(t => t.memoDuration !== null).length,
+        withLufs: tracks.filter(t => t.lufs !== null && t.lufs !== undefined).length,
+        withWaveform: tracks.filter(t => !!t.waveformPath).length,
+        withTranscode: tracks.filter(t => t.transcode !== null && t.transcode !== undefined).length,
+        totalSize: tracks.reduce((sum, t) => sum + (t.size || 0), 0),
+      };
+
+      res.send({
+        work: {
+          id: Number(work.id),
+          title: work.title,
+          dir: work.dir,
+          trackMaxSeq: work.track_max_seq,
+        },
+        mediaLibrary: {
+          name: loc ? loc.rootFolderName : work.root_folder,
+          type: loc ? loc.provider.kind : (remoteConfig ? 'openlist' : 'local'),
+          writable: loc ? loc.writable : false,
+          absolutePath: (loc ? loc.provider.getLocalPath('') : null) || remoteBase || '',
+          url: remoteConfig ? remoteConfig.url : undefined,
+          basePath: remoteConfig ? remoteConfig.basePath : undefined,
+        },
+        paths: {
+          dir: work.dir,
+          fullPath: loc ? loc.provider.getLocalPath(loc.workRelPath) : (remoteBase || null),
+          cacheDir,
+        },
+        trackTableReady,
+        summary,
+        tracks,
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '获取作品内部数据失败：' + (err as Error).message });
     }
   }
 );
