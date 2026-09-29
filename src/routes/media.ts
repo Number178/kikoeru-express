@@ -851,7 +851,7 @@ router.get('/calculate/loudnorm/:id/:hash',
 //     不做客户端指定的重采样/上混下混；客户端如何再处理是客户端的事；
 //   - 计算/存储永远是基准分辨率 DEFAULT_WAVEFORM_BUCKET_SEC=0.05s（将来持久化也按此存）；
 //     客户端可传 resolution（秒/桶，>=0.05s）请求更粗的数据，服务端在 0.05s 数据上合并返回，不重新解码；
-//   - KWAV 二进制头部如实携带源 sampleRate / channels / duration（codec 见 format=json 与响应头）；
+//   - KWAV 二进制头部如实携带源 sampleRate / channels / duration；
 //   - 远程库同样支持：会完整解码一次，结果按 track key 缓存，避免重复下载。
 // 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回） / format=bin|json
 // ─────────────────────────────────────────────────────────────
@@ -876,14 +876,9 @@ function sendWaveform(res: express.Response, buffer: Buffer, waveform: AudioWave
     res.send(waveform);
     return;
   }
+  // 元信息都在 KWAV 40 字节头里（magic/version/channels/durationSec/sampleRate/
+  // bucketSizeSamples/buckets/dbFloor/dbCeil），不再通过响应头重复传递。
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('X-Waveform-Format', 'KWAV/' + WAVEFORM_VERSION);
-  res.setHeader('X-Waveform-Buckets', String(waveform.buckets));
-  res.setHeader('X-Waveform-Sample-Rate', String(waveform.sampleRate));
-  res.setHeader('X-Waveform-Channels', String(waveform.channels));
-  if (waveform.codec) res.setHeader('X-Waveform-Codec', waveform.codec);
-  res.setHeader('X-Waveform-Duration', waveform.durationSec.toFixed(3));
-  res.setHeader('X-Waveform-Bucket-Duration', waveform.bucketDurationSec.toFixed(6));
   res.send(buffer);
 }
 

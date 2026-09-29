@@ -6,7 +6,7 @@
  *   - 声道数：用源文件真实声道数，不做客户端指定的上混/下混；
  *   - 时间分辨率：服务端统一常量 bucketDurationSec（默认 0.05s），桶数 = ceil(时长/该值)；
  *   - 客户端如需更粗，自行对相邻桶做聚合（这是客户端的事）。
- *   由 ffprobe 先读出源文件的 sampleRate / channels / duration / codec。
+ *   由 ffprobe 先读出源文件的 sampleRate / channels / duration。
  *
  * 每桶统计（s 已归一化到 [-1,1]，每声道独立）:
  *   peak = max|s|            -> dBFS   对称包络
@@ -37,8 +37,6 @@ export interface AudioWaveform {
   sampleRate: number;
   /** 源文件声道数（= 输出声道数，因为不做混音）。 */
   channels: number;
-  /** 源文件编码名，如 'aac' / 'pcm_s16le'。 */
-  codec?: string;
   /** 桶数量。 */
   buckets: number;
   /** 每桶时长（秒）= bucketSizeSamples / sampleRate。 */
@@ -55,7 +53,6 @@ export interface SourceProbe {
   sampleRate: number;
   channels: number;
   durationSec: number;
-  codec?: string;
 }
 
 export const DEFAULT_WAVEFORM_BUCKET_SEC = 0.05;
@@ -70,7 +67,7 @@ export function probeSource(inputPath: string): Promise<SourceProbe> {
       '-v', 'error',
       ...(userAgent ? ['-user_agent', userAgent] : []),
       '-select_streams', 'a:0',
-      '-show_entries', 'stream=sample_rate,channels,codec_name',
+      '-show_entries', 'stream=sample_rate,channels',
       '-show_entries', 'format=duration',
       '-of', 'json',
       inputPath,
@@ -95,7 +92,6 @@ export function probeSource(inputPath: string): Promise<SourceProbe> {
           sampleRate,
           channels,
           durationSec: Number.isFinite(durationSec) ? durationSec : 0,
-          codec: stream && stream.codec_name,
         });
       } catch (e) {
         reject(new Error('ffprobe 解析失败: ' + (e as Error).message + ' raw=' + out.slice(0, 200)));
@@ -172,7 +168,6 @@ export function mergeAudioWaveform(waveform: AudioWaveform, targetBucketSec: num
     durationSec: waveform.durationSec,
     sampleRate: waveform.sampleRate,
     channels: waveform.channels,
-    codec: waveform.codec,
     buckets: targetBuckets,
     bucketDurationSec: k * base,
     bucketSizeSamples: k * waveform.bucketSizeSamples,
@@ -196,7 +191,6 @@ export async function getAudioWaveform(inputPath: string, options: AudioWaveform
   let channels = overrideChannels || (probed as SourceProbe).channels;
   if (channels < 1) channels = 1;
   if (channels > MAX_CHANNELS) channels = MAX_CHANNELS;
-  const codec = probed ? probed.codec : undefined;
 
   const requestedBucketSec = options.bucketDurationSec && options.bucketDurationSec > 0
     ? options.bucketDurationSec
@@ -315,7 +309,6 @@ export async function getAudioWaveform(inputPath: string, options: AudioWaveform
         durationSec: totalFrames / sampleRate,
         sampleRate,
         channels,
-        codec,
         buckets: peaks[0].length,
         bucketDurationSec,
         bucketSizeSamples,
