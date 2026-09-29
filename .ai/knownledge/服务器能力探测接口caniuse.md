@@ -36,6 +36,7 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 | apiName | 含义 | 关联文档 |
 | --- | --- | --- |
 | `waveform` | 波形接口（`/api/media/calculate/waveform...`，KWAV v4 + SSE 进度通知） | `.ai/knownledge/waveform接口与KWAV二进制格式.md` |
+| `total_duration_order` | 作品列表/搜索支持按 `total_duration`（总时长）排序：`/api/works`、`/api/search` 的 `order=total_duration` | — |
 
 新增能力时，把名字加进 `src/routes/caniuse.ts` 的 `SUPPORTED_CAPABILITIES`，并确保对应接口确实可用。
 
