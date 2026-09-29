@@ -852,25 +852,10 @@ router.get('/calculate/loudnorm/:id/:hash',
 //   - 计算/存储永远是基准分辨率 DEFAULT_WAVEFORM_BUCKET_SEC=0.05s（将来持久化也按此存）；
 //     客户端可传 resolution（秒/桶，>=0.05s）请求更粗的数据，服务端在 0.05s 数据上合并返回，不重新解码；
 //   - KWAV 二进制头部如实携带源 sampleRate / channels / duration；
-//   - 远程库同样支持：会完整解码一次，结果按 track key 缓存，避免重复下载。
+//   - 远程库同样支持：会完整解码一次，结果落盘到 audio_cache/<番号>/waveform/<seq>.kwav，
+//     之后每次请求直接读该文件（无进程内内存缓存）。
 // 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回）
 // ─────────────────────────────────────────────────────────────
-const WAVEFORM_CACHE_TTL_MS = 30 * 60 * 1000;
-const WAVEFORM_CACHE_MAX = 200;
-const waveformCache = new Map<string, { at: number; buffer: Buffer; waveform: AudioWaveform }>();
-
-function evictWaveformCache(): void {
-  const now = Date.now();
-  for (const [key, entry] of waveformCache) {
-    if (now - entry.at > WAVEFORM_CACHE_TTL_MS) waveformCache.delete(key);
-  }
-  while (waveformCache.size > WAVEFORM_CACHE_MAX) {
-    const oldest = waveformCache.keys().next().value;
-    if (oldest === undefined) break;
-    waveformCache.delete(oldest);
-  }
-}
-
 /** 只返回 KWAV 紧凑二进制；解码所需元信息都在其 40 字节头里。 */
 function sendWaveform(res: express.Response, buffer: Buffer): void {
   res.setHeader('Content-Type', 'application/octet-stream');
@@ -882,30 +867,23 @@ function sendWaveform(res: express.Response, buffer: Buffer): void {
  *   L1 内存缓存 → L2 t_track 登记的 kwav 文件 → L3 重新计算并落盘 + 登记。
  * 文件内容变化时 syncWorkTracks 会清空 t_track.waveform_path，从而让 L1/L2 失效并重算。
  */
-async function loadOrComputeBaseWaveform(workId: number, seq: number, source: string): Promise<{ at: number; buffer: Buffer; waveform: AudioWaveform }> {
-  const cacheKey = workId + '/' + seq;
+async function loadOrComputeBaseWaveform(workId: number, seq: number, source: string): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
   const wantFormat = 'KWAV/' + WAVEFORM_VERSION;
   const row = await trackStore.getTrackRow(workId, seq);
 
+  // 读缓存：t_track 有所登记的 kwav 文件就直接读盘（每次都读，不做进程内内存缓存）
   if (row && row.waveform_path && row.waveform_format === wantFormat) {
-    const l1 = waveformCache.get(cacheKey);
-    if (l1 && Date.now() - l1.at < WAVEFORM_CACHE_TTL_MS) return l1;
     const abs = path.join(config.audioCacheFolderDir, row.waveform_path);
     try {
       const buffer = fs.readFileSync(abs);
       const waveform = decodeAudioWaveform(buffer);
-      const entry = { at: Date.now(), buffer, waveform };
-      waveformCache.set(cacheKey, entry);
-      evictWaveformCache();
-      return entry;
+      return { buffer, waveform };
     } catch (e) {
       console.error('read persisted waveform failed: ', abs, e);
     }
-  } else {
-    // 登记缺失/失效（文件变化或格式升级）：清掉 L1，重新计算
-    waveformCache.delete(cacheKey);
   }
 
+  // 未登记 / 读盘失败：重新计算并落盘登记
   const waveform = await heavyTaskQueue.add(() => getAudioWaveform(source));
   const buffer = encodeAudioWaveform(waveform);
   try {
@@ -918,10 +896,7 @@ async function loadOrComputeBaseWaveform(workId: number, seq: number, source: st
   } catch (e) {
     console.error('persist waveform failed: ', e);
   }
-  const entry = { at: Date.now(), buffer, waveform };
-  waveformCache.set(cacheKey, entry);
-  evictWaveformCache();
-  return entry;
+  return { buffer, waveform };
 }
 
 router.get('/calculate/waveform/:id/:hash',
