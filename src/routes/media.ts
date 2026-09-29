@@ -6,7 +6,7 @@ import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
 import jschardet from 'jschardet';
-import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, parseWorkMemo, formatSeconds, ensureDir, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
+import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, formatSeconds, ensureDir, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
 import { resolveWork, resolveTrackPath, requireLocalRoot, toRootFolderRelPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
@@ -61,13 +61,13 @@ router.get('/stream/:id/:index',
     if(!isValidRequest(req, res)) return;
 
     db.knex('t_work')
-      .select('root_folder', 'dir', 'memo')
+      .select('root_folder', 'dir')
       .where('id', '=', req.params.id)
       .first()
       .then((work) => {
         const loc = resolveWork(work);
         if (loc) {
-          getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
+          getTrackList(req.params.id, loc)
             .then(async (tracks) => {
               const track = getTrackBySeq(tracks, req.params.index);
               const relPath = resolveTrackPath(loc, track);
@@ -137,13 +137,13 @@ router.get('/download/:id/:index',
     if(!isValidRequest(req, res)) return;
 
     db.knex('t_work')
-      .select('root_folder', 'dir', 'memo')
+      .select('root_folder', 'dir')
       .where('id', '=', req.params.id)
       .first()
       .then((work) => {
         const loc = resolveWork(work);
         if (loc) {
-          getTrackList(req.params.id, loc, parseWorkMemo(work.memo))
+          getTrackList(req.params.id, loc)
             .then(async (tracks) => {
               const track = getTrackBySeq(tracks, req.params.index);
               const target = await loc.provider.resolveMedia(resolveTrackPath(loc, track), 'download');
@@ -191,7 +191,7 @@ router.get('/query-lrc/:id/:index',
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -201,7 +201,7 @@ router.get('/query-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
+      const tracks = await getTrackList(work_id, loc);
       const track = getTrackBySeq(tracks, track_index);
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');
@@ -287,7 +287,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -305,7 +305,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
         fileName = path.join(lyricFolder, `${hash}.lrc`);
         fileBuffer = fs.readFileSync(fileName);
       } else {
-        const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
+        const tracks = await getTrackList(work_id, loc);
         const track = getTrackBySeq(tracks, hash);
         // 本地文件歌词：本地库与远程库统一经 provider 读取（远程库没有本地路径）
         fileName = track.title;
@@ -356,7 +356,7 @@ router.post('/save-lrc/:id',
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -411,7 +411,7 @@ router.get('/check-lrc/:id/:index',
 
     try {
       const work = await db.knex('t_work')
-        .select('root_folder', 'dir', 'memo')
+        .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
 
@@ -421,7 +421,7 @@ router.get('/check-lrc/:id/:index',
         return;
       }
 
-      const tracks = await getTrackList(work_id, loc, parseWorkMemo(work.memo));
+      const tracks = await getTrackList(work_id, loc);
       const track = getTrackBySeq(tracks, track_index);
       // const fileLoc = loc.provider.getLocalPath(resolveTrackPath(loc, track));
       // const fileDir = path.join(rootFolder.path, work.dir, track.subtitle || '');

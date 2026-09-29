@@ -95,7 +95,7 @@ router.get('/tracks/:id',
         try {
           const oldMemo = parseWorkMemo(work.memo);
           // sync：请求作品信息时做一次轻量同步（只按 rel_path 增删），保证新增文件立刻出现在列表里
-          const tracks = await getTrackList(work_id, loc, oldMemo, { sync: true });
+          const tracks = await getTrackList(work_id, loc, { sync: true });
           // D4：打开作品时先把历史 memo 里的时长惰性迁移进 t_track（文件未变才采用），
           // 迁移后再读一次，t_track 是时长的唯一来源
           const migrated = await migrateDurationsFromMemo(work_id, oldMemo);
@@ -107,7 +107,7 @@ router.get('/tracks/:id',
             delete cleaned.durationFail;
             await db.setWorkMemo(work_id, cleaned);
           }
-          const finalTracks = migrated > 0 ? await getTrackList(work_id, loc, oldMemo) : tracks;
+          const finalTracks = migrated > 0 ? await getTrackList(work_id, loc) : tracks;
           // 还有音频没扫到时长，或本次发现 t_track 有增删 → 排入后台扫描队列（不阻塞本次响应，队列逐个作品处理）
           // priority：用户正在打开这个作品，插队优先扫，避免排在批量扫描后面
           if (tracksMissingDuration(finalTracks) || consumeWorkScanNeeded(work_id)) {

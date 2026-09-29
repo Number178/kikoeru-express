@@ -374,7 +374,6 @@ async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing
 const getTrackList = async function (
   id: number,
   loc: WorkLocation,
-  readMemo: { duration?: Record<string, number> } | null | undefined,
   options?: { sync?: boolean },
 ) {
   try {

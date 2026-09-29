@@ -80,7 +80,7 @@ router.put('/translate/:id/:index',
     let filePath: string;
     let audioPath: string;
     try {
-      const tracks = await getTrackList(work_id, loc, {/* dummy memo */} );
+      const tracks = await getTrackList(work_id, loc);
       const track = getTrackBySeq(tracks, file_id);
       audioPath = path.posix.join(track.subtitle || '', track.title);
       filePath = resolveTrackPath(loc, track);
