@@ -28,6 +28,8 @@ export interface AudioWaveformOptions {
   bucketDurationSec?: number;
   /** 取消分析：abort 后杀 ffmpeg 并 reject。 */
   signal?: AbortSignal;
+  /** 可选：上报解码进度（0-100，最大 99；真正完成以 Promise resolve 为准）。 */
+  onProgress?: (percent: number) => void;
 }
 
 export interface AudioWaveform {
@@ -192,6 +194,11 @@ export async function getAudioWaveform(inputPath: string, options: AudioWaveform
   if (channels < 1) channels = 1;
   if (channels > MAX_CHANNELS) channels = MAX_CHANNELS;
 
+  // 进度估算：以探测到的源时长为分母。调用方覆盖了采样率/声道数时会跳过探测，
+  // 此时 expectedFrames=0，不产生进度回调（调用方只能看到 running 状态）。
+  const expectedFrames = (probed && probed.durationSec > 0) ? Math.round(probed.durationSec * sampleRate) : 0;
+  let lastProgressAt = 0;
+
   const requestedBucketSec = options.bucketDurationSec && options.bucketDurationSec > 0
     ? options.bucketDurationSec
     : DEFAULT_WAVEFORM_BUCKET_SEC;
@@ -271,6 +278,13 @@ export async function getAudioWaveform(inputPath: string, options: AudioWaveform
         curFrames++;
         totalFrames++;
         if (curFrames >= bucketSizeSamples) flushBucket();
+      }
+      if (options.onProgress && expectedFrames > 0) {
+        const now = Date.now();
+        if (now - lastProgressAt >= 250) {
+          lastProgressAt = now;
+          options.onProgress(Math.min(99, Math.floor(totalFrames / expectedFrames * 100)));
+        }
       }
       pending = usable === buf.length ? null : Buffer.from(buf.subarray(usable));
     };
