@@ -22,6 +22,7 @@ const execFile = util.promisify(child_process.execFile);
 import { FileSystemProvider, WorkLocation } from './backend/types';
 import { getSourceUserAgent } from './backend/sourceUserAgent';
 import * as trackStore from '../database/trackStore';
+import * as audioCache from './audioCache';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -343,9 +344,9 @@ async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing
   for (const e of entries) {
     if (!existingByRel.has(e.relPath)) toAdd.push(toNewTrackRow(e));
   }
-  const toDeleteIds: number[] = [];
+  const toDelete: Array<{ id: number; seq: number }> = [];
   for (const r of existing) {
-    if (!entryByRel.has(r.rel_path)) toDeleteIds.push(r.id);
+    if (!entryByRel.has(r.rel_path)) toDelete.push({ id: r.id, seq: Number(r.seq) });
   }
   if (statMissing) {
     for (const e of entries) {
@@ -363,8 +364,12 @@ async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing
     }
   }
   if (toAdd.length > 0) await trackStore.allocateAndInsert(id, toAdd);
-  if (toDeleteIds.length > 0) await trackStore.deleteTrackRows(toDeleteIds);
-  return toAdd.length > 0 || toDeleteIds.length > 0;
+  if (toDelete.length > 0) {
+    await trackStore.deleteTrackRows(toDelete.map((r) => r.id));
+    // 文件已从磁盘消失：顺带清掉对应派生缓存文件（waveform / transcode），避免孤儿堆积
+    for (const r of toDelete) audioCache.deleteTrackCacheFiles(config.audioCacheFolderDir, id, r.seq);
+  }
+  return toAdd.length > 0 || toDelete.length > 0;
 }
 
 /**

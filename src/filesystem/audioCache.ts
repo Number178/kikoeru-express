@@ -48,6 +48,30 @@ export function relativeWaveformPath(workId: number, seq: number): string {
 }
 
 /**
+ * 删除某条 track（workId + seq）的全部派生缓存文件：
+ *   - waveform/<seq>.kwav（含可能残留的 <seq>.kwav.tmp）
+ *   - transcode/<seq>_<bitrate>.m4a
+ *
+ * t_track 行因「文件已从磁盘消失」被删除时调用，避免孤儿文件堆积（seq 是高水位、不复用）。
+ * 全程 best-effort，绝不抛错。
+ */
+export function deleteTrackCacheFiles(audioCacheFolderDir: string, workId: number, seq: number): void {
+  const wf = genWaveformPath(audioCacheFolderDir, workId, seq);
+  try { fs.rmSync(wf, { force: true }); } catch { /* ignore */ }
+  try { fs.rmSync(wf + '.tmp', { force: true }); } catch { /* ignore */ }
+
+  const tdir = transcodeDir(audioCacheFolderDir, workId);
+  const prefix = seq + '_';
+  let files: string[];
+  try { files = fs.readdirSync(tdir); } catch { return; }
+  for (const name of files) {
+    if (name.startsWith(prefix) && name.endsWith('.m4a')) {
+      try { fs.rmSync(path.join(tdir, name), { force: true }); } catch { /* ignore */ }
+    }
+  }
+}
+
+/**
  * 清理 audio_cache 下所有作品 transcode 目录里的旧文件（按 atime，保留 maxFiles 个）。
  * 旧的 transcode 是单目录平铺；现在按作品分散，需要遍历所有作品的 transcode。
  */
