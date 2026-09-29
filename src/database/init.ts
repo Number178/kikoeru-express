@@ -51,6 +51,13 @@ const initDatabase = async () => {
     }
   }
 
+  function ensureAudioCacheDir() {
+    // 统一音频缓存根目录（audio_cache，将来 waveform / transcode 都放这里）
+    if (!ensureDir(config.audioCacheFolderDir)) {
+      console.error(` ! 在创建音频缓存文件夹时出错`);
+    }
+  }
+
   function ensureTranscodeDir() {
     // 创建转码文件夹
     if (!ensureDir(config.transcodeFolderDir)) {
@@ -102,6 +109,7 @@ const initDatabase = async () => {
     }
   }
 
+  ensureAudioCacheDir();
   ensureTranscodeDir();
   await fixDatabase();
 };

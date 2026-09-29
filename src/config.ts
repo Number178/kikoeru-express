@@ -57,6 +57,7 @@ interface Config {
   lyricFolderDir: string;
   transcodeFolderDir: string;
   transcodeTempFolderDir: string;
+  audioCacheFolderDir: string;
   persistentLUFSCachePath: string;
   coverUseDefaultPath: boolean;
   dbUseDefaultPath: boolean;
@@ -130,6 +131,7 @@ const defaultConfig: Config = {
   lyricFolderDir: './sqlite/lyrics', // lyric folder reuse databaseFolderDir relative path, for instance: ./sqlite/lyrics
   transcodeFolderDir: "./sqlite/transcode",
   transcodeTempFolderDir: "./sqlite/transcode/temp",
+  audioCacheFolderDir: "./sqlite/audio_cache", // 统一音频缓存根目录（waveform / transcode 等）
   persistentLUFSCachePath: "./sqlite/LUFSCache.json",
   coverUseDefaultPath: false, // Ignores coverFolderDir if set to true
   dbUseDefaultPath: true, // Ignores databaseFolderDir if set to true
@@ -279,6 +281,7 @@ function fixSomeConfigParameter(inputConfig: Config): Config {
   outputConfig.lyricFolderDir = path.join(outputConfig.databaseFolderDir, "lyrics");
   outputConfig.transcodeFolderDir = path.join(outputConfig.databaseFolderDir, "transcode");
   outputConfig.transcodeTempFolderDir = path.join(outputConfig.databaseFolderDir, "transcode", "temp");
+  outputConfig.audioCacheFolderDir = path.join(outputConfig.databaseFolderDir, "audio_cache");
   outputConfig.persistentLUFSCachePath = path.join(outputConfig.databaseFolderDir, "LUFSCache.json");
 
   // 媒体库：补齐 type 并校验，非法项跳过并告警（不让进程崩溃）

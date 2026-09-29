@@ -40,9 +40,41 @@ const createSchema = () => knex.schema
     table.json('memo'); // 关于这个作品的各种信息记录，音频文件，音频文件时长，歌词映射
 
     table.integer('is_custom_meta').defaultTo(0); // 是否包含自定义meta信息，0不包含，1包含，用于判断作品信息是否已经被人工编辑
-    
+
+    table.integer('track_max_seq').notNullable().defaultTo(-1); // t_track.seq 高水位计数器：新增 track 时 +1，删除不复用
+
     table.foreign('circle_id').references('id').inTable('t_circle'); // FOREIGN KEY 外键
     table.index(['circle_id', 'release', 'dl_count', 'review_count', 'price', 'rate_average_2dp'], 't_work_index'); // INDEX 索引
+  })
+  .createTable('t_track', (table) => {
+    // track 身份与属性的事实来源。身份 = (work_id, seq)，hash 字符串 "{workId}/{seq}" 不入库。
+    // rel_path 是相对 rootFolder 的 POSIX 路径（含作品目录），与 root_folder 组合唯一定位文件。
+    // 派生数据（waveform / transcode / lufs）通过本表登记的位置定位。
+    table.bigIncrements('id');
+    table.timestamps(true, true);
+    table.bigInteger('work_id').notNullable().defaultTo(0);
+    table.integer('seq').notNullable().defaultTo(0);
+    table.string('rel_path').notNullable().defaultTo('');
+    table.string('ext').notNullable().defaultTo('');
+    table.string('file_type').notNullable().defaultTo('unknown'); // audio / image / text / unknown
+    table.bigInteger('size').notNullable().defaultTo(0);
+    table.bigInteger('mtime').notNullable().defaultTo(0);
+    table.float('duration');
+    table.bigInteger('duration_probe_mtime'); // 最近一次时长探测时的 mtime；duration 为空且等于 mtime 表示已知失败
+    table.integer('sample_rate');
+    table.integer('channels');
+    table.integer('bit_rate');
+    table.float('lufs');
+    table.bigInteger('lufs_updated_at');
+    table.string('waveform_path');
+    table.string('waveform_format');
+    table.float('waveform_resolution');
+    table.bigInteger('waveform_updated_at');
+    table.json('transcode');
+    table.unique(['work_id', 'seq'], 't_track_work_seq');
+    table.unique(['work_id', 'rel_path'], 't_track_work_relpath');
+    table.index(['work_id', 'file_type'], 't_track_work_type');
+    table.foreign('work_id').references('id').inTable('t_work').onDelete('CASCADE');
   })
   .createTable('t_tag', (table) => {
     table.increments(); // id自增列(INTEGER 类型)，会被用作主键 [标签id]
