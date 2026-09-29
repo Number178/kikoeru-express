@@ -16,6 +16,7 @@ import { AILyricTaskStatus } from '../common';
 import * as audioProcessor from '../filesystem/audioProcessor';
 import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
 import * as trackStore from '../database/trackStore';
+import * as audioCache from '../filesystem/audioCache';
 import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
 import type { AudioWaveform } from '../filesystem/audioWaveform';
 import { encodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
@@ -542,7 +543,7 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
   const work = await db.knex('t_work')
-    .select('root_folder', 'dir', 'memo')
+    .select('root_folder', 'dir')
     .where('id', '=', workId)
     .first();
 
@@ -550,19 +551,21 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   if (!loc) {
     throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
   }
-  const tracks = await getTrackList(workId, loc, parseWorkMemo(work.memo));
-  const track = getTrackBySeq(tracks, hashIndex);
 
-  const relPath = resolveTrackPath(loc, track);
+  const trackRow = await trackStore.getTrackRow(workId, hashIndex);
+  if (!trackRow) {
+    throw new Error(`找不到 track: ${workId}/${hashIndex}`);
+  }
+  const relPath = trackRow.rel_path;
   // ffmpeg/ffprobe 原生支持 http(s) 输入：本地库给绝对路径，远程库给签名直链
   const source = await loc.provider.resolveSource(relPath);
-  const extName = path.extname(track.title).toLocaleLowerCase();
-  if (!supportedMediaExtList.includes(extName)) {
+  if (!supportedMediaExtList.includes(trackRow.ext)) {
     throw new Error(`Unsupported media type`);
   }
 
-  const transcodePath = audioProcessor.genTranscodeOutputPath(workId, hashIndex, targetBitRate, config.transcodeFolderDir);
-  const transcodeTempPath = audioProcessor.genTranscodeTempOutputPath(config.transcodeTempFolderDir);
+  // 统一缓存目录：<audio_cache>/<番号>/transcode/<seq>_<bitrate>.m4a
+  const transcodePath = audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
+  const transcodeTempPath = audioCache.genTranscodeTempOutputPath(config.audioCacheFolderDir, workId);
 
   const transcodeResultAlreadyExists = fs.existsSync(transcodePath);
 
@@ -618,8 +621,8 @@ async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, tar
   }); // 删除临时文件，不用同步等待，能删掉就行，有可能会报错，不用处理
 
   setTimeout(() => {
-    audioProcessor.deleteOldFiles(
-      config.transcodeFolderDir,
+    audioCache.deleteOldTranscodeFiles(
+      config.audioCacheFolderDir,
       config.transcodeKeepCount
     );
   // }, 1000 * 60 * 8); // 延时执行一次缓存清理
