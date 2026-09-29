@@ -853,7 +853,7 @@ router.get('/calculate/loudnorm/:id/:hash',
 //     客户端可传 resolution（秒/桶，>=0.05s）请求更粗的数据，服务端在 0.05s 数据上合并返回，不重新解码；
 //   - KWAV 二进制头部如实携带源 sampleRate / channels / duration；
 //   - 远程库同样支持：会完整解码一次，结果按 track key 缓存，避免重复下载。
-// 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回） / format=bin|json
+// 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回）
 // ─────────────────────────────────────────────────────────────
 const WAVEFORM_CACHE_TTL_MS = 30 * 60 * 1000;
 const WAVEFORM_CACHE_MAX = 200;
@@ -871,13 +871,8 @@ function evictWaveformCache(): void {
   }
 }
 
-function sendWaveform(res: express.Response, buffer: Buffer, waveform: AudioWaveform, format: string): void {
-  if (format === 'json') {
-    res.send(waveform);
-    return;
-  }
-  // 元信息都在 KWAV 40 字节头里（magic/version/channels/durationSec/sampleRate/
-  // bucketSizeSamples/buckets/dbFloor/dbCeil），不再通过响应头重复传递。
+/** 只返回 KWAV 紧凑二进制；解码所需元信息都在其 40 字节头里。 */
+function sendWaveform(res: express.Response, buffer: Buffer): void {
   res.setHeader('Content-Type', 'application/octet-stream');
   res.send(buffer);
 }
@@ -961,8 +956,6 @@ router.get('/calculate/waveform/:id/:hash',
       const localPath = loc.provider.getLocalPath(rootRelPath);
       const source = localPath || await loc.provider.resolveSource(rootRelPath);
 
-      const format = String(req.query.format || 'bin');
-
       // 客户端可选分辨率：计算/存储永远按基准 0.05s，更粗的请求在基准数据上合并
       let resolution = Number(req.query.resolution !== undefined ? req.query.resolution : req.query.bucketDurationSec);
       if (!Number.isFinite(resolution) || resolution <= 0) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
@@ -973,9 +966,9 @@ router.get('/calculate/waveform/:id/:hash',
 
       if (resolution > base.waveform.bucketDurationSec) {
         const merged = mergeAudioWaveform(base.waveform, resolution);
-        sendWaveform(res, encodeAudioWaveform(merged), merged, format);
+        sendWaveform(res, encodeAudioWaveform(merged));
       } else {
-        sendWaveform(res, base.buffer, base.waveform, format);
+        sendWaveform(res, base.buffer);
       }
     } catch (e) {
       next(e);
