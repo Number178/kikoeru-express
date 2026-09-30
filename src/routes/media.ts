@@ -894,7 +894,10 @@ router.get('/calculate/loudnorm/stream_notify/:id/:hash',
 
 // 计算音频文件的响度 loudnorm（整段 ebur128 只读统计，input_i 即 LUFS）。
 // 结果落 t_track.lufs（惰性重建），命中直接返回；旧 peakLevels 由 waveform 取代，恒为空数组以保持响应形状。
-// 本接口行为不变（阻塞到算完再返回）；进度另经 /calculate/loudnorm/stream_notify/:id/:hash（SSE）通知。
+// Query: version（可选）。version=2 时走非阻塞模型（对标 waveform）：
+//   命中缓存 → 200；未就绪 → 202 { status:"not_ready", notifyUrl } 并后台计算，
+//   客户端连 /calculate/loudnorm/stream_notify/:id/:hash 看进度、done 后重新请求本接口。
+// 不带 version 或 version != 2 时保持原来的阻塞逻辑（算完再返回）。
 router.get('/calculate/loudnorm/:id/:hash',
   param('id').isInt(),
   param('hash').isInt(),
@@ -947,6 +950,20 @@ router.get('/calculate/loudnorm/:id/:hash',
       const durationSec = (trackRow.duration === null || trackRow.duration === undefined) ? undefined : Number(trackRow.duration);
       // 并发同 track 复用同一个计算任务（等价于原 lufsCalculateTaskStatus 的去重）
       const task = startLoudnormTask(work_id, seq, source, durationSec);
+
+      // version=2：非阻塞——立即返回 202 not_ready + notifyUrl（进度走 stream_notify）
+      if (Number(req.query.version) === 2) {
+        res.setHeader('Retry-After', '1');
+        res.status(202).send({
+          status: 'not_ready',
+          workId: work_id,
+          seq,
+          notifyUrl: '/api/media/calculate/loudnorm/stream_notify/' + work_id + '/' + seq,
+        });
+        return;
+      }
+
+      // 默认（不带 version 或 version != 2）：保持原阻塞逻辑，算完再返回
       const payload = await task.promise;
       console.log("finished computing loudnorm for: ", `${work_id}/${seq}`, (payload.loudnorm as { input_i?: string } | undefined)?.input_i);
 
