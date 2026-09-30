@@ -37,6 +37,7 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 | --- | --- | --- |
 | `waveform` | 波形接口（`/api/media/calculate/waveform...`，KWAV v4 + SSE 进度通知） | `.ai/knownledge/waveform接口与KWAV二进制格式.md` |
 | `total_duration_order` | 作品列表/搜索支持按 `total_duration`（总时长）排序：`/api/works`、`/api/search` 的 `order=total_duration` | — |
+| `loudnorm_version_2` | loudnorm 响度接口支持 `?version=2` 非阻塞模式，以及 `/calculate/loudnorm/stream_notify/:id/:hash`（SSE）进度通知 | — |
 
 新增能力时，把名字加进 `src/routes/caniuse.ts` 的 `SUPPORTED_CAPABILITIES`，并确保对应接口确实可用。
 
@@ -44,3 +45,4 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 
 - 在真正调用某能力对应的接口前探测一次，可一次批量传多个能力名。
 - 例如实现波形功能前：`GET /api/caniuse?apiName=waveform`，`results[0].supported === true` 才调用波形接口；为 false 时降级（不显示波形）。
+- 调 `/calculate/loudnorm/:id/:hash?version=2`（非阻塞 + SSE 进度）前，先探测 `loudnorm_version_2`；`supported == false` 时改用不带 `version` 的阻塞式调用。

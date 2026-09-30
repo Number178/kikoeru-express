@@ -21,7 +21,7 @@ import { isValidRequest } from './utils/validate';
  * - 不认识的能力返回 supported:false（不是错误）；一个都没传返回 400。
  * 新增能力时把它加进 SUPPORTED_CAPABILITIES，并确保对应接口确实可用。
  */
-const SUPPORTED_CAPABILITIES = new Set(['waveform', 'total_duration_order']);
+const SUPPORTED_CAPABILITIES = new Set(['waveform', 'total_duration_order', 'loudnorm_version_2']);
 
 router.get('/',
   query('apiName').exists(),
