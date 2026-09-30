@@ -33,16 +33,12 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 
 ## 当前支持的能力
 
-| apiName | 含义 | 关联文档 |
-| --- | --- | --- |
-| `waveform` | 波形接口（`/api/media/calculate/waveform...`，KWAV v4 + SSE 进度通知） | `.ai/knownledge/waveform接口与KWAV二进制格式.md` |
-| `total_duration_order` | 作品列表/搜索支持按 `total_duration`（总时长）排序：`/api/works`、`/api/search` 的 `order=total_duration` | — |
-| `loudnorm_version_2` | loudnorm 响度接口支持 `?version=2` 非阻塞模式，以及 `/calculate/loudnorm/stream_notify/:id/:hash`（SSE）进度通知 | — |
+**能力清单与含义以代码为准**：见 `src/routes/caniuse.ts` 的 `SUPPORTED_CAPABILITIES`。每个能力在该文件中都带有注释，写明它的含义、相关接口/实现位置（若有专门文档也会点名）。
 
-新增能力时，把名字加进 `src/routes/caniuse.ts` 的 `SUPPORTED_CAPABILITIES`，并确保对应接口确实可用。
+新增能力时，在 `SUPPORTED_CAPABILITIES` 里加名字，并在同文件用注释写清含义与对应实现，确保接口确实可用。本文档只描述框架与用法，不再逐条罗列能力，避免和代码注释重复、过期。
 
 ## 客户端用法建议
 
 - 在真正调用某能力对应的接口前探测一次，可一次批量传多个能力名。
-- 例如实现波形功能前：`GET /api/caniuse?apiName=waveform`，`results[0].supported === true` 才调用波形接口；为 false 时降级（不显示波形）。
-- 调 `/calculate/loudnorm/:id/:hash?version=2`（非阻塞 + SSE 进度）前，先探测 `loudnorm_version_2`；`supported == false` 时改用不带 `version` 的阻塞式调用。
+- `supported === true` 才走对应接口；为 `false` 时降级到兼容路径（旧接口、阻塞式调用，或干脆不展示该功能）。
+- 能力会随服务器版本增删，客户端以运行时响应为准，不要照抄某个时间点的能力列表。

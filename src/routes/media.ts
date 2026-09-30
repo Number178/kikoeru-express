@@ -6,50 +6,35 @@ import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
 import jschardet from 'jschardet';
-import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, formatSeconds, ensureDir, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
+import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, formatSeconds, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
 import { resolveWork, resolveTrackPath, requireLocalRoot, toRootFolderRelPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
 import iconv from 'iconv-lite';
-import { EventEmitter } from 'events';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
 import * as audioProcessor from '../filesystem/audioProcessor';
-import { heavyTaskQueue, lightTaskQueue } from '../utils/TaskQueue';
+import { heavyTaskQueue } from '../utils/TaskQueue';
 import * as trackStore from '../database/trackStore';
 import * as audioCache from '../filesystem/audioCache';
 import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
 import type { AudioWaveform } from '../filesystem/audioWaveform';
 import { encodeAudioWaveform, decodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
+import {
+  createMediaProcessRouter,
+  doTranscodeOrReadFromCache,
+  runTranscodeTask,
+  getRecentTranscodeFailure,
+  TRANSCODE_MAX_WAIT_MS,
+  transcodeRegistry,
+  loudnormRegistry,
+  startLoudnormTask,
+  waveformRegistry,
+  taskKey,
+} from './media-process';
+import type { TaskState, TaskInfo, TaskHandle } from './media-process';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
-const transcodeTaskStatus = new Map(); // 记录预转码文件请求，避免对同一个文件重复转码
-
-// 最近失败的转码任务：进行中标记会被清理掉，但失败原因短暂保留，
-// 便于等待该任务的请求快速拿到错误（而不是立刻再发起一次注定失败的重试）
-const transcodeTaskFailures = new Map<string, { message: string; at: number }>();
-const TRANSCODE_FAILURE_TTL_MS = 30 * 1000; // 30 秒
-// 等待其他转码任务的上限，避免上游异常导致请求被永久挂住
-const TRANSCODE_MAX_WAIT_MS = 15 * 60 * 1000; // 15 分钟
-
-function recordTranscodeFailure(identifier: string, message: string) {
-  // 顺带清理过期的失败记录，避免 Map 无限增长
-  const now = Date.now();
-  for (const [key, value] of transcodeTaskFailures) {
-    if (now - value.at > TRANSCODE_FAILURE_TTL_MS) transcodeTaskFailures.delete(key);
-  }
-  transcodeTaskFailures.set(identifier, { message, at: now });
-}
-
-function getRecentTranscodeFailure(identifier: string): { message: string; at: number } | null {
-  const failure = transcodeTaskFailures.get(identifier);
-  if (!failure) return null;
-  if (Date.now() - failure.at > TRANSCODE_FAILURE_TTL_MS) {
-    transcodeTaskFailures.delete(identifier);
-    return null;
-  }
-  return failure;
-}
 
 // GET (stream) a specific track from work folder
 router.get('/stream/:id/:index',
@@ -531,108 +516,7 @@ router.get('/check-lrc/:id/:index',
     }
   });
 
-// 服务器转码的通用处理逻辑
-// 如果对应文件的转码任务尚未完成，则立即开始转码，转码结束后返回，返回转码输出文件路径，
-//    如果已经转码完成，则立即返回转码输出文件路径
-// 本文件不负责处理
-// 返回一个可以被发送的本地文件路径
-// 如果readOnly == true，标识仅检查转码文件是否存在，如果存在，返回转码文件的路径，如果不存在，则抛异常
-async function doTranscodeOrReadFromCache(workId: number, hashIndex: number, targetBitRate: number, readOnly=false) {
-  const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
-  const work = await db.knex('t_work')
-    .select('root_folder', 'dir')
-    .where('id', '=', workId)
-    .first();
-
-  const loc = resolveWork(work);
-  if (!loc) {
-    throw new Error(`找不到文件夹: "${work.root_folder}"，请尝试重启服务器或重新扫描.`);
-  }
-
-  const trackRow = await trackStore.getTrackRow(workId, hashIndex);
-  if (!trackRow) {
-    throw new Error(`找不到 track: ${workId}/${hashIndex}`);
-  }
-  // t_track.rel_path 相对作品目录；provider 需要相对媒体库根的路径
-  const relPath = toRootFolderRelPath(loc, trackRow.rel_path);
-  // ffmpeg/ffprobe 原生支持 http(s) 输入：本地库给绝对路径，远程库给签名直链
-  const source = await loc.provider.resolveSource(relPath);
-  if (!supportedMediaExtList.includes(trackRow.ext)) {
-    throw new Error(`Unsupported media type`);
-  }
-
-  // 统一缓存目录：<audio_cache>/<番号>/transcode/<seq>_<bitrate>.m4a
-  const transcodePath = audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
-  const transcodeTempPath = audioCache.genTranscodeTempOutputPath(config.audioCacheFolderDir, workId);
-
-  const transcodeResultAlreadyExists = fs.existsSync(transcodePath);
-
-  if (transcodeResultAlreadyExists) {
-    return transcodePath;
-  }
-
-  // 只是检查转码产物是否存在的话，到这里说明转码文件不存在，返回null表示文件不存在
-  if (readOnly) {
-    return null;
-  }
-
-  ensureDir(path.dirname(transcodeTempPath));
-
-
-  // 转码状态初始化
-  transcodeTaskStatus.set(transcodeTaskIdentifier, {
-    percent: 0,
-  });
-  function onProgress(progressObj: { percent?: number; timemark?: string }) {
-    // 更新转码状态，状态来自fluent-ffmpeg直接输出的进度信息，包含percent/timemark等内容
-    transcodeTaskStatus.set(transcodeTaskIdentifier, progressObj);
-  }
-
-  try {
-    await audioProcessor.convertAudioToM4a(source, transcodeTempPath, targetBitRate, onProgress);
-  } catch (err) {
-    // 远程文件不可用（如网盘资源未就绪 / 直链失效）等异常：记录原因并清理临时文件
-    recordTranscodeFailure(transcodeTaskIdentifier, err && err.message ? err.message : String(err));
-    try {
-      fs.rmSync(transcodeTempPath, { force: true });
-    } catch {
-      // 临时文件清理失败不影响主流程
-    }
-    throw err;
-  } finally {
-    // 关键：无论成功、失败还是被中断，都必须移除「进行中」标记。
-    // 否则残留的僵尸状态会让后续同一文件的 /transcode 请求永远停在等待循环里。
-    transcodeTaskStatus.delete(transcodeTaskIdentifier);
-  }
-
-  try {
-    // 强制覆盖目标文件，由于windows系统可能会有冲突，加一个try catch保护
-    fs.copyFileSync(transcodeTempPath, transcodePath);
-  } catch(e) {
-    console.log('trancode write file error: ', e);
-  }
-
-  fs.unlink(transcodeTempPath, (err) => {
-    if (err) {
-      console.error('delete temp transcode failed: ', err);
-    }
-  }); // 删除临时文件，不用同步等待，能删掉就行，有可能会报错，不用处理
-
-  setTimeout(() => {
-    audioCache.deleteOldTranscodeFiles(
-      config.audioCacheFolderDir,
-      config.transcodeKeepCount
-    );
-  // }, 1000 * 60 * 8); // 延时执行一次缓存清理
-  }, 1000 * 10); // 延时执行一次缓存清理
-
-  if (!fs.existsSync(transcodePath)) {
-    throw new Error(`transcode final check error, output file not exist may due to some system error`);
-  }
-
-  return transcodePath;
-}
 
 // 请求一个音频对象的转码结果，如果没有解码，则立即解码，解码完成后再返回文件流
 router.get('/transcode/:id/:index',
@@ -651,7 +535,7 @@ router.get('/transcode/:id/:index',
     const loopWaitMs = 1000;
     let waitCount = 0;
     let waitedMs = 0;
-    while (transcodeTaskStatus.has(transcodeTaskIdentifier)) {
+    while (transcodeRegistry.isActive(transcodeTaskIdentifier)) {
       if (waitedMs >= TRANSCODE_MAX_WAIT_MS) {
         console.error(`[transcode] 等待其他转码任务超过 ${TRANSCODE_MAX_WAIT_MS / 60000} 分钟，放弃：${transcodeTaskIdentifier}`);
         res.status(503).send({ error: '等待其他转码任务超时，请稍后重试' });
@@ -673,8 +557,7 @@ router.get('/transcode/:id/:index',
     // 有一个好处，如果转码成功，这里将直接sendFile
     //  如果转码失败，没有输出需要的转码文件路径，则这里会再一次尝试转码，等待转码结束后再sendFile，作为一道保险
     try {
-      const readOnly = false;
-      const transcodePath = await doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, readOnly);
+      const transcodePath = await runTranscodeTask(workId, hashIndex, targetBitRate);
       res.sendFile(transcodePath);
     } catch (err) {
       next(err);
@@ -708,15 +591,15 @@ router.get('/pre-transcode/:id/:index',
   // 检查是否有正在进行中的转码任务，并返回对应的进度
   const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
-  if (!transcodeTaskStatus.has(transcodeTaskIdentifier)) {
+  const active = transcodeRegistry.getActive(transcodeTaskIdentifier);
+  if (!active) {
     // 没有对应的转码任务
     res.send({ ready: false, progress: null });
     return;
   }
 
-  // 有转码任务，返回其进度
-  let progress = transcodeTaskStatus.get(transcodeTaskIdentifier);
-  res.send({ ready: false, progress });
+  // 有转码任务，返回其原始进度对象
+  res.send({ ready: false, progress: active.info.extra ?? { percent: active.info.percent } });
 });
 
 // 预请求，对一个音频对象进行转码，服务器立即返回消息，这个请求指示用来提前让服务器开始转码，
@@ -732,11 +615,12 @@ router.post('/pre-transcode/:id/:index',
     const targetBitRate = parseSafeInt(req.query.bitRate, 128);
     const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
-    let isInTranscoding = transcodeTaskStatus.has(transcodeTaskIdentifier);
+    const active = transcodeRegistry.getActive(transcodeTaskIdentifier);
+    let isInTranscoding = Boolean(active);
     res.send({
       message: 'pre-transcode started',
       alreadyTranscoding: isInTranscoding,
-      progress: transcodeTaskStatus.get(transcodeTaskIdentifier) || null,
+      progress: active ? (active.info.extra ?? { percent: active.info.percent }) : null,
     });
 
     if (isInTranscoding) {
@@ -747,157 +631,15 @@ router.post('/pre-transcode/:id/:index',
 
     try {
       // 转码正式开始，如果之前已经转码完成过，这个函数会很快返回
-      await doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate);
+      await runTranscodeTask(workId, hashIndex, targetBitRate);
     } catch (err) {
       console.error('pre-transcode failed: ', err);
     }
 });
 
-/** loudnorm 计算任务状态（供 /calculate/loudnorm/stream_notify 通知进度） */
-type LoudnormTaskState = 'queued' | 'running' | 'done' | 'failed';
-interface LoudnormTaskProgress {
-  state: LoudnormTaskState;
-  /** 0-100；拿不到源时长时为 0 */
-  percent: number;
-  error?: string;
-  updatedAt: number;
-}
-interface LoudnormTask {
-  info: LoudnormTaskProgress;
-  emitter: EventEmitter;
-  /** 计算 Promise（并发同 track 复用）；blocking 数据接口 await 它拿结果 */
-  promise: Promise<{ loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> }>;
-}
-/** 进行中 / 刚完成的 loudnorm 计算任务（key = "workId/seq"）；并发同 track 只算一次 */
-const loudnormTasks = new Map<string, LoudnormTask>();
-/** 终态保留时长：让迟到的 stream_notify 订阅者也能立刻拿到 done/failed */
-const LOUDNORM_TASK_KEEP_MS = 60 * 1000;
-
-function loudnormKey(workId: number, seq: number): string {
-  return workId + '/' + seq;
-}
-
-function emitLoudnormProgress(task: LoudnormTask, patch: Partial<LoudnormTaskProgress>): void {
-  task.info = { ...task.info, ...patch, updatedAt: Date.now() };
-  task.emitter.emit('progress', task.info);
-}
-
-/** 整段 ebur128 只读统计，结果（input_i）落 t_track.lufs */
-async function computeAndPersistLoudnorm(workId: number, seq: number, source: string, durationSec: number | undefined, onState: (patch: Partial<LoudnormTaskProgress>) => void): Promise<{ loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> }> {
-  const result = await lightTaskQueue.add(() => {
-    onState({ state: 'running', percent: 0 });
-    return audioProcessor.calculateLUFSReadOnly(source, {
-      durationSec,
-      onProgress: (percent) => onState({ state: 'running', percent }),
-    });
-  });
-  // calculateLUFSReadOnly 实际 resolve 的是 loudnorm 同结构对象（类型上标注为 number）
-  const loudnorm = result as unknown as { input_i?: string } & Record<string, unknown>;
-  const lufsValue = Number(loudnorm && loudnorm.input_i);
-  if (Number.isFinite(lufsValue)) {
-    await trackStore.updateTrackLufs(workId, seq, lufsValue);
-  }
-  return { loudnorm, peakLevels: [] };
-}
-
-/**
- * 启动（或复用）该 track 的后台 loudnorm 计算。并发同 track 只算一次；只维护状态，不阻塞请求。
- * 进度由 /calculate/loudnorm/stream_notify 订阅。
- */
-function startLoudnormTask(workId: number, seq: number, source: string, durationSec: number | undefined): LoudnormTask {
-  const key = loudnormKey(workId, seq);
-  const existing = loudnormTasks.get(key);
-  if (existing && (existing.info.state === 'queued' || existing.info.state === 'running')) return existing;
-
-  const task: LoudnormTask = {
-    info: { state: 'queued', percent: 0, updatedAt: Date.now() },
-    emitter: new EventEmitter(),
-    promise: undefined as unknown as LoudnormTask['promise'],
-  };
-  task.emitter.setMaxListeners(0);
-  loudnormTasks.set(key, task);
-  // task 已就绪后再启动计算（onState 可能在 add() 内同步回调，必须保证 task 已存在）
-  task.promise = computeAndPersistLoudnorm(workId, seq, source, durationSec, (patch) => emitLoudnormProgress(task, patch));
-
-  const done = (patch: Partial<LoudnormTaskProgress>) => {
-    emitLoudnormProgress(task, patch);
-    setTimeout(() => { if (loudnormTasks.get(key) === task) loudnormTasks.delete(key); }, LOUDNORM_TASK_KEEP_MS).unref?.();
-  };
-  void task.promise.then(
-    () => done({ state: 'done', percent: 100 }),
-    (err: Error) => done({ state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
-  );
-  return task;
-}
-
-/**
- * loudnorm 计算进度通知（SSE）。本身不发起计算，只订阅 startLoudnormTask 维护的进度：
- *   客户端在发起 /calculate/loudnorm（该接口仍是阻塞式、行为不变）的同时连到这里看进度；
- *   收到 done 即数据接口也即将/已经返回结果。
- * 事件: data: {"state":"queued|running|done|failed","percent":0-100,"error"?}
- */
-router.get('/calculate/loudnorm/stream_notify/:id/:hash',
-  param('id').isInt(),
-  param('hash').isInt(),
-  async (req, res) => {
-    if (!isValidRequest(req, res)) return;
-    const work_id = Number(req.params.id);
-    const seq = Number(req.params.hash);
-
-    const trackRow = await trackStore.getTrackRow(work_id, seq);
-    if (!trackRow) {
-      res.status(404).send({ error: `找不到 track: ${work_id}/${seq}` });
-      return;
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-
-    const sendEvent = (data: unknown) => { res.write('data: ' + JSON.stringify(data) + '\n\n'); };
-
-    const found = loudnormTasks.get(loudnormKey(work_id, seq));
-    // 没有进行中的任务：已完成（t_track.lufs 可读）就告知 done，否则告知 idle（本接口不启动计算）
-    if (!found) {
-      const fresh = await trackStore.getTrackRow(work_id, seq);
-      sendEvent(fresh && fresh.lufs !== null && fresh.lufs !== undefined ? { state: 'done', percent: 100 } : { state: 'idle', percent: 0 });
-      res.end();
-      return;
-    }
-    const task: LoudnormTask = found;
-
-    let closed = false;
-    const heartbeat = setInterval(() => { if (!closed) res.write(': keep-alive\n\n'); }, 15000);
-    function cleanup(): void {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      task.emitter.removeListener('progress', onProgress);
-      req.removeListener('close', cleanup);
-    }
-    function onProgress(info: LoudnormTaskProgress): void {
-      if (closed) return;
-      sendEvent(info);
-      if (info.state === 'done' || info.state === 'failed') {
-        cleanup();
-        res.end();
-      }
-    }
-
-    req.on('close', cleanup);
-    task.emitter.on('progress', onProgress);
-    onProgress(task.info);
-  }
-);
 
 // 计算音频文件的响度 loudnorm（整段 ebur128 只读统计，input_i 即 LUFS）。
 // 结果落 t_track.lufs（惰性重建），命中直接返回；旧 peakLevels 由 waveform 取代，恒为空数组以保持响应形状。
-// Query: version（可选）。version=2 时走非阻塞模型（对标 waveform）：
-//   命中缓存 → 200；未就绪 → 202 { status:"not_ready", notifyUrl } 并后台计算，
-//   客户端连 /calculate/loudnorm/stream_notify/:id/:hash 看进度、done 后重新请求本接口。
-// 不带 version 或 version != 2 时保持原来的阻塞逻辑（算完再返回）。
 router.get('/calculate/loudnorm/:id/:hash',
   param('id').isInt(),
   param('hash').isInt(),
@@ -929,6 +671,7 @@ router.get('/calculate/loudnorm/:id/:hash',
       // 本地库给绝对路径；远程库给签名直链，ffmpeg/ffprobe 原生支持 http(s) 输入
       const localPath = loc.provider.getLocalPath(rootRelPath);
       const source = localPath || await loc.provider.resolveSource(rootRelPath);
+      const loudnormTaskKey = `${work_id}/${seq}`;
 
       const emptyLoudnorm = {
         input_i: '', input_tp: '', input_lra: '', input_thresh: '',
@@ -946,26 +689,22 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
-      console.log("start computing loudnorm for: ", `${work_id}/${seq}`);
-      const durationSec = (trackRow.duration === null || trackRow.duration === undefined) ? undefined : Number(trackRow.duration);
-      // 并发同 track 复用同一个计算任务（等价于原 lufsCalculateTaskStatus 的去重）
-      const task = startLoudnormTask(work_id, seq, source, durationSec);
-
-      // version=2：非阻塞——立即返回 202 not_ready + notifyUrl（进度走 stream_notify）
-      if (Number(req.query.version) === 2) {
-        res.setHeader('Retry-After', '1');
-        res.status(202).send({
-          status: 'not_ready',
-          workId: work_id,
-          seq,
-          notifyUrl: '/api/media/calculate/loudnorm/stream_notify/' + work_id + '/' + seq,
-        });
-        return;
+      // 同一 track 计算去重：等待进行中的任务，若已完成则命中缓存
+      const active = loudnormRegistry.getActive(loudnormTaskKey);
+      if (active) {
+        await active.promise;
+        const fresh = await trackStore.getTrackRow(work_id, seq);
+        if (fresh && fresh.lufs !== null && fresh.lufs !== undefined) {
+          res.send(fromCache(fresh.lufs));
+          return;
+        }
       }
 
-      // 默认（不带 version 或 version != 2）：保持原阻塞逻辑，算完再返回
-      const payload = await task.promise;
-      console.log("finished computing loudnorm for: ", `${work_id}/${seq}`, (payload.loudnorm as { input_i?: string } | undefined)?.input_i);
+      console.log("start computing loudnorm for: ", loudnormTaskKey);
+      const durationSec = (trackRow.duration === null || trackRow.duration === undefined) ? undefined : Number(trackRow.duration);
+      const task = startLoudnormTask(work_id, seq, source, durationSec);
+      const payload = await task.promise as { loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> };
+      console.log("finished computing loudnorm for: ", loudnormTaskKey, (payload.loudnorm as { input_i?: string } | undefined)?.input_i);
 
       res.send(payload);
     } catch(e) {
@@ -997,33 +736,6 @@ function sendWaveform(res: express.Response, buffer: Buffer): void {
   res.send(buffer);
 }
 
-/** 波形计算任务状态（供 /calculate/waveform/stream_notify 通知进度） */
-type WaveformTaskState = 'queued' | 'running' | 'done' | 'failed';
-interface WaveformTaskProgress {
-  state: WaveformTaskState;
-  /** 0-100；拿不到源时长时为 0 */
-  percent: number;
-  error?: string;
-  updatedAt: number;
-}
-interface WaveformTask {
-  info: WaveformTaskProgress;
-  emitter: EventEmitter;
-}
-/** 进行中 / 刚完成的波形计算任务（key = "workId/seq"）；并发同 track 只算一次 */
-const waveformTasks = new Map<string, WaveformTask>();
-/** 终态保留时长：让迟到的 stream_notify 订阅者也能立刻拿到 done/failed */
-const WAVEFORM_TASK_KEEP_MS = 60 * 1000;
-
-function waveformKey(workId: number, seq: number): string {
-  return workId + '/' + seq;
-}
-
-function emitWaveformProgress(task: WaveformTask, patch: Partial<WaveformTaskProgress>): void {
-  task.info = { ...task.info, ...patch, updatedAt: Date.now() };
-  task.emitter.emit('progress', task.info);
-}
-
 /** 只读缓存：命中返回解码结果，未命中/读盘失败返回 null（不发起计算） */
 async function readCachedWaveform(workId: number, seq: number, wantFormat: string): Promise<{ buffer: Buffer; waveform: AudioWaveform } | null> {
   const row = await trackStore.getTrackRow(workId, seq);
@@ -1039,7 +751,7 @@ async function readCachedWaveform(workId: number, seq: number, wantFormat: strin
 }
 
 /** 解码聚合 → 编码 → 原子落盘 → 登记 t_track */
-async function computeAndPersistWaveform(workId: number, seq: number, source: string, wantFormat: string, onState: (patch: Partial<WaveformTaskProgress>) => void): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
+async function computeAndPersistWaveform(workId: number, seq: number, source: string, wantFormat: string, onState: (patch: { state?: TaskState; percent?: number }) => void): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
   const waveform = await heavyTaskQueue.add(() => {
     onState({ state: 'running', percent: 0 });
     return getAudioWaveform(source, { onProgress: (percent) => onState({ state: 'running', percent }) });
@@ -1062,28 +774,17 @@ async function computeAndPersistWaveform(workId: number, seq: number, source: st
  * 启动（或复用）该 track 的后台波形计算。并发同 track 只算一次；只维护状态，不阻塞请求。
  * 进度由 /calculate/waveform/stream_notify 订阅。
  */
-function startWaveformTask(workId: number, seq: number, source: string, wantFormat: string): WaveformTask {
-  const key = waveformKey(workId, seq);
-  const existing = waveformTasks.get(key);
-  if (existing && (existing.info.state === 'queued' || existing.info.state === 'running')) return existing;
+function startWaveformTask(workId: number, seq: number, source: string, wantFormat: string): TaskHandle {
+  const key = taskKey(workId, seq);
+  const existing = waveformRegistry.getActive(key);
+  if (existing) return existing;
 
-  const task: WaveformTask = {
-    info: { state: 'queued', percent: 0, updatedAt: Date.now() },
-    emitter: new EventEmitter(),
-  };
-  task.emitter.setMaxListeners(0);
-  // 注意：从这里到 set() 之间没有 await，保证并发请求能看到刚登记的任务
-  waveformTasks.set(key, task);
-
-  const done = (patch: Partial<WaveformTaskProgress>) => {
-    emitWaveformProgress(task, patch);
-    setTimeout(() => { if (waveformTasks.get(key) === task) waveformTasks.delete(key); }, WAVEFORM_TASK_KEEP_MS).unref?.();
-  };
-  void computeAndPersistWaveform(workId, seq, source, wantFormat, (patch) => emitWaveformProgress(task, patch)).then(
-    () => done({ state: 'done', percent: 100 }),
-    (err: Error) => done({ state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
+  const handle = waveformRegistry.create(key, { retained: true });
+  void computeAndPersistWaveform(workId, seq, source, wantFormat, (patch) => waveformRegistry.update(handle, patch)).then(
+    () => waveformRegistry.finish(handle, { state: 'done', percent: 100 }),
+    (err: Error) => waveformRegistry.finish(handle, { state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
   );
-  return task;
+  return handle;
 }
 
 /**
@@ -1113,7 +814,7 @@ router.get('/calculate/waveform/stream_notify/:id/:hash',
 
     const sendEvent = (data: unknown) => { res.write('data: ' + JSON.stringify(data) + '\n\n'); };
 
-    const found = waveformTasks.get(waveformKey(work_id, seq));
+    const found = waveformRegistry.get(taskKey(work_id, seq));
     // 没有进行中的任务：已完成（缓存可读）就告知 done，否则告知 idle（本接口不启动计算）
     if (!found) {
       const cached = await readCachedWaveform(work_id, seq, 'KWAV/' + WAVEFORM_VERSION);
@@ -1121,7 +822,7 @@ router.get('/calculate/waveform/stream_notify/:id/:hash',
       res.end();
       return;
     }
-    const task: WaveformTask = found;
+    const task: TaskHandle = found;
 
     let closed = false;
     const heartbeat = setInterval(() => { if (!closed) res.write(': keep-alive\n\n'); }, 15000);
@@ -1132,7 +833,7 @@ router.get('/calculate/waveform/stream_notify/:id/:hash',
       task.emitter.removeListener('progress', onProgress);
       req.removeListener('close', cleanup);
     }
-    function onProgress(info: WaveformTaskProgress): void {
+    function onProgress(info: TaskInfo): void {
       if (closed) return;
       sendEvent(info);
       if (info.state === 'done' || info.state === 'failed') {
@@ -1212,5 +913,8 @@ router.get('/calculate/waveform/:id/:hash',
     }
   }
 );
+
+// 非阻塞处理接口（transcode / loudnorm 的 status / start / stream_notify）在独立模块中实现并挂载
+router.use('/', createMediaProcessRouter());
 
 export default router;
