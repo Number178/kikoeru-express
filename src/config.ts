@@ -14,7 +14,10 @@ const configPath: string = path.join(configFolderDir, 'config.json');
 import pjson from '../package.json';
 
 // 默认情况下 cover/sqlite/config目录在哪个文件夹
+// KIKOERU_DATA_DIR 可覆盖数据根：测试用它把 config/sqlite/covers 隔离到临时目录，
+// 且 fork 出来的扫描子进程会继承该环境变量，从而与父进程共用同一套临时数据。
 function genDefaultDataPath(): string {
+  if (process.env.KIKOERU_DATA_DIR) return process.env.KIKOERU_DATA_DIR;
   return isUsePkg ? path.join(process.execPath, '..') : path.join(__dirname, '..', '..');
 }
 

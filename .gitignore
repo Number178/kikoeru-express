@@ -140,3 +140,4 @@ dist_*/
 temp/
 pkg-dist/
 .DS_Store
+dist-test/

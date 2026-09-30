@@ -61,8 +61,9 @@
     "lint:fix": "eslint src test --ext .js,.ts --fix",
     "type-check": "tsc --noEmit",
     "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
-    "test": "npm run lint && npm run type-check && node --test --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./scripts/ts-runtime.js --require ./test/setup/isolate.ts \"test/**/*.test.ts\"",
-    "test:watch": "node --test --watch --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./scripts/ts-runtime.js --require ./test/setup/isolate.ts \"test/**/*.test.ts\""
+    "build:test": "tsc -p tsconfig.test.json",
+    "test": "npm run lint && npm run type-check && npm run build:test && node --test --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\"",
+    "test:watch": "node --test --watch --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\""
   },
   "author": "Watanuki-Kimihiro",
   "contributors": [
@@ -143,6 +144,7 @@
     "nodemon": "^2.0.20",
     "serve-index": "^1.9.1",
     "shx": "^0.4.0",
+    "socket.io-client": "^2.5.0",
     "typescript": "^5.3.3"
   }
 }

@@ -1,58 +1,68 @@
 /**
- * 测试环境隔离（由 node --require 预加载，先于任何业务模块执行）。
+ * 测试环境隔离（由 --require 预加载，先于任何业务模块执行）。
  *
- * 为什么需要：
- *  - src/config.ts 在 import 期就读取真实 config/config.json 与 ./sqlite；
- *  - src/database/knexfile.ts 在 import 期用 config.databaseFolderDir 拼出 sqlite 文件路径。
- * 所以必须在业务模块被 require 之前，把 config 的数据目录改到临时目录，避免污染开发数据。
+ * fork 出来的扫描子进程会重新从磁盘读 config，所以隔离不能只改内存，
+ * 必须落到「临时数据根 + 临时配置文件」：
+ *   1. 选/复用临时目录，写入 <root>/config/config.json；
+ *   2. 设 KIKOERU_DATA_DIR=<root>（config.ts 支持），子进程继承后落到同一环境；
+ *   3. 清空 process.execArgv，避免 fork 子进程继承 --test/--require 而把 scanner.js 当测试跑。
  *
- * node --test 每个测试文件都是独立子进程，本模块会在每个进程各执行一次，
- * 于是每个测试文件天然拥有一套独立的临时数据库 / 缓存 / 媒体库。
+ * node --test 每个测试文件独立进程，本模块在每个进程各执行一次。
  */
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-// 这两个 env 必须在 require('../../src/config') 之前设置：
-//  - FREEZE_CONFIG_FILE：禁止把测试配置写回磁盘；
-//  - KNEX_ENV：knex 连接在 import 期按它取配置，指向 development，
-//    否则 NODE_ENV=test 会取到不存在的 knexConnections['test']。
 process.env.FREEZE_CONFIG_FILE = 'true';
 process.env.KNEX_ENV = 'development';
 process.env.NODE_ENV = 'test';
+process.execArgv = [];
 
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { config } = require('../../src/config');
+// 若已由父进程设置（fork 场景）则复用，避免子进程另建一套临时环境
+const inheritedRoot = process.env.KIKOERU_DATA_DIR;
+const createdHere = !inheritedRoot;
+const root = inheritedRoot || path.join(
+  os.tmpdir(),
+  'kikoeru-test-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+);
+process.env.KIKOERU_DATA_DIR = root;
 
-const runId = String(process.pid) + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-export const TEST_ROOT = path.join(os.tmpdir(), 'kikoeru-test-' + runId);
-export const TEST_MEDIA_ROOT = path.join(TEST_ROOT, 'media');
-export const TEST_DB_DIR = path.join(TEST_ROOT, 'sqlite');
+export const TEST_ROOT = root;
+export const TEST_MEDIA_ROOT = path.join(root, 'media');
+export const TEST_DB_DIR = path.join(root, 'sqlite');
 export const TEST_AUDIO_CACHE_DIR = path.join(TEST_DB_DIR, 'audio_cache');
 
 fs.mkdirSync(TEST_MEDIA_ROOT, { recursive: true });
 fs.mkdirSync(TEST_AUDIO_CACHE_DIR, { recursive: true });
+const configDir = path.join(root, 'config');
+fs.mkdirSync(configDir, { recursive: true });
+fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({
+  databaseFolderDir: TEST_DB_DIR,
+  coverFolderDir: path.join(root, 'covers'),
+  rootFolders: [{ name: 'test', type: 'local', path: TEST_MEDIA_ROOT }],
+  dbUseDefaultPath: false,
+  coverUseDefaultPath: false,
+  enableFileWatcher: false,
+  auth: false,
+}, null, 2));
 
-// 重定向所有数据目录到临时目录
+// 让业务模块读到上面的临时配置
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { config } = require('../../src/config');
 config.databaseFolderDir = TEST_DB_DIR;
-config.lyricFolderDir = path.join(TEST_DB_DIR, 'lyrics');
-config.transcodeFolderDir = path.join(TEST_DB_DIR, 'transcode');
-config.transcodeTempFolderDir = path.join(TEST_DB_DIR, 'transcode', 'temp');
 config.audioCacheFolderDir = TEST_AUDIO_CACHE_DIR;
-config.persistentLUFSCachePath = path.join(TEST_DB_DIR, 'LUFSCache.json');
-config.coverFolderDir = path.join(TEST_ROOT, 'covers');
-// 避免任何逻辑再按“默认路径”把目录改回仓库内的 ./sqlite / ./covers
+config.rootFolders = [{ name: 'test', type: 'local', path: TEST_MEDIA_ROOT }];
 config.dbUseDefaultPath = false;
 config.coverUseDefaultPath = false;
 config.enableFileWatcher = false;
 config.auth = false;
-// 只保留一个指向临时目录的本地媒体库
-config.rootFolders = [{ name: 'test', type: 'local', path: TEST_MEDIA_ROOT }];
 
-process.on('exit', () => {
-  try {
-    fs.rmSync(TEST_ROOT, { recursive: true, force: true });
-  } catch {
-    // 清理失败不影响测试结果
-  }
-});
+if (createdHere) {
+  process.on('exit', () => {
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch {
+      // 清理失败不影响测试结果
+    }
+  });
+}
