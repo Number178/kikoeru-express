@@ -6,6 +6,7 @@ export interface SeededTrack {
   seq: number;
   relPath: string;
   duration: number;
+  circleId: number;
 }
 
 export async function seedWorkWithTrack(input: {
@@ -36,7 +37,7 @@ export async function seedWorkWithTrack(input: {
     mtime: 0,
     duration: input.duration,
   });
-  return { workId, seq, relPath: input.relPath, duration: input.duration };
+  return { workId, seq, relPath: input.relPath, duration: input.duration, circleId };
 }
 
 export async function getTrackLufs(workId: number, seq: number): Promise<number | null> {

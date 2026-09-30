@@ -34,6 +34,15 @@ export function postJson(url: string, init?: FetchInit): Promise<HttpResponse> {
   return request(url, { ...(init || {}), method: 'POST' });
 }
 
+/** 发 JSON body 的任意方法（PUT/DELETE 等） */
+export function jsonRequest(url: string, method: string, body?: unknown): Promise<HttpResponse> {
+  return request(url, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
 /** 下载二进制并返回 Buffer（如 KWAV / m4a） */
 export async function getBinary(url: string, init?: FetchInit): Promise<{ status: number; headers: Headers; buffer: Buffer }> {
   const res = await fetch(url, { ...(init || {}), method: 'GET' });

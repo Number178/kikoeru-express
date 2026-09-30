@@ -1,13 +1,15 @@
 /**
- * 测试环境隔离（由 --require 预加载，先于任何业务模块执行）。
+ * 测试环境隔离（由 --require 预加载）。
  *
- * fork 出来的扫描子进程会重新从磁盘读 config，所以隔离不能只改内存，
- * 必须落到「临时数据根 + 临时配置文件」：
- *   1. 选/复用临时目录，写入 <root>/config/config.json；
- *   2. 设 KIKOERU_DATA_DIR=<root>（config.ts 支持），子进程继承后落到同一环境；
+ * 关键点：node --test 的**父进程**也会加载本模块，而父进程设置的环境变量会被
+ * 所有测试文件子进程继承。若父进程也建临时目录并设 KIKOERU_DATA_DIR，所有测试
+ * 文件就会共用同一套临时 DB / 媒体库，互相污染。
+ * 因此只在「测试文件子进程」里建立临时环境（test runner 会注入 NODE_TEST_CONTEXT）。
+ *
+ * 隔离方式（支持 fork 子进程）：
+ *   1. 写 <root>/config/config.json，把 DB / 缓存 / covers 全放临时目录；
+ *   2. 设 KIKOERU_DATA_DIR=<root>（config.ts 支持），fork 出的扫描子进程继承后落到同一环境；
  *   3. 清空 process.execArgv，避免 fork 子进程继承 --test/--require 而把 scanner.js 当测试跑。
- *
- * node --test 每个测试文件独立进程，本模块在每个进程各执行一次。
  */
 import fs from 'fs';
 import os from 'os';
@@ -16,48 +18,52 @@ import path from 'path';
 process.env.FREEZE_CONFIG_FILE = 'true';
 process.env.KNEX_ENV = 'development';
 process.env.NODE_ENV = 'test';
-process.execArgv = [];
 
-// 若已由父进程设置（fork 场景）则复用，避免子进程另建一套临时环境
-const inheritedRoot = process.env.KIKOERU_DATA_DIR;
-const createdHere = !inheritedRoot;
-const root = inheritedRoot || path.join(
-  os.tmpdir(),
-  'kikoeru-test-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
-);
-process.env.KIKOERU_DATA_DIR = root;
+const isTestChild = Boolean(process.env.NODE_TEST_CONTEXT);
 
-export const TEST_ROOT = root;
-export const TEST_MEDIA_ROOT = path.join(root, 'media');
-export const TEST_DB_DIR = path.join(root, 'sqlite');
-export const TEST_AUDIO_CACHE_DIR = path.join(TEST_DB_DIR, 'audio_cache');
+let root = '';
+if (isTestChild) {
+  // fork 子进程不能继承测试运行器参数
+  process.execArgv = [];
 
-fs.mkdirSync(TEST_MEDIA_ROOT, { recursive: true });
-fs.mkdirSync(TEST_AUDIO_CACHE_DIR, { recursive: true });
-const configDir = path.join(root, 'config');
-fs.mkdirSync(configDir, { recursive: true });
-fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({
-  databaseFolderDir: TEST_DB_DIR,
-  coverFolderDir: path.join(root, 'covers'),
-  rootFolders: [{ name: 'test', type: 'local', path: TEST_MEDIA_ROOT }],
-  dbUseDefaultPath: false,
-  coverUseDefaultPath: false,
-  enableFileWatcher: false,
-  auth: false,
-}, null, 2));
+  root = process.env.KIKOERU_DATA_DIR || path.join(
+    os.tmpdir(),
+    'kikoeru-test-' + process.pid + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+  );
+  process.env.KIKOERU_DATA_DIR = root;
 
-// 让业务模块读到上面的临时配置
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const { config } = require('../../src/config');
-config.databaseFolderDir = TEST_DB_DIR;
-config.audioCacheFolderDir = TEST_AUDIO_CACHE_DIR;
-config.rootFolders = [{ name: 'test', type: 'local', path: TEST_MEDIA_ROOT }];
-config.dbUseDefaultPath = false;
-config.coverUseDefaultPath = false;
-config.enableFileWatcher = false;
-config.auth = false;
+  const mediaRoot = path.join(root, 'media');
+  const dbDir = path.join(root, 'sqlite');
+  const audioCacheDir = path.join(dbDir, 'audio_cache');
+  fs.mkdirSync(mediaRoot, { recursive: true });
+  fs.mkdirSync(audioCacheDir, { recursive: true });
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(configDir, { recursive: true });
 
-if (createdHere) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const pkgVersion = require('../../package.json').version as string;
+  fs.writeFileSync(path.join(configDir, 'config.json'), JSON.stringify({
+    version: pkgVersion,
+    databaseFolderDir: dbDir,
+    coverFolderDir: path.join(root, 'covers'),
+    rootFolders: [{ name: 'test', type: 'local', path: mediaRoot }],
+    dbUseDefaultPath: false,
+    coverUseDefaultPath: false,
+    enableFileWatcher: false,
+    auth: false,
+  }, null, 2));
+
+  // 让业务模块读到上面的临时配置
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { config } = require('../../src/config');
+  config.databaseFolderDir = dbDir;
+  config.audioCacheFolderDir = audioCacheDir;
+  config.rootFolders = [{ name: 'test', type: 'local', path: mediaRoot }];
+  config.dbUseDefaultPath = false;
+  config.coverUseDefaultPath = false;
+  config.enableFileWatcher = false;
+  config.auth = false;
+
   process.on('exit', () => {
     try {
       fs.rmSync(root, { recursive: true, force: true });
@@ -66,3 +72,8 @@ if (createdHere) {
     }
   });
 }
+
+export const TEST_ROOT = root;
+export const TEST_MEDIA_ROOT = root ? path.join(root, 'media') : '';
+export const TEST_DB_DIR = root ? path.join(root, 'sqlite') : '';
+export const TEST_AUDIO_CACHE_DIR = root ? path.join(root, 'sqlite', 'audio_cache') : '';
