@@ -278,9 +278,10 @@ async function listWorkFileEntries(loc: WorkLocation, statMissing = true): Promi
     // mtime 统一取整（毫秒）：与旧 memo.mtime 的口径一致，避免浮点误差导致误判「文件已变」
     let mtime = entry.mtimeMs > 0 ? Math.round(entry.mtimeMs) : 0;
     if (statMissing && size === 0 && mtime === 0) {
-      let st = null;
-      try { st = await loc.provider.stat(entry.relPath); } catch { st = null; }
-      if (st) { size = st.size || 0; mtime = st.mtimeMs > 0 ? Math.round(st.mtimeMs) : 0; }
+      try {
+        const st = await loc.provider.stat(entry.relPath);
+        if (st) { size = st.size || 0; mtime = st.mtimeMs > 0 ? Math.round(st.mtimeMs) : 0; }
+      } catch { /* ignore */ }
     }
     items.push({
       relPath,

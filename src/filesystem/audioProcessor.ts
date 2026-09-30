@@ -1,6 +1,4 @@
-import path from 'path';
 import ffmpeg from 'fluent-ffmpeg';
-import fs from 'fs';
 import { getSourceUserAgent } from './backend/sourceUserAgent';
 import { getAudioFileDuration } from './utils';
 import { noop } from 'lodash';

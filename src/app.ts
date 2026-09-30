@@ -25,7 +25,7 @@ import serveIndex from 'serve-index';
 
 dotenv.config();
 
-function makeApp() {
+export function makeApp() {
 
   const app = express();
 
@@ -190,4 +190,7 @@ async function main() {
   runServer(app);
 }
 
-main();
+// 作为入口直接运行时才启动服务；被测试 import 时只导出 makeApp
+if (require.main === module) {
+  main();
+}

@@ -77,12 +77,12 @@ export function deleteTrackCacheFiles(audioCacheFolderDir: string, workId: numbe
  */
 export function deleteOldTranscodeFiles(audioCacheFolderDir: string, maxFiles: number): void {
   console.warn('清理转码缓存, maxFiles = ' + maxFiles + ', root = ' + audioCacheFolderDir);
-  let workDirs: string[] = [];
+  let workDirs: string[];
   try { workDirs = fs.readdirSync(audioCacheFolderDir); } catch { return; }
   const entries: Array<{ fullPath: string; atimeMs: number }> = [];
   for (const work of workDirs) {
     const dir = path.join(audioCacheFolderDir, work, 'transcode');
-    let files: string[] = [];
+    let files: string[];
     try { files = fs.readdirSync(dir); } catch { continue; }
     for (const f of files) {
       const fullPath = path.join(dir, f);
