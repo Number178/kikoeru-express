@@ -229,12 +229,37 @@ function parseEbur128Summary(stderr: string): LoudnormLikeResult {
 }
 
 // 只读版整段测量: ebur128 filter, 不输出归一化音频
-export async function calculateLUFSReadOnly(inputPath: string): Promise<number> {
+// options.onProgress：可选进度回调（0-99）。百分比用「自己 probe 的时长 + ffmpeg timemark」算，
+// 与 convertAudioToM4a 同思路（fluent-ffmpeg 自带的 percent 依赖它内部 probe，远程直链缺 UA 会拿不到）。
+export async function calculateLUFSReadOnly(
+  inputPath: string,
+  options: { onProgress?: (percent: number) => void; durationSec?: number } = {},
+): Promise<number> {
+  const { onProgress } = options;
+  let durationSec = options.durationSec;
+  if (onProgress && !(typeof durationSec === 'number' && durationSec > 0)) {
+    const probed = await getAudioFileDuration(inputPath);
+    durationSec = Number.isFinite(probed) && probed > 0 ? probed : undefined;
+  }
   return new Promise<number>((resolve, reject) => {
     const command = ffmpegRead(inputPath)
       .audioFilters('ebur128=framelog=quiet:peak=sample+true')
       .format("null")
       .output('-');
+
+    let lastReportAt = 0;
+    if (onProgress) {
+      command.on('progress', (progress: ProgressCallbackParam) => {
+        const dur = durationSec;
+        if (!(typeof dur === 'number' && dur > 0)) return;
+        const seconds = timemarkToSeconds(progress.timemark);
+        if (!Number.isFinite(seconds) || seconds < 0) return;
+        const now = Date.now();
+        if (now - lastReportAt < 250) return;
+        lastReportAt = now;
+        onProgress(Math.min(99, Math.floor((seconds / dur) * 100)));
+      });
+    }
 
     // 捕获FFmpeg输出(quiet 模式没有逐帧日志, 只有结束时的汇总, 无需 console.log 转发)
     let stderr = '';

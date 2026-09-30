@@ -51,9 +51,6 @@ function getRecentTranscodeFailure(identifier: string): { message: string; at: n
   return failure;
 }
 
-const lufsCalculateTaskStatus = new Map(); // 记录 lufs 计算任务，避免同一 track 反复计算
-
-
 // GET (stream) a specific track from work folder
 router.get('/stream/:id/:index',
   param('id').isInt(),
@@ -756,8 +753,148 @@ router.post('/pre-transcode/:id/:index',
     }
 });
 
+/** loudnorm 计算任务状态（供 /calculate/loudnorm/stream_notify 通知进度） */
+type LoudnormTaskState = 'queued' | 'running' | 'done' | 'failed';
+interface LoudnormTaskProgress {
+  state: LoudnormTaskState;
+  /** 0-100；拿不到源时长时为 0 */
+  percent: number;
+  error?: string;
+  updatedAt: number;
+}
+interface LoudnormTask {
+  info: LoudnormTaskProgress;
+  emitter: EventEmitter;
+  /** 计算 Promise（并发同 track 复用）；blocking 数据接口 await 它拿结果 */
+  promise: Promise<{ loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> }>;
+}
+/** 进行中 / 刚完成的 loudnorm 计算任务（key = "workId/seq"）；并发同 track 只算一次 */
+const loudnormTasks = new Map<string, LoudnormTask>();
+/** 终态保留时长：让迟到的 stream_notify 订阅者也能立刻拿到 done/failed */
+const LOUDNORM_TASK_KEEP_MS = 60 * 1000;
+
+function loudnormKey(workId: number, seq: number): string {
+  return workId + '/' + seq;
+}
+
+function emitLoudnormProgress(task: LoudnormTask, patch: Partial<LoudnormTaskProgress>): void {
+  task.info = { ...task.info, ...patch, updatedAt: Date.now() };
+  task.emitter.emit('progress', task.info);
+}
+
+/** 整段 ebur128 只读统计，结果（input_i）落 t_track.lufs */
+async function computeAndPersistLoudnorm(workId: number, seq: number, source: string, durationSec: number | undefined, onState: (patch: Partial<LoudnormTaskProgress>) => void): Promise<{ loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> }> {
+  const result = await lightTaskQueue.add(() => {
+    onState({ state: 'running', percent: 0 });
+    return audioProcessor.calculateLUFSReadOnly(source, {
+      durationSec,
+      onProgress: (percent) => onState({ state: 'running', percent }),
+    });
+  });
+  // calculateLUFSReadOnly 实际 resolve 的是 loudnorm 同结构对象（类型上标注为 number）
+  const loudnorm = result as unknown as { input_i?: string } & Record<string, unknown>;
+  const lufsValue = Number(loudnorm && loudnorm.input_i);
+  if (Number.isFinite(lufsValue)) {
+    await trackStore.updateTrackLufs(workId, seq, lufsValue);
+  }
+  return { loudnorm, peakLevels: [] };
+}
+
+/**
+ * 启动（或复用）该 track 的后台 loudnorm 计算。并发同 track 只算一次；只维护状态，不阻塞请求。
+ * 进度由 /calculate/loudnorm/stream_notify 订阅。
+ */
+function startLoudnormTask(workId: number, seq: number, source: string, durationSec: number | undefined): LoudnormTask {
+  const key = loudnormKey(workId, seq);
+  const existing = loudnormTasks.get(key);
+  if (existing && (existing.info.state === 'queued' || existing.info.state === 'running')) return existing;
+
+  const task: LoudnormTask = {
+    info: { state: 'queued', percent: 0, updatedAt: Date.now() },
+    emitter: new EventEmitter(),
+    promise: undefined as unknown as LoudnormTask['promise'],
+  };
+  task.emitter.setMaxListeners(0);
+  loudnormTasks.set(key, task);
+  // task 已就绪后再启动计算（onState 可能在 add() 内同步回调，必须保证 task 已存在）
+  task.promise = computeAndPersistLoudnorm(workId, seq, source, durationSec, (patch) => emitLoudnormProgress(task, patch));
+
+  const done = (patch: Partial<LoudnormTaskProgress>) => {
+    emitLoudnormProgress(task, patch);
+    setTimeout(() => { if (loudnormTasks.get(key) === task) loudnormTasks.delete(key); }, LOUDNORM_TASK_KEEP_MS).unref?.();
+  };
+  void task.promise.then(
+    () => done({ state: 'done', percent: 100 }),
+    (err: Error) => done({ state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
+  );
+  return task;
+}
+
+/**
+ * loudnorm 计算进度通知（SSE）。本身不发起计算，只订阅 startLoudnormTask 维护的进度：
+ *   客户端在发起 /calculate/loudnorm（该接口仍是阻塞式、行为不变）的同时连到这里看进度；
+ *   收到 done 即数据接口也即将/已经返回结果。
+ * 事件: data: {"state":"queued|running|done|failed","percent":0-100,"error"?}
+ */
+router.get('/calculate/loudnorm/stream_notify/:id/:hash',
+  param('id').isInt(),
+  param('hash').isInt(),
+  async (req, res) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = Number(req.params.id);
+    const seq = Number(req.params.hash);
+
+    const trackRow = await trackStore.getTrackRow(work_id, seq);
+    if (!trackRow) {
+      res.status(404).send({ error: `找不到 track: ${work_id}/${seq}` });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+
+    const sendEvent = (data: unknown) => { res.write('data: ' + JSON.stringify(data) + '\n\n'); };
+
+    const found = loudnormTasks.get(loudnormKey(work_id, seq));
+    // 没有进行中的任务：已完成（t_track.lufs 可读）就告知 done，否则告知 idle（本接口不启动计算）
+    if (!found) {
+      const fresh = await trackStore.getTrackRow(work_id, seq);
+      sendEvent(fresh && fresh.lufs !== null && fresh.lufs !== undefined ? { state: 'done', percent: 100 } : { state: 'idle', percent: 0 });
+      res.end();
+      return;
+    }
+    const task: LoudnormTask = found;
+
+    let closed = false;
+    const heartbeat = setInterval(() => { if (!closed) res.write(': keep-alive\n\n'); }, 15000);
+    function cleanup(): void {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      task.emitter.removeListener('progress', onProgress);
+      req.removeListener('close', cleanup);
+    }
+    function onProgress(info: LoudnormTaskProgress): void {
+      if (closed) return;
+      sendEvent(info);
+      if (info.state === 'done' || info.state === 'failed') {
+        cleanup();
+        res.end();
+      }
+    }
+
+    req.on('close', cleanup);
+    task.emitter.on('progress', onProgress);
+    onProgress(task.info);
+  }
+);
+
 // 计算音频文件的响度 loudnorm（整段 ebur128 只读统计，input_i 即 LUFS）。
 // 结果落 t_track.lufs（惰性重建），命中直接返回；旧 peakLevels 由 waveform 取代，恒为空数组以保持响应形状。
+// 本接口行为不变（阻塞到算完再返回）；进度另经 /calculate/loudnorm/stream_notify/:id/:hash（SSE）通知。
 router.get('/calculate/loudnorm/:id/:hash',
   param('id').isInt(),
   param('hash').isInt(),
@@ -789,7 +926,6 @@ router.get('/calculate/loudnorm/:id/:hash',
       // 本地库给绝对路径；远程库给签名直链，ffmpeg/ffprobe 原生支持 http(s) 输入
       const localPath = loc.provider.getLocalPath(rootRelPath);
       const source = localPath || await loc.provider.resolveSource(rootRelPath);
-      const taskKey = `${work_id}/${seq}`;
 
       const emptyLoudnorm = {
         input_i: '', input_tp: '', input_lra: '', input_thresh: '',
@@ -807,39 +943,14 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
-      // 同一 track 计算去重：等待进行中的任务，若已完成则命中缓存
-      if (lufsCalculateTaskStatus.has(taskKey)) {
-        await lufsCalculateTaskStatus.get(taskKey);
-        const fresh = await trackStore.getTrackRow(work_id, seq);
-        if (fresh && fresh.lufs !== null && fresh.lufs !== undefined) {
-          res.send(fromCache(fresh.lufs));
-          return;
-        }
-      }
+      console.log("start computing loudnorm for: ", `${work_id}/${seq}`);
+      const durationSec = (trackRow.duration === null || trackRow.duration === undefined) ? undefined : Number(trackRow.duration);
+      // 并发同 track 复用同一个计算任务（等价于原 lufsCalculateTaskStatus 的去重）
+      const task = startLoudnormTask(work_id, seq, source, durationSec);
+      const payload = await task.promise;
+      console.log("finished computing loudnorm for: ", `${work_id}/${seq}`, (payload.loudnorm as { input_i?: string } | undefined)?.input_i);
 
-      console.log("start computing loudnorm for: ", taskKey);
-      const loudnormComputeTask = lightTaskQueue.add(async () => {
-        return await audioProcessor.calculateLUFSReadOnly(source); // 整段单遍 ebur128 只读统计
-      });
-      lufsCalculateTaskStatus.set(taskKey, loudnormComputeTask);
-
-      let loudnorm: unknown;
-      try {
-        loudnorm = await loudnormComputeTask;
-      } finally {
-        // 无论成功失败都要摘掉"进行中"标记，避免失败后该 key 永久卡住
-        lufsCalculateTaskStatus.delete(taskKey);
-      }
-
-      // calculateLUFSReadOnly 实际 resolve 的是 loudnorm 同结构对象（类型上标注为 number）
-      const result = loudnorm as { input_i?: string } & Record<string, unknown>;
-      const lufsValue = Number(result && result.input_i);
-      if (Number.isFinite(lufsValue)) {
-        await trackStore.updateTrackLufs(work_id, seq, lufsValue);
-      }
-      console.log("finished computing loudnorm for: ", taskKey, result && result.input_i);
-
-      res.send({ loudnorm: result, peakLevels: [] });
+      res.send(payload);
     } catch(e) {
       next(e);
     }
