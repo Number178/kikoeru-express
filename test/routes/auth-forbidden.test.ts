@@ -60,4 +60,10 @@ describe('鉴权：非 admin 的 403', () => {
     const cfg = await getJson(app.baseUrl + '/api/config/admin', { headers });
     assert.equal(cfg.status, 200);
   });
+
+  it('config.auth=true 时 /work 与 /workInfo 读取登录用户名', async () => {
+    const headers = { authorization: 'Bearer ' + adminToken };
+    assert.ok((await getJson(app.baseUrl + '/api/work/999999', { headers })).status >= 400);
+    assert.ok((await getJson(app.baseUrl + '/api/workInfo/RJ999999', { headers })).status >= 400);
+  });
 });

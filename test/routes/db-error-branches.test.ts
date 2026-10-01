@@ -3,7 +3,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { getJson, postJson, jsonRequest } from '../helpers/http';
+import { getJson, postJson, jsonRequest, request } from '../helpers/http';
 import { knex } from '../../src/database/db';
 
 describe('数据库故障时的错误分支', () => {
@@ -29,6 +29,19 @@ describe('数据库故障时的错误分支', () => {
       body: JSON.stringify({ name: 'admin', password: 'admin' }),
     });
     assert.equal(login.status, 500);
+
+    // metadata：作品相关路由的 catch
+    assert.equal((await getJson(app.baseUrl + '/api/work/1/fileinfo')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/work/1/trackinfo')).status, 500);
+    assert.equal((await request(app.baseUrl + '/api/work/1', { method: 'DELETE' })).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/work/1/cover')).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/work/scan/1')).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/work/fix/gbk/1')).status, 500);
+
+    // metadata：列表/搜索/按社团取作品 catch
+    assert.equal((await getJson(app.baseUrl + '/api/works')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/search?keyword=x')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/circles/0/works')).status, 500);
 
     // credentials：GET users catch + POST/PUT/DELETE 的 next(err)
     assert.equal((await getJson(app.baseUrl + '/api/credentials/users')).status, 500);
