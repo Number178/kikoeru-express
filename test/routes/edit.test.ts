@@ -37,6 +37,29 @@ describe('edit 作品编辑', { skip: ffmpegAvailable ? false : 'ffmpeg 不可�
     assert.match(res.text, /jpeg/);
   });
 
+  it('POST /edit/work/:id 更新 tags/vas/circle', async () => {
+    const seeded = await seedWorkWithTrack({ ...createSineWav(2), title: 'MetaEdit', duration: 2 });
+    const res = await jsonRequest(app.baseUrl + '/api/edit/work/' + seeded.workId, 'POST', {
+      title: 'MetaEdited',
+      tags: [{ id: 0, name: 'custom-tag' }],
+      vas: [{ id: 0, name: 'custom-va' }],
+      circle: { id: 0, name: 'custom-circle' },
+    });
+    assert.equal(res.status, 200);
+
+    const detail = await getJson(app.baseUrl + '/api/work/' + seeded.workId);
+    const body = detail.body as {
+      title?: string;
+      tags?: Array<{ name: string }>;
+      vas?: Array<{ name: string }>;
+      circle?: { name?: string };
+    };
+    assert.equal(body.title, 'MetaEdited');
+    assert.ok((body.tags || []).some((t) => t.name === 'custom-tag'), '应包含自定义标签');
+    assert.ok((body.vas || []).some((v) => v.name === 'custom-va'), '应包含自定义声优');
+    assert.equal(body.circle?.name, 'custom-circle');
+  });
+
   it('POST /edit/recover/img/:id 无原始封面时返回 success:false', async () => {
     const seeded = await seedWorkWithTrack({ ...createSineWav(2), title: 'RecoverCover', duration: 2 });
     const res = await jsonRequest(app.baseUrl + '/api/edit/recover/img/' + seeded.workId, 'POST', {});

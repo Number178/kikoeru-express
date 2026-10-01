@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { request } from '../helpers/http';
+import { getJson, request } from '../helpers/http';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 import { config } from '../../src/config';
@@ -34,6 +34,17 @@ describe('media 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' },
     const res = await request(app.baseUrl + '/api/media/stream/' + seeded.workId + '/1');
     assert.equal(res.status, 200);
     assert.match(res.text, /hello/);
+  });
+
+  it('未知 work / track 的歌词与媒体接口返回 500', async () => {
+    assert.equal((await getJson(app.baseUrl + '/api/media/query-lrc/999999/0')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/media/check-lrc/999999/0')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/media/fetch-lrc/999999/0/0')).status, 500);
+
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'UnknownSeq', duration: 2 });
+    assert.equal((await getJson(app.baseUrl + '/api/media/query-lrc/' + seeded.workId + '/99')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/99')).status, 500);
   });
 
   it('offloadMedia 打开时 stream 走 302', async () => {
