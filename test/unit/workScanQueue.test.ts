@@ -1,6 +1,8 @@
 /** workScanQueue 的入队 / 子进程上报 / 批量取消分支。 */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
@@ -12,6 +14,7 @@ import {
   cancelBulkWorkScan,
   waitForWorkScanQueueIdle,
   getWorkScanQueueStatus,
+  getWorkScanLogs,
   normalizeWorkScanReason,
   SCAN_CHILD_ENV,
 } from '../../src/filesystem/workScanQueue';
@@ -125,5 +128,28 @@ describe('workScanQueue', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }
     const res = await enqueueAllWorksForScan(['no-such-root-folder-xyz']);
     assert.equal(res.started, false);
     assert.equal(res.total, 0);
+  });
+
+  it('扫描时歌词状态变化会记一条日志', async () => {
+    const fx = createSineWav(1);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LyricStatusChange', duration: 1 });
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'lyric.lrc'), '[00:00.00]x');
+    requestWorkScan(seeded.workId, 'manual-rescan');
+    await waitForWorkScanQueueIdle();
+    assert.ok(getWorkScanLogs().some((l) => l.message.includes('歌词状态发生改变')));
+  });
+
+  it('recent 记录超过上限时裁剪到 10 条', async () => {
+    const ids = Array.from({ length: 14 }, (_, i) => 900000 + i);
+    enqueueWorkScan(ids);
+    await waitForWorkScanQueueIdle();
+    assert.equal(getWorkScanQueueStatus().recent.length, 10);
+  });
+
+  it('enqueueAllWorksForScan：不传 rootFolders 时扫描全部媒体库', async () => {
+    const res = await enqueueAllWorksForScan([]);
+    assert.equal(res.started, true);
+    cancelBulkWorkScan();
+    await waitForWorkScanQueueIdle();
   });
 });
