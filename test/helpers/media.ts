@@ -45,6 +45,25 @@ export function createSineWav(durationSec = 2, freq = 440): MediaFixture {
   return { workDir, relPath, absPath, ext: '.wav' };
 }
 
+/** 生成单声道正弦波 flac（用于验证 .flac 的 content-type 分支） */
+export function createFlac(durationSec = 2, freq = 440): MediaFixture {
+  const workDir = newWorkDir();
+  const relPath = 'track.flac';
+  const absDir = path.join(TEST_MEDIA_ROOT, workDir);
+  fs.mkdirSync(absDir, { recursive: true });
+  const absPath = path.join(absDir, relPath);
+  execFileSync('ffmpeg', [
+    '-y',
+    '-f', 'lavfi',
+    '-i', 'sine=frequency=' + freq + ':duration=' + durationSec,
+    '-ac', '1',
+    '-ar', '44100',
+    '-f', 'flac',
+    absPath,
+  ], { stdio: 'ignore' });
+  return { workDir, relPath, absPath, ext: '.flac' };
+}
+
 /** 生成左右声道不同频率的立体声 wav（用于验证 L/R 差异） */
 export function createStereoWav(durationSec = 2, leftFreq = 440, rightFreq = 880): MediaFixture {
   const workDir = newWorkDir();
