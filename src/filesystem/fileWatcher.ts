@@ -1,9 +1,9 @@
-import watcher from '@parcel/watcher';
-import path from 'path';
-import fs from 'fs';
+import { subscribe } from '@parcel/watcher';
+import { relative as pathRelative, sep } from 'path';
+import { statSync } from 'fs';
 import { config, LocalRootFolder } from '../config';
-import * as db from '../database/db';
-import * as idConverter from './idConverter';
+import { knex } from '../database/db';
+import { codeToIdNumber } from './idConverter';
 import { processFolder } from './scannerModules';
 import { scanTaskQueue } from '../utils/TaskQueue';
 import { tryMatchWorkCodeFromTopPath, ScanFolder } from './utils';
@@ -18,9 +18,9 @@ function debounceDelayMs(): number {
 const pendingFolderChanges = new Map();
 
 function getDepth(rootPath: string, targetPath: string) {
-  const relative = path.relative(rootPath, targetPath);
+  const relative = pathRelative(rootPath, targetPath);
   if (relative === targetPath) return 0;
-  return relative.split(path.sep).length;
+  return relative.split(sep).length;
 }
 
 function buildIgnorePatterns(maxDepth: number) {
@@ -34,7 +34,7 @@ function buildIgnorePatterns(maxDepth: number) {
 
 function isDirectory(filePath: string) {
   try {
-    return fs.statSync(filePath).isDirectory();
+    return statSync(filePath).isDirectory();
   } catch {
     return false;
   }
@@ -52,9 +52,9 @@ function isValidFolderEvent(event: { type: string; path: string }) {
 async function handleFolderAdd(rootFolderName: string, code: string, codeFolderPath: string, eventType: string) {
   console.log(`[FileWatcher][eventType:${eventType}] 处理作品文件夹: ${codeFolderPath}, Code: ${code}`);
 
-  const workId = idConverter.codeToIdNumber(code);
+  const workId = codeToIdNumber(code);
 
-  const existingWork = await db.knex('t_work')
+  const existingWork = await knex('t_work')
     .where('id', '=', workId)
     .first();
 
@@ -79,8 +79,8 @@ async function handleExistingWork(rootFolderName: string, code: string, codeFold
 
   if (!workFolderExists) {
     console.log(`[FileWatcher] 数据库中作品 ${code} 的原始文件夹已不存在（${existingWork.root_folder}/${existingWork.dir}），更新为新的路径: ${codeFolderPath}`);
-    await db.knex('t_work')
-      .where('id', '=', idConverter.codeToIdNumber(code))
+    await knex('t_work')
+      .where('id', '=', codeToIdNumber(code))
       .update({
         root_folder: rootFolderName,
         dir: codeFolderPath
@@ -176,7 +176,7 @@ async function processWatcherEvents(rootFolder: { name: string; path: string }, 
     const absolutePath = event.path;
     if (!isDirectory(absolutePath)) continue;
 
-    const relativePath = path.relative(rootFolder.path, absolutePath).split(path.sep).join('/');
+    const relativePath = pathRelative(rootFolder.path, absolutePath).split(sep).join('/');
     if (!isWithinDepthLimit(rootFolder.path, absolutePath, maxDepth)) {
       console.log(`[FileWatcher] 超过递归深度限制 (${getDepth(rootFolder.path, absolutePath)} > ${maxDepth}), 忽略: ${relativePath}`);
       continue;
@@ -189,13 +189,16 @@ async function processWatcherEvents(rootFolder: { name: string; path: string }, 
   scheduleDebounceFlush();
 }
 
-async function watchRootFolder(rootFolder: { name: string; path: string }) {
+async function watchRootFolder(
+  rootFolder: { name: string; path: string },
+  subscribeFn: typeof subscribe = subscribe,
+) {
   const ignorePatterns = buildIgnorePatterns(config.scannerMaxRecursionDepth);
   console.log(`[FileWatcher] 监听文件夹: ${rootFolder.path} (${rootFolder.name})`);
   console.log(`[FileWatcher] depthIgnorePattern: ${ignorePatterns[ignorePatterns.length - 1]}`);
 
   try {
-    void watcher.subscribe(rootFolder.path, (err, events) => {
+    void subscribeFn(rootFolder.path, (err, events) => {
       if (err) {
         console.error(`[FileWatcher] 监听错误: ${err.message}`);
         return;
@@ -235,5 +238,22 @@ async function stopWatcher() {
 
 export {
   startWatcher,
-  stopWatcher
+  stopWatcher,
+  // 以下导出仅用于单元测试（行为不变）
+  debounceDelayMs,
+  pendingFolderChanges,
+  getDepth,
+  buildIgnorePatterns,
+  isDirectory,
+  isWithinDepthLimit,
+  isValidFolderEvent,
+  handleFolderAdd,
+  handleExistingWork,
+  handleNewWork,
+  collectFolderChange,
+  normalizeAndGetUniqueCodes,
+  flushPendingChanges,
+  scheduleDebounceFlush,
+  processWatcherEvents,
+  watchRootFolder,
 };

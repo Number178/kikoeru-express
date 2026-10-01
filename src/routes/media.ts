@@ -1,7 +1,7 @@
 import express from 'express';
 const router = express.Router();
 import { config } from '../config';
-import * as db from '../database/db';
+import { knex, getTranslateTasks } from '../database/db';
 import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
@@ -13,10 +13,10 @@ import { isValidRequest } from './utils/validate';
 import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
-import * as audioProcessor from '../filesystem/audioProcessor';
+import { genTranscodeTaskIdentifier } from '../filesystem/audioProcessor';
 import { heavyTaskQueue } from '../utils/TaskQueue';
-import * as trackStore from '../database/trackStore';
-import * as audioCache from '../filesystem/audioCache';
+import { getTrackRow, updateTrackWaveform } from '../database/trackStore';
+import { genWaveformPath, relativeWaveformPath } from '../filesystem/audioCache';
 import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
 import type { AudioWaveform } from '../filesystem/audioWaveform';
 import { encodeAudioWaveform, decodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
@@ -43,7 +43,7 @@ router.get('/stream/:id/:index',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
+    knex('t_work')
       .select('root_folder', 'dir')
       .where('id', '=', req.params.id)
       .first()
@@ -119,7 +119,7 @@ router.get('/download/:id/:index',
   (req, res, next) => {
     if(!isValidRequest(req, res)) return;
 
-    db.knex('t_work')
+    knex('t_work')
       .select('root_folder', 'dir')
       .where('id', '=', req.params.id)
       .first()
@@ -173,7 +173,7 @@ router.get('/query-lrc/:id/:index',
     const track_index = req.params.index;
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -203,7 +203,7 @@ router.get('/query-lrc/:id/:index',
       }));
       console.log("[find-lrc] tracks: ", lyricTracks);
 
-      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
+      const aiLrcTaskList = await getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
       const aiLrcTrackList = aiLrcTaskList.map(task => {
         const pp = path.parse(task.audio_path);
         const mockExt = ".lrc";
@@ -269,7 +269,7 @@ router.get('/fetch-lrc/:id/:hash/:ai',
     const is_ai_lyric = Number(req.params.ai) == 1;
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -338,7 +338,7 @@ router.post('/save-lrc/:id',
     }
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -393,7 +393,7 @@ router.get('/check-lrc/:id/:index',
     const track_index = req.params.index;
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -423,7 +423,7 @@ router.get('/check-lrc/:id/:index',
       }));
       console.log("[find-lrc] tracks: ", lyricTracks);
 
-      const aiLrcTaskList = await db.getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
+      const aiLrcTaskList = await getTranslateTasks(work_id, null, [AILyricTaskStatus.SUCCESS]);
       const aiLrcTrackList = aiLrcTaskList.map(task => {
         const pp = path.parse(task.audio_path);
         const mockExt = ".lrc";
@@ -528,7 +528,7 @@ router.get('/transcode/:id/:index',
     const hashIndex = parseInt(req.params.index);
     const targetBitRate = parseSafeInt(req.query.bitRate, 128);
 
-    const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+    const transcodeTaskIdentifier = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
     // 有正在进行的转码任务，循环等待，直到转码结束（成功 或者 失败）
     // 必须设置等待上限：上游文件异常等场景下，无上限等待会把请求永久挂住
@@ -589,7 +589,7 @@ router.get('/pre-transcode/:id/:index',
   }
 
   // 检查是否有正在进行中的转码任务，并返回对应的进度
-  const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+  const transcodeTaskIdentifier = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
   const active = transcodeRegistry.getActive(transcodeTaskIdentifier);
   if (!active) {
@@ -613,7 +613,7 @@ router.post('/pre-transcode/:id/:index',
     const workId = parseInt(req.params.id);
     const hashIndex = parseInt(req.params.index);
     const targetBitRate = parseSafeInt(req.query.bitRate, 128);
-    const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+    const transcodeTaskIdentifier = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
     const active = transcodeRegistry.getActive(transcodeTaskIdentifier);
     let isInTranscoding = Boolean(active);
@@ -649,7 +649,7 @@ router.get('/calculate/loudnorm/:id/:hash',
     const seq = Number(req.params.hash);
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -660,7 +660,7 @@ router.get('/calculate/loudnorm/:id/:hash',
         return;
       }
 
-      const trackRow = await trackStore.getTrackRow(work_id, seq);
+      const trackRow = await getTrackRow(work_id, seq);
       if (!trackRow) {
         res.status(404).send({ error: `找不到 track: ${work_id}/${seq}` });
         return;
@@ -693,7 +693,7 @@ router.get('/calculate/loudnorm/:id/:hash',
       const active = loudnormRegistry.getActive(loudnormTaskKey);
       if (active) {
         await active.promise;
-        const fresh = await trackStore.getTrackRow(work_id, seq);
+        const fresh = await getTrackRow(work_id, seq);
         if (fresh && fresh.lufs !== null && fresh.lufs !== undefined) {
           res.send(fromCache(fresh.lufs));
           return;
@@ -738,7 +738,7 @@ function sendWaveform(res: express.Response, buffer: Buffer): void {
 
 /** 只读缓存：命中返回解码结果，未命中/读盘失败返回 null（不发起计算） */
 async function readCachedWaveform(workId: number, seq: number, wantFormat: string): Promise<{ buffer: Buffer; waveform: AudioWaveform } | null> {
-  const row = await trackStore.getTrackRow(workId, seq);
+  const row = await getTrackRow(workId, seq);
   if (!row || !row.waveform_path || row.waveform_format !== wantFormat) return null;
   const abs = path.join(config.audioCacheFolderDir, row.waveform_path);
   try {
@@ -758,12 +758,12 @@ async function computeAndPersistWaveform(workId: number, seq: number, source: st
   });
   const buffer = encodeAudioWaveform(waveform);
   try {
-    const abs = audioCache.genWaveformPath(config.audioCacheFolderDir, workId, seq);
+    const abs = genWaveformPath(config.audioCacheFolderDir, workId, seq);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     const tmp = abs + '.tmp';
     fs.writeFileSync(tmp, buffer);
     fs.renameSync(tmp, abs);
-    await trackStore.updateTrackWaveform(workId, seq, audioCache.relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
+    await updateTrackWaveform(workId, seq, relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
   } catch (e) {
     console.error('persist waveform failed: ', e);
   }
@@ -800,7 +800,7 @@ router.get('/calculate/waveform/stream_notify/:id/:hash',
     const work_id = Number(req.params.id);
     const seq = Number(req.params.hash);
 
-    const trackRow = await trackStore.getTrackRow(work_id, seq);
+    const trackRow = await getTrackRow(work_id, seq);
     if (!trackRow) {
       res.status(404).send({ error: '找不到 track: ' + work_id + '/' + seq });
       return;
@@ -858,7 +858,7 @@ router.get('/calculate/waveform/:id/:hash',
     const seq = Number(req.params.hash);
 
     try {
-      const trackRow = await trackStore.getTrackRow(work_id, seq);
+      const trackRow = await getTrackRow(work_id, seq);
       if (!trackRow) {
         res.status(404).send({ error: '找不到 track: ' + work_id + '/' + seq });
         return;
@@ -885,7 +885,7 @@ router.get('/calculate/waveform/:id/:hash',
 
       // 2) 未就绪：解析源路径并在后台启动计算（并发同 track 去重），返回 202 not_ready。
       //    进度由 /calculate/waveform/stream_notify 通知；完成后客户端重新请求本接口。
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();

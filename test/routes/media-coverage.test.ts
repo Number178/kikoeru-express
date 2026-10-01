@@ -1,0 +1,158 @@
+/**
+ * media 路由补充覆盖：resolveWork 返回空的 500 分支、check-lrc 的 AI/扩展名/srt 分支、
+ * pre-transcode 的异常与已在转码分支、loudnorm 进行中任务分支、waveform 缓存损坏回退。
+ * 通过替换 media-process / registry 的导出触发正常请求难以到达的分支。
+ */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import { startTestApp } from '../helpers/app';
+import type { TestApp } from '../helpers/app';
+import { getJson, request, jsonRequest } from '../helpers/http';
+import { collectSse, eventStates } from '../helpers/sse';
+import { createSineWav, hasFfmpeg } from '../helpers/media';
+import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
+import { knex } from '../../src/database/db';
+import { WAVEFORM_VERSION } from '../../src/filesystem/waveformCodec';
+import * as registry from '../../src/filesystem/backend/registry';
+import * as mediaProcess from '../../src/routes/media-process';
+
+interface MutableRegistry { resolveWork: () => null }
+interface MutableMediaProcess {
+  doTranscodeOrReadFromCache: (...a: unknown[]) => Promise<unknown>;
+  runTranscodeTask: (...a: unknown[]) => Promise<unknown>;
+  startLoudnormTask: (...a: unknown[]) => unknown;
+  transcodeRegistry: { getActive: (...a: unknown[]) => unknown };
+  loudnormRegistry: { getActive: (...a: unknown[]) => unknown };
+}
+
+const registryModule = registry as unknown as MutableRegistry;
+const mp = mediaProcess as unknown as MutableMediaProcess;
+
+describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' }, () => {
+  let app: TestApp;
+  before(async () => { app = await startTestApp(); });
+  after(async () => { await app.close(); });
+
+  it('resolveWork 返回空时各接口走 else/500 分支', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LocNull', duration: 2 });
+    const original = registryModule.resolveWork;
+    registryModule.resolveWork = () => null;
+    try {
+      const base = app.baseUrl + '/api/media';
+      assert.equal((await request(base + '/stream/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await request(base + '/download/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await getJson(base + '/query-lrc/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await getJson(base + '/fetch-lrc/' + seeded.workId + '/0/0')).status, 500);
+      assert.equal((await jsonRequest(base + '/save-lrc/' + seeded.workId, 'POST', { writePath: 'a.vtt', lrc: [] })).status, 500);
+      assert.equal((await getJson(base + '/check-lrc/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await getJson(base + '/calculate/loudnorm/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await getJson(base + '/calculate/waveform/' + seeded.workId + '/0')).status, 500);
+    } finally {
+      registryModule.resolveWork = original;
+    }
+  });
+
+  it('check-lrc 命中并读取 AI 歌词', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'CheckAi', duration: 2 });
+    const lyricBase = app.baseUrl + '/api/lyric';
+    const created = await jsonRequest(lyricBase + '/translate/' + seeded.workId + '/0', 'PUT', {});
+    const taskId = (created.body as { id: number }).id;
+    const acquired = await jsonRequest(lyricBase + '/translate/acquire', 'POST', { worker_name: 'w-check-ai' });
+    const secret = (acquired.body as { secret: string }).secret;
+    const finish = await jsonRequest(lyricBase + '/translate/finish', 'POST', {
+      id: taskId, secret, success: true, lrc_content: '# ai\n[00:00.00]hello\n',
+    });
+    assert.equal(finish.status, 200);
+
+    const res = await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/0');
+    assert.equal(res.status, 200);
+    assert.equal((res.body as { result?: boolean }).result, true);
+    assert.ok(Array.isArray((res.body as { lrc?: unknown[] }).lrc));
+  });
+
+  it('check-lrc 处理带音频扩展名的歌词文件名', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'CheckExt', duration: 2 });
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'track.mp3.lrc'), '[00:00.00]hello\n');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'track.mp3.lrc', ext: '.lrc', fileType: 'text' });
+
+    const res = await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/0');
+    assert.equal(res.status, 200);
+    assert.equal((res.body as { result?: boolean }).result, true);
+  });
+
+  it('check-lrc 解析 srt 歌词', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'CheckSrt', duration: 2 });
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'track.srt'), '1\n00:00:00,000 --> 00:00:01,000\nhi\n');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'track.srt', ext: '.srt', fileType: 'text' });
+
+    const res = await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/0');
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray((res.body as { lrc?: unknown[] }).lrc));
+  });
+
+  it('pre-transcode：缓存读取抛错 / 已在转码 / 启动失败', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'PreTcPatch', duration: 2 });
+    const base = app.baseUrl + '/api/media';
+    const origCache = mp.doTranscodeOrReadFromCache;
+    const origGetActive = mp.transcodeRegistry.getActive;
+    const origRun = mp.runTranscodeTask;
+    try {
+      mp.doTranscodeOrReadFromCache = async () => { throw new Error('no file'); };
+      const pre = await getJson(base + '/pre-transcode/' + seeded.workId + '/0?bitRate=96');
+      assert.equal(pre.status, 200);
+      assert.equal((pre.body as { ready?: boolean }).ready, false);
+
+      mp.transcodeRegistry.getActive = () => ({ info: { percent: 10, extra: null } });
+      const post = await request(base + '/pre-transcode/' + seeded.workId + '/0?bitRate=96', { method: 'POST' });
+      assert.equal(post.status, 200);
+      assert.equal((post.body as { alreadyTranscoding?: boolean }).alreadyTranscoding, true);
+
+      mp.transcodeRegistry.getActive = () => undefined;
+      mp.runTranscodeTask = async () => { throw new Error('transcode boom'); };
+      const post2 = await request(base + '/pre-transcode/' + seeded.workId + '/0?bitRate=96', { method: 'POST' });
+      assert.equal(post2.status, 200);
+      assert.equal((post2.body as { alreadyTranscoding?: boolean }).alreadyTranscoding, false);
+    } finally {
+      mp.doTranscodeOrReadFromCache = origCache;
+      mp.transcodeRegistry.getActive = origGetActive;
+      mp.runTranscodeTask = origRun;
+    }
+  });
+
+  it('loudnorm：已有进行中任务时等待后返回', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnActive', duration: 2 });
+    const origGetActive = mp.loudnormRegistry.getActive;
+    const origStart = mp.startLoudnormTask;
+    try {
+      mp.loudnormRegistry.getActive = () => ({ promise: Promise.resolve(), info: { percent: 50, extra: null } });
+      mp.startLoudnormTask = () => ({ promise: Promise.resolve({ loudnorm: { input_i: '-1.00' }, peakLevels: [] }) });
+      const res = await getJson(app.baseUrl + '/api/media/calculate/loudnorm/' + seeded.workId + '/0');
+      assert.equal(res.status, 200);
+    } finally {
+      mp.loudnormRegistry.getActive = origGetActive;
+      mp.startLoudnormTask = origStart;
+    }
+  });
+
+  it('waveform：缓存文件损坏时回退为 idle', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'WfBadCache', duration: 2 });
+    await knex('t_track')
+      .where({ work_id: seeded.workId, seq: 0 })
+      .update({ waveform_path: 'broken.kwav', waveform_format: 'KWAV/' + WAVEFORM_VERSION });
+
+    const evs = await collectSse(app.baseUrl + '/api/media/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+      timeoutMs: 10000,
+      until: (e) => eventStates(e).length > 0,
+    });
+    assert.ok(eventStates(evs).includes('idle'));
+  });
+});
