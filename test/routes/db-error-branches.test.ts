@@ -54,5 +54,18 @@ describe('数据库故障时的错误分支', () => {
     assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'POST', { name: 'user99', password: 'secret', group: 'user' })).status, 500);
     assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'PUT', { name: 'user99', newPassword: 'secret' })).status, 500);
     assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'DELETE', { users: [{ name: 'user99' }] })).status, 500);
+
+    // translate：各接口 catch / next(err)
+    const lyric = app.baseUrl + '/api/lyric';
+    assert.equal((await getJson(lyric + '/translate?page=1&status=[]')).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/1/0', 'PUT', {})).status, 500);
+    assert.equal((await getJson(lyric + '/translate/get?id=1&secret=x')).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/redo/1', 'POST', {})).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/acquire', 'POST', { worker_name: 'w' })).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/status', 'POST', { id: '1', secret: 'x', worker_status: 'y' })).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/1', 'DELETE', {})).status, 500);
+    assert.equal((await jsonRequest(lyric + '/translate/finish', 'POST', { id: 1, secret: 'x', success: true, lrc_content: '' })).status, 500);
+    assert.equal((await getJson(lyric + '/translate/lrc?id=1')).status, 500);
+    assert.equal((await getJson(lyric + '/translate/download?id=1&secret=x')).status, 404);
   });
 });

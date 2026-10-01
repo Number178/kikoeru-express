@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import express from 'express';
 const router = express.Router();
 import { query, param, body } from 'express-validator';
-import * as db from '../database/db';
+import { knex, countQuery, getTranslateTasks, createTranslateTask, markWorkAILyricStatus } from '../database/db';
 import { config } from '../config';
 import { getTrackList, getTrackBySeq } from '../filesystem/utils';
 import { resolveWork, resolveTrackPath } from '../filesystem/backend/registry';
@@ -33,8 +33,8 @@ router.get('/translate',
     try {
       // console.log(`ai_translate search, page = ${page}, work_id = ${work_id}, file_name = ${file_name}, status = ${status}`)
 
-      const query = () => db.getTranslateTasks(work_id, file_name, status);
-      const totalCount: number = await db.countQuery(query(), 'id') as number;
+      const query = () => getTranslateTasks(work_id, file_name, status);
+      const totalCount: number = await countQuery(query(), 'id') as number;
       const limitCount = (page == -1 && work_id > 0) ? totalCount : PAGE_SIZE; // 如果page为-1，且work_id有效，则直接返回这个作品的所有翻译任务
       // console.log("limitCount = ", limitCount);
       let tasks = await query().offset(offset).limit(limitCount).orderBy([{column: 't_translate_task.status', order: 'asc'}, { column: 't_translate_task.updated_at', order: 'desc'}]);
@@ -66,7 +66,7 @@ router.put('/translate/:id/:index',
 
     let work;
     try {
-      work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
+      work = await knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
     } catch (err) { next(err); return; }
 
     if (!work) {
@@ -99,10 +99,10 @@ router.put('/translate/:id/:index',
     }
 
     try {
-      const ids = await db.createTranslateTask(work_id, audioPath);
+      const ids = await createTranslateTask(work_id, audioPath);
       res.send({ id: ids[0] });
       const username = config.auth ? req.user.name : 'admin';
-      db.markWorkAILyricStatus(work_id, username, true);
+      markWorkAILyricStatus(work_id, username, true);
     } catch (err) {
       res.status(500).send({error: err.message});
       return;
@@ -122,24 +122,24 @@ router.delete('/translate/:id',
 
     try {
       for (const id of idArr) {
-        const task = await db.knex('t_translate_task').select('work_id').where('id', '=', id).first();
+        const task = await knex('t_translate_task').select('work_id').where('id', '=', id).first();
         const work_id = task.work_id;
 
         // delete
-        await db.knex('t_translate_task').select('*').where('id', '=', id).first().del();
+        await knex('t_translate_task').select('*').where('id', '=', id).first().del();
         const lyric_path = path.join(config.lyricFolderDir, `${id}.lrc`);
         if (fs.existsSync(lyric_path)) {
           fs.unlinkSync(lyric_path);
         }
 
         // 检查该作品还有没有其他翻译任务，如果没有的话，就将当前作品的ai歌词状态清空
-        const remainTask = await db.knex('t_translate_task')
+        const remainTask = await knex('t_translate_task')
               .select('id')
               .where('work_id', '=', work_id)
               .first();
         if (!remainTask) {
           const username = config.auth ? req.user.name : 'admin';
-          await db.markWorkAILyricStatus(work_id, username, false);
+          await markWorkAILyricStatus(work_id, username, false);
           console.log(`work[${work_id}] has no translate task no, clear its ai lyric status`);
         }
       }
@@ -161,7 +161,7 @@ router.get('/translate/get',
     const id = parseInt(req.query.id);
     const secret = req.query.secret;
     try {
-      const task = await db.knex('t_translate_task')
+      const task = await knex('t_translate_task')
         .select("id", "worker_status", "work_id", "audio_path")
         .where('id', '=', id)
         .where('secret', '=', secret)
@@ -185,7 +185,7 @@ router.post('/translate/redo/:id',
     const idArr = req.body.idArr ? req.body.idArr : [id];
 
     try {
-      const counts = await db.knex('t_translate_task').whereIn('id', idArr).update({
+      const counts = await knex('t_translate_task').whereIn('id', idArr).update({
         status: AILyricTaskStatus.PENDING,
         worker_name: "",
         worker_status: "",
@@ -208,11 +208,11 @@ router.post('/translate/acquire',
 
     try {
       const secret = crypto.randomBytes(32).toString('hex');
-      const count = await db.knex('t_translate_task')
+      const count = await knex('t_translate_task')
         .where(
           'id', '=',
           // select one pending task ordered by updated time
-          db.knex('t_translate_task')
+          knex('t_translate_task')
             .select('id')
             .where('status', '=', AILyricTaskStatus.PENDING)
             .orderBy([{ column: 't_translate_task.updated_at', order: 'asc'}])
@@ -232,7 +232,7 @@ router.post('/translate/acquire',
       }
 
       // returning will not working, so we must use secret as a unique key to get the updated task
-      const task = await db.knex('t_translate_task')
+      const task = await knex('t_translate_task')
         .select('id', 'audio_path')
         .where('secret', '=', secret)
         .first();
@@ -256,9 +256,9 @@ router.post('/translate/status',
     const worker_status = req.body.worker_status;
 
     try {
-      const count = await db.knex('t_translate_task')
+      const count = await knex('t_translate_task')
         .where('id', '=', 
-          db.knex('t_translate_task')
+          knex('t_translate_task')
             .select('id')
             .where('id', '=', id)
             .where('secret', '=', secret)
@@ -283,7 +283,7 @@ router.get('/translate/download',
     const secret = req.query.secret;
 
     try {
-      const task = await db.knex('t_translate_task')
+      const task = await knex('t_translate_task')
         .select('t_translate_task.audio_path', 't_work.root_folder', 't_work.dir')
         .leftJoin('t_work', 't_translate_task.work_id', 't_work.id')
         .where('t_translate_task.id', '=', task_id)
@@ -347,7 +347,7 @@ router.post('/translate/finish',
     console.log("translate finished: ", id, success);
 
     try {
-      const task = await db.knex('t_translate_task')
+      const task = await knex('t_translate_task')
             .select('id')
             .where('id', '=', id)
             .where('secret', '=', secret)
@@ -366,11 +366,11 @@ router.post('/translate/finish',
         fs.writeFileSync(lyric_path, lrc_content); // overwrite
         console.log("save lrc to: ", lyric_path);
 
-        await db.knex('t_translate_task')
+        await knex('t_translate_task')
           .where('id', '=', id)
           .update({ status: AILyricTaskStatus.SUCCESS, secret: "" });
       } else {
-        await db.knex('t_translate_task')
+        await knex('t_translate_task')
           .where('id', '=', id)
           .update({ status: AILyricTaskStatus.ERROR, secret: "" });
       }
@@ -392,7 +392,7 @@ router.get('/translate/lrc',
     const id = req.query.id;
 
     try {
-      const task = await db.knex('t_translate_task')
+      const task = await knex('t_translate_task')
             .select('id')
             .where('id', '=', id)
             .where('status', '=', AILyricTaskStatus.SUCCESS)
