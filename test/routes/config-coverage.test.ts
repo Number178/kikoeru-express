@@ -6,6 +6,9 @@ import type { TestApp } from '../helpers/app';
 import { getJson, postJson, jsonRequest } from '../helpers/http';
 import { knex } from '../../src/database/db';
 import { config, CREDENTIAL_PLACEHOLDER } from '../../src/config';
+import * as configModule from '../../src/config';
+import * as dlsiteTagMap from '../../src/scraper/dlsite-tag-map';
+import lodash from 'lodash';
 
 describe('config 路由补充覆盖', () => {
   let app: TestApp;
@@ -52,6 +55,53 @@ describe('config 路由补充覆盖', () => {
       assert.equal(row.name, '办公室/职场');
     } finally {
       config.tagLanguage = prev;
+    }
+  });
+
+  it('PUT /config/admin 在 production 配置下去掉 auth 字段', async () => {
+    const prevProd = config.production;
+    const prevAuth = config.auth;
+    config.production = true;
+    try {
+      const res = await jsonRequest(app.baseUrl + '/api/config/admin', 'PUT', { config: { auth: false, production: false } });
+      assert.equal(res.status, 200);
+    } finally {
+      config.production = prevProd;
+      config.auth = prevAuth;
+    }
+  });
+
+  it('POST /config/admin/refresh-tags 内部异常 500', async () => {
+    await knex('t_tag').insert({ id: 3, name: 'TAG_THROW' }).onConflict('id').merge();
+    const original = dlsiteTagMap.resolveTagName;
+    (dlsiteTagMap as unknown as { resolveTagName: unknown }).resolveTagName = (): string => { throw new Error('map boom'); };
+    try {
+      const res = await postJson(app.baseUrl + '/api/config/admin/refresh-tags');
+      assert.equal(res.status, 500);
+    } finally {
+      (dlsiteTagMap as unknown as { resolveTagName: unknown }).resolveTagName = original;
+    }
+  });
+
+  it('GET /config/shared getSharedConfig 抛错时 500', async () => {
+    const original = configModule.getSharedConfig;
+    (configModule as unknown as { getSharedConfig: unknown }).getSharedConfig = (): never => { throw new Error('shared boom'); };
+    try {
+      const res = await getJson(app.baseUrl + '/api/config/shared');
+      assert.equal(res.status, 500);
+    } finally {
+      (configModule as unknown as { getSharedConfig: unknown }).getSharedConfig = original;
+    }
+  });
+
+  it('GET /config/admin filterConfig 抛错时 500', async () => {
+    const original = lodash.cloneDeep;
+    (lodash as unknown as { cloneDeep: unknown }).cloneDeep = (): never => { throw new Error('clone boom'); };
+    try {
+      const res = await getJson(app.baseUrl + '/api/config/admin');
+      assert.equal(res.status, 500);
+    } finally {
+      (lodash as unknown as { cloneDeep: unknown }).cloneDeep = original;
     }
   });
 });

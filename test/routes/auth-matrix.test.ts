@@ -27,6 +27,16 @@ describe('鉴权矩阵（config.auth=true）', () => {
     assert.equal(res.status, 200);
   });
 
+  it('query 参数 token 也可鉴权（getToken 回退到 req.query.token）', async () => {
+    const login = await postJson(app.baseUrl + '/api/auth/me', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'admin', password: 'admin' }),
+    });
+    const token = (login.body as { token?: string }).token;
+    const res = await getJson(app.baseUrl + '/api/works?token=' + token);
+    assert.equal(res.status, 200);
+  });
+
   it('/api/health 免鉴权', async () => {
     const health = await getJson(app.baseUrl + '/api/health');
     assert.equal(health.status, 200);

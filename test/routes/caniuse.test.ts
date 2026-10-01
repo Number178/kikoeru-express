@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { getJson } from '../helpers/http';
+import { getJson, request } from '../helpers/http';
 
 describe('GET /api/caniuse', () => {
   let app: TestApp;
@@ -25,5 +25,17 @@ describe('GET /api/caniuse', () => {
     assert.equal((unknown.body as { results?: Array<{ supported: boolean }> }).results?.[0]?.supported, false);
     const empty = await getJson(app.baseUrl + '/api/caniuse');
     assert.equal(empty.status, 400);
+  });
+
+  it('apiName 只有分隔符/空白时也 400', async () => {
+    const res = await getJson(app.baseUrl + '/api/caniuse?apiName=,');
+    assert.equal(res.status, 400);
+    assert.match((res.body as { error?: string }).error ?? '', /apiName 不能为空/);
+  });
+
+  it('GET /api/me 302 到 /api/auth/me', async () => {
+    const res = await request(app.baseUrl + '/api/me', { redirect: 'manual' });
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/api/auth/me');
   });
 });

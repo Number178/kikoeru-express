@@ -31,4 +31,16 @@ describe('upgrade applyFix', () => {
     await applyFix('1.0.0');
     assert.equal(updateLock.isLockFilePresent, true);
   });
+
+  it('upgradeLock 读写/更新锁文件并支持重新读取', () => {
+    updateLock.removeLockFile();
+    updateLock.updateLockFile({ fixVA: false });
+    assert.equal(updateLock.isLockFilePresent, true);
+    // 清空内存态后重新 _init，覆盖「锁文件存在时读取」分支
+    updateLock.lockFileConfig = {};
+    updateLock._init();
+    assert.equal(updateLock.lockFileConfig.fixVA, false);
+    updateLock.removeLockFile();
+    assert.equal(updateLock.isLockFilePresent, false);
+  });
 });

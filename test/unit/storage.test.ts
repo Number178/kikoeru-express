@@ -31,4 +31,18 @@ describe('KnexStorage', () => {
     storage.tableName = 'no_such_table_xyz_' + Date.now().toString(36);
     assert.deepEqual(await storage.executed(), []);
   });
+
+  it('ensureTable：非「表不存在」错误原样抛出', async () => {
+    const err = new Error('ensure boom');
+    const fake: unknown = () => ({ count: () => Promise.reject(err) });
+    const storage = new KnexStorage({ connection: fake as never });
+    await assert.rejects(storage.ensureTable(), /ensure boom/);
+  });
+
+  it('executed：非「表不存在」错误原样抛出', async () => {
+    const err = new Error('executed boom');
+    const fake: unknown = () => ({ orderBy: () => ({ pluck: () => Promise.reject(err) }) });
+    const storage = new KnexStorage({ connection: fake as never });
+    await assert.rejects(storage.executed(), /executed boom/);
+  });
 });
