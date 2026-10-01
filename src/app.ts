@@ -9,7 +9,7 @@ import compression from 'compression';
 import bodyParser from 'body-parser';
 import history from 'connect-history-api-fallback';
 
-import * as http from 'http';
+import { createServer } from 'http';
 import { config } from './config';
 import { initSocket } from './socket';
 import { createHttpsServer, listenHttpsServer } from './httpsServer';
@@ -91,7 +91,7 @@ export function makeApp() {
 }
 
 export function runServer(app: express.Express) {
-  const server = http.createServer(app);
+  const server = createServer(app);
 
   // HTTPS 是可选分支（默认关闭），实现在 src/httpsServer.ts，覆盖率统计整体排除该文件。
   const https = createHttpsServer(app);

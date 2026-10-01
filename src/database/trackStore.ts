@@ -9,7 +9,7 @@
  *
  * 本模块只依赖 database/db，不反向依赖 filesystem/utils，避免循环依赖。
  */
-import * as db from './db';
+import { knex } from './db';
 
 export interface TrackRow {
   id: number;
@@ -56,20 +56,20 @@ export function parseTrackHash(hash: string | number): { workId: number; seq: nu
 
 /** 某作品的全部 track，按 seq 升序 */
 export async function getTrackRows(workId: number): Promise<TrackRow[]> {
-  const rows = await db.knex('t_track').where('work_id', '=', workId).orderBy('seq', 'asc');
+  const rows = await knex('t_track').where('work_id', '=', workId).orderBy('seq', 'asc');
   return rows as TrackRow[];
 }
 
 /** 按 (work_id, seq) 精确查询 */
 export async function getTrackRow(workId: number, seq: number): Promise<TrackRow | null> {
-  const row = await db.knex('t_track').where('work_id', '=', workId).andWhere('seq', '=', seq).first();
+  const row = await knex('t_track').where('work_id', '=', workId).andWhere('seq', '=', seq).first();
   return (row as TrackRow) || null;
 }
 
 /** 在事务中按 t_work.track_max_seq 高水位分配 seq 并插入（新增 / 首次 seed 共用） */
 export async function allocateAndInsert(workId: number, rows: NewTrackRow[]): Promise<void> {
   if (rows.length === 0) return;
-  await db.knex.transaction(async (trx) => {
+  await knex.transaction(async (trx) => {
     const work = await trx('t_work').select('id', 'track_max_seq').where('id', '=', workId).first();
     let maxSeq = work && work.track_max_seq !== null && work.track_max_seq !== undefined
       ? Number(work.track_max_seq)
@@ -113,12 +113,12 @@ export async function updateTrackFileMeta(
     patch.waveform_updated_at = null;
     patch.transcode = null;
   }
-  await db.knex('t_track').where('id', '=', id).update(patch);
+  await knex('t_track').where('id', '=', id).update(patch);
 }
 
 /** 登记 waveform 文件（相对 audio_cache 的路径）与格式/分辨率 */
 export async function updateTrackWaveform(workId: number, seq: number, waveformPath: string, format: string, resolution: number): Promise<void> {
-  await db.knex('t_track')
+  await knex('t_track')
     .where({ work_id: workId, seq })
     .update({
       waveform_path: waveformPath,
@@ -130,7 +130,7 @@ export async function updateTrackWaveform(workId: number, seq: number, waveformP
 
 /** 写入 LUFS（原 LUFSCache.loudnorm），并记录更新时间 */
 export async function updateTrackLufs(workId: number, seq: number, lufs: number): Promise<void> {
-  await db.knex('t_track')
+  await knex('t_track')
     .where({ work_id: workId, seq })
     .update({ lufs, lufs_updated_at: Date.now() });
 }
@@ -141,7 +141,7 @@ export async function updateTrackLufs(workId: number, seq: number, lufs: number)
  * 但 probeMtime 有值，表示该 mtime 版本已尝试过，文件再次变化后才会重试。
  */
 export async function updateTrackDuration(id: number, duration: number | null, probeMtime: number | null): Promise<void> {
-  await db.knex('t_track').where('id', '=', id).update({
+  await knex('t_track').where('id', '=', id).update({
     duration,
     duration_probe_mtime: probeMtime,
   });
@@ -150,5 +150,5 @@ export async function updateTrackDuration(id: number, duration: number | null, p
 /** 删除 track 行（文件已从磁盘消失） */
 export async function deleteTrackRows(ids: number[]): Promise<void> {
   if (ids.length === 0) return;
-  await db.knex('t_track').whereIn('id', ids).delete();
+  await knex('t_track').whereIn('id', ids).delete();
 }

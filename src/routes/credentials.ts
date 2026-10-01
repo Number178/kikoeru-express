@@ -3,7 +3,7 @@ const router = express.Router();
 import { check, validationResult } from 'express-validator';
 import { md5 } from '../auth/utils';
 import { config } from '../config';
-import * as db from '../database/db';
+import { createUser, updateUserPassword, deleteUser, knex } from '../database/db';
 
 
 // 创建一个新用户 (只有 admin 账号拥有权限)
@@ -35,7 +35,7 @@ router.post('/user', [
   };
 
   if (!config.auth || req.user.name === 'admin') {
-    db.createUser({
+    createUser({
       name: user.name,
       password: md5(user.password),
       group: user.group
@@ -74,7 +74,7 @@ router.put('/user', [
   const newPassword = md5(req.body.newPassword);
 
   if (!config.auth || req.user.name === 'admin' || req.user.name === user.name) {
-    db.updateUserPassword(user, newPassword)
+    updateUserPassword(user, newPassword)
       .then(() => res.send({ message: '密码修改成功.' }))
       .catch((err) => {
         if (err.message.indexOf('用户名错误.') !== -1) {
@@ -94,7 +94,7 @@ router.delete('/user', (req: express.Request & { user?: { name: string, group: s
 
   if (!config.auth || req.user.name === 'admin') {
     if (!users.find((user: { name: string }) => user.name === 'admin')) {
-      db.deleteUser(users)
+      deleteUser(users)
         .then(() => {
           res.send({ message: '删除成功.' });  
         })
@@ -112,7 +112,7 @@ router.delete('/user', (req: express.Request & { user?: { name: string, group: s
 // 获取所有用户
 router.get('/users', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
-    db.knex('t_user')
+    knex('t_user')
     .select('name', 'group')
     .then((users) => {
       res.send({ users });
