@@ -1,0 +1,38 @@
+name: test
+
+on:
+  push:
+    branches: [alpha, master]
+  pull_request:
+    branches: [alpha, master]
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run type-check
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 测试文件级分片；文件数变化后可调整 total，并同步下面的 /3
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:test
+      # ubuntu-latest runner 自带 ffmpeg/ffprobe
+      - run: npm run test:shard -- ${{ matrix.shard }} 3
