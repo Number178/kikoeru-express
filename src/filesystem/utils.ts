@@ -21,8 +21,11 @@ const execFile = util.promisify(child_process.execFile);
 
 import { FileSystemProvider, WorkLocation } from './backend/types';
 import { getSourceUserAgent } from './backend/sourceUserAgent';
-import * as trackStore from '../database/trackStore';
-import * as audioCache from './audioCache';
+import {
+  allocateAndInsert, deleteTrackRows, getTrackRows, makeTrackHash,
+  NewTrackRow, TrackRow, updateTrackDuration, updateTrackFileMeta,
+} from '../database/trackStore';
+import { deleteTrackCacheFiles } from './audioCache';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -131,7 +134,7 @@ async function migrateDurationsFromMemo(workId: number, oldMemo: Record<string, 
   const memoDuration = (oldMemo && (oldMemo.duration as Record<string, number>)) || {};
   if (Object.keys(memoDuration).length === 0) return 0;
 
-  const rows = await trackStore.getTrackRows(workId);
+  const rows = await getTrackRows(workId);
   let migrated = 0;
   for (const row of rows) {
     if (row.duration !== null && row.duration !== undefined) continue;
@@ -141,7 +144,7 @@ async function migrateDurationsFromMemo(workId: number, oldMemo: Record<string, 
     if (duration === undefined) continue;
     const mtime = Math.round(Number(row.mtime));
     if (Number(memoMtime[row.rel_path]) !== mtime) continue;
-    await trackStore.updateTrackDuration(row.id, Number(duration), mtime);
+    await updateTrackDuration(row.id, Number(duration), mtime);
     migrated++;
   }
   return migrated;
@@ -168,12 +171,12 @@ export interface DurationScanProgress {
  */
 async function scanWorkDurations(
   loc: WorkLocation,
-  rows: trackStore.TrackRow[],
+  rows: TrackRow[],
   concurrency = 1,
   onProgress?: (progress: DurationScanProgress) => void,
 ): Promise<{ scanned: number; succeeded: number; failed: number }> {
   // 第一步：筛选需要补扫的行（按 seq 顺序，进度稳定）
-  const targets: trackStore.TrackRow[] = [];
+  const targets: TrackRow[] = [];
   for (const row of rows) {
     if (!supportedMediaExtList.includes(row.ext)) continue;
     if (row.duration !== null && row.duration !== undefined) continue; // 已有有效时长
@@ -218,11 +221,11 @@ async function scanWorkDurations(
   for (const item of results) {
     if (!item) continue;
     if (item.duration !== undefined) {
-      await trackStore.updateTrackDuration(item.id, item.duration, item.mtime);
+      await updateTrackDuration(item.id, item.duration, item.mtime);
       succeeded++;
     } else {
       // 探测失败：duration 保持空，仅登记该 mtime 已尝试过
-      await trackStore.updateTrackDuration(item.id, null, item.mtime);
+      await updateTrackDuration(item.id, null, item.mtime);
       failed++;
     }
   }
@@ -236,7 +239,7 @@ function tracksMissingDuration(tracks: Array<{ ext: string; duration?: number }>
 }
 
 /** t_track 行中是否还有音频缺有效时长（用于决定是否需要异步补扫） */
-function rowsMissingDuration(rows: trackStore.TrackRow[]): boolean {
+function rowsMissingDuration(rows: TrackRow[]): boolean {
   return rows.some((row) => supportedMediaExtList.includes(row.ext) && (row.duration === null || row.duration === undefined));
 }
 
@@ -296,7 +299,7 @@ async function listWorkFileEntries(loc: WorkLocation, statMissing = true): Promi
   return orderBy(items, [(v: WorkFileEntry) => v.subtitle, (v: WorkFileEntry) => v.title, (v: WorkFileEntry) => v.ext]);
 }
 
-function toNewTrackRow(e: WorkFileEntry): trackStore.NewTrackRow {
+function toNewTrackRow(e: WorkFileEntry): NewTrackRow {
   return { rel_path: e.relPath, ext: e.ext, file_type: e.fileType, size: e.size, mtime: e.mtime };
 }
 
@@ -319,7 +322,7 @@ function consumeWorkScanNeeded(id: number): boolean {
 /** 首次为该作品注入 t_track：按当前磁盘顺序分配 seq = 0..n-1，复刻既有 hash */
 async function seedWorkTracksUnlocked(id: number, loc: WorkLocation): Promise<void> {
   const entries = await listWorkFileEntries(loc);
-  await trackStore.allocateAndInsert(id, entries.map(toNewTrackRow));
+  await allocateAndInsert(id, entries.map(toNewTrackRow));
 }
 
 /**
@@ -333,15 +336,15 @@ async function syncWorkTracks(id: number, loc: WorkLocation): Promise<void> {
 /** 返回是否发生了增删（用于决定要不要触发后台扫描）。statMissing=false 时只做增删、不更新已有行属性。 */
 async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing: boolean): Promise<boolean> {
   const entries = await listWorkFileEntries(loc, statMissing);
-  const existing = await trackStore.getTrackRows(id);
+  const existing = await getTrackRows(id);
   if (existing.length === 0) {
-    await trackStore.allocateAndInsert(id, entries.map(toNewTrackRow));
+    await allocateAndInsert(id, entries.map(toNewTrackRow));
     return entries.length > 0;
   }
   const entryByRel = new Map(entries.map((e) => [e.relPath, e]));
   const existingByRel = new Map(existing.map((r) => [r.rel_path, r]));
 
-  const toAdd: trackStore.NewTrackRow[] = [];
+  const toAdd: NewTrackRow[] = [];
   for (const e of entries) {
     if (!existingByRel.has(e.relPath)) toAdd.push(toNewTrackRow(e));
   }
@@ -356,7 +359,7 @@ async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing
       // 历史 t_track.mtime 可能是浮点，取整后再比较，避免首次同步误清派生缓存
       const contentChanged = Number(r.size) !== e.size || Math.round(Number(r.mtime)) !== e.mtime;
       if (contentChanged || r.ext !== e.ext || r.file_type !== e.fileType) {
-        await trackStore.updateTrackFileMeta(
+        await updateTrackFileMeta(
           r.id,
           { ext: e.ext, file_type: e.fileType, size: e.size, mtime: e.mtime },
           contentChanged,
@@ -364,11 +367,11 @@ async function syncWorkTracksUnlocked(id: number, loc: WorkLocation, statMissing
       }
     }
   }
-  if (toAdd.length > 0) await trackStore.allocateAndInsert(id, toAdd);
+  if (toAdd.length > 0) await allocateAndInsert(id, toAdd);
   if (toDelete.length > 0) {
-    await trackStore.deleteTrackRows(toDelete.map((r) => r.id));
+    await deleteTrackRows(toDelete.map((r) => r.id));
     // 文件已从磁盘消失：顺带清掉对应派生缓存文件（waveform / transcode），避免孤儿堆积
-    for (const r of toDelete) audioCache.deleteTrackCacheFiles(config.audioCacheFolderDir, id, r.seq);
+    for (const r of toDelete) deleteTrackCacheFiles(config.audioCacheFolderDir, id, r.seq);
   }
   return toAdd.length > 0 || toDelete.length > 0;
 }
@@ -383,19 +386,19 @@ const getTrackList = async function (
   options?: { sync?: boolean },
 ) {
   try {
-    let rows = await trackStore.getTrackRows(id);
+    let rows = await getTrackRows(id);
     if (rows.length === 0 && loc) {
       await withWorkTrackLock(id, async () => {
-        const current = await trackStore.getTrackRows(id);
+        const current = await getTrackRows(id);
         if (current.length === 0) await seedWorkTracksUnlocked(id, loc);
       });
-      rows = await trackStore.getTrackRows(id);
+      rows = await getTrackRows(id);
     } else if (loc && options && options.sync) {
       // 轻量同步：只按 rel_path 增删（不 stat、不更新已有行），发现变化则标记该作品需要后台扫描。
       // 让「请求作品信息发现有 track 没录入」自动触发扫描，同时不拖慢 stream/download 等热路径。
       const changed = await withWorkTrackLock(id, () => syncWorkTracksUnlocked(id, loc, false));
       if (changed) workScanNeeded.add(Number(id));
-      rows = await trackStore.getTrackRows(id);
+      rows = await getTrackRows(id);
     }
 
     return rows.map((row) => {
@@ -404,7 +407,7 @@ const getTrackList = async function (
       const track: TrackItem = {
         title: path.posix.basename(row.rel_path),
         subtitle: dirName === '.' ? null : dirName,
-        hash: trackStore.makeTrackHash(id, Number(row.seq)),
+        hash: makeTrackHash(id, Number(row.seq)),
         seq: Number(row.seq),
         relPath: row.rel_path,
         ext: row.ext,
