@@ -45,6 +45,11 @@ describe('鉴权：非 admin 的 403', () => {
     const refresh = await postJson(app.baseUrl + '/api/config/admin/refresh-tags', { headers });
     assert.equal(refresh.status, 403);
 
+    const putCfg = await request(app.baseUrl + '/api/config/admin', {
+      method: 'PUT', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ config: {} }),
+    });
+    assert.equal(putCfg.status, 403);
+
     const browse = await request(app.baseUrl + '/api/browse/local', {
       method: 'POST',
       headers: { ...headers, 'content-type': 'application/json' },
@@ -59,6 +64,30 @@ describe('鉴权：非 admin 的 403', () => {
     assert.equal(users.status, 200);
     const cfg = await getJson(app.baseUrl + '/api/config/admin', { headers });
     assert.equal(cfg.status, 200);
+  });
+
+  it('非 admin 创建/改密/删除用户 403，校验失败 422', async () => {
+    const headers = { authorization: 'Bearer ' + userToken, 'content-type': 'application/json' };
+
+    const create = await request(app.baseUrl + '/api/credentials/user', {
+      method: 'POST', headers, body: JSON.stringify({ name: 'newuser', password: 'newpass', group: 'user' }),
+    });
+    assert.equal(create.status, 403);
+
+    const changeOther = await request(app.baseUrl + '/api/credentials/user', {
+      method: 'PUT', headers, body: JSON.stringify({ name: 'admin', newPassword: 'newpass' }),
+    });
+    assert.equal(changeOther.status, 403);
+
+    const del = await request(app.baseUrl + '/api/credentials/user', {
+      method: 'DELETE', headers, body: JSON.stringify({ users: [{ name: 'user01' }] }),
+    });
+    assert.equal(del.status, 403);
+
+    const invalid = await request(app.baseUrl + '/api/credentials/user', {
+      method: 'PUT', headers, body: JSON.stringify({ name: 'user01', newPassword: 'x' }),
+    });
+    assert.equal(invalid.status, 422);
   });
 
   it('config.auth=true 时 /work 与 /workInfo 读取登录用户名', async () => {

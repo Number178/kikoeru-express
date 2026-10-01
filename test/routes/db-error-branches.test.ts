@@ -67,5 +67,9 @@ describe('数据库故障时的错误分支', () => {
     assert.equal((await jsonRequest(lyric + '/translate/finish', 'POST', { id: 1, secret: 'x', success: true, lrc_content: '' })).status, 500);
     assert.equal((await getJson(lyric + '/translate/lrc?id=1')).status, 500);
     assert.equal((await getJson(lyric + '/translate/download?id=1&secret=x')).status, 404);
+
+    // config：PUT 改 tagLanguage 与 refresh-tags 的 DB catch
+    assert.equal((await jsonRequest(app.baseUrl + '/api/config/admin', 'PUT', { config: { tagLanguage: 'ja-jp' } })).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/config/admin/refresh-tags')).status, 500);
   });
 });
