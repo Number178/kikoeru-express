@@ -9,7 +9,11 @@ import { scanTaskQueue } from '../utils/TaskQueue';
 import { tryMatchWorkCodeFromTopPath, ScanFolder } from './utils';
 import { getProvider, initProviders, tryGetProvider } from './backend/registry';
 
-const DEBOUNCE_DELAY_MS = 10 * 1000; // 10秒防抖延迟
+const DEFAULT_DEBOUNCE_DELAY_MS = 10 * 1000; // 默认 10 秒防抖
+function debounceDelayMs(): number {
+  const ms = config.fileWatcherDebounceMs;
+  return typeof ms === 'number' && ms >= 0 ? ms : DEFAULT_DEBOUNCE_DELAY_MS;
+}
 
 const pendingFolderChanges = new Map();
 
@@ -160,7 +164,7 @@ function scheduleDebounceFlush() {
     flushPendingChanges().finally(() => {
       debounceTimer = null;
     });
-  }, DEBOUNCE_DELAY_MS);
+  }, debounceDelayMs());
 }
 
 async function processWatcherEvents(rootFolder: { name: string; path: string }, events: { type: string; path: string }[]) {
@@ -211,7 +215,7 @@ async function watchRootFolder(rootFolder: { name: string; path: string }) {
 
 async function startWatcher() {
   console.log('[FileWatcher] 开始初始化文件监听器...');
-  console.log(`[FileWatcher] 防抖延迟: ${DEBOUNCE_DELAY_MS / 1000} 秒`);
+  console.log(`[FileWatcher] 防抖延迟: ${debounceDelayMs() / 1000} 秒`);
 
   // 文件监听只服务于本地文件系统；远程媒体库（openlist）必须手动扫描入库
   await initProviders();

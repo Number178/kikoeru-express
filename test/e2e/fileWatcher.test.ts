@@ -16,6 +16,8 @@ describe('fileWatcher 实时监听', () => {
   let app: TestApp;
   before(async () => {
     app = await startTestApp();
+    // 测试里把防抖从默认 10s 调小，避免整条用例卡在防抖上
+    config.fileWatcherDebounceMs = 200;
     // macOS 上 /var 是符链接到 /private/var，@parcel/watcher 回报的是真实路径；
     // 统一成 realpath，避免 path.relative 算出超深相对路径被深度限制丢弃。
     config.rootFolders = config.rootFolders.map((rf) =>
@@ -29,7 +31,7 @@ describe('fileWatcher 实时监听', () => {
     await app.close();
   });
 
-  it('新建 CC 作品文件夹后防抖触发入库', { timeout: 60000 }, async () => {
+  it('新建 CC 作品文件夹后防抖触发入库', { timeout: 30000 }, async () => {
     const beforeCount = Number((await knex('t_work').count('id as c').first())?.c ?? 0);
 
     const parent = path.join(TEST_MEDIA_ROOT, 'watched');
@@ -43,7 +45,7 @@ describe('fileWatcher 实时监听', () => {
     await waitFor(async () => {
       const count = Number((await knex('t_work').count('id as c').first())?.c ?? 0);
       return count > beforeCount;
-    }, { timeoutMs: 40000, intervalMs: 500, description: '等待 fileWatcher 防抖后入库' });
+    }, { timeoutMs: 10000, intervalMs: 100, description: '等待 fileWatcher 防抖后入库' });
 
     assert.ok(true, '防抖结束后应新增作品');
   });

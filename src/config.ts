@@ -74,6 +74,8 @@ interface Config {
   expiresIn: number;
   scannerMaxRecursionDepth: number;
   enableFileWatcher: boolean;
+  /** 文件监听的防抖延迟（毫秒），默认 10000；测试可调小 */
+  fileWatcherDebounceMs: number;
   pageSize: number;
   tagLanguage: string;
   retry: number;
@@ -150,6 +152,7 @@ const defaultConfig: Config = {
   expiresIn: 2592000,
   scannerMaxRecursionDepth: 2,
   enableFileWatcher: false,
+  fileWatcherDebounceMs: 10 * 1000,
   pageSize: 12,
   tagLanguage: 'zh-cn',
   retry: 5,
