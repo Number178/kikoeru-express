@@ -5,6 +5,7 @@ import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
 import { getJson, request, jsonRequest } from '../helpers/http';
+import { collectSse, eventStates } from '../helpers/sse';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 import { config } from '../../src/config';
@@ -80,6 +81,52 @@ describe('media 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' },
     assert.equal((await getJson(app.baseUrl + '/api/media/fetch-lrc/' + orphan.workId + '/0/0')).status, 500);
     const save = await jsonRequest(app.baseUrl + '/api/media/save-lrc/' + orphan.workId, 'POST', { writePath: 'a.vtt', lrc: [] });
     assert.equal(save.status, 500);
+  });
+
+  it('check-lrc 命中本地歌词并解析', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'CheckLrc', duration: 2 });
+    // 歌词与音频同名同目录，确保 check-lrc 的匹配命中
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'track.lrc'), '[00:00.00]hello\n[00:01.00]world\n');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'track.lrc', ext: '.lrc', fileType: 'text' });
+
+    const res = await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/0');
+    assert.equal(res.status, 200);
+    const body = res.body as { result?: boolean; lrc?: unknown[]; hash?: string };
+    assert.equal(body.result, true);
+    assert.ok(Array.isArray(body.lrc) && body.lrc.length >= 1, '应解析出歌词');
+  });
+
+  it('pre-transcode GET 未就绪 / POST 发起', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'PreTc', duration: 2 });
+
+    const pre = await getJson(app.baseUrl + '/api/media/pre-transcode/' + seeded.workId + '/0?bitRate=96');
+    assert.equal(pre.status, 200);
+    assert.equal((pre.body as { ready?: boolean }).ready, false);
+
+    const post = await request(app.baseUrl + '/api/media/pre-transcode/' + seeded.workId + '/0?bitRate=96', { method: 'POST' });
+    assert.equal(post.status, 200);
+    assert.equal((post.body as { message?: string }).message, 'pre-transcode started');
+  });
+
+  it('waveform 未知 track 404、无任务 idle', async () => {
+    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/waveform/999999/0')).status, 404);
+    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/waveform/stream_notify/999999/0')).status, 404);
+
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'WfIdle', duration: 2 });
+    const events = await collectSse(app.baseUrl + '/api/media/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+      timeoutMs: 10000,
+      until: (evs) => eventStates(evs).length > 0,
+    });
+    assert.ok(eventStates(events).includes('idle'), '无缓存无任务应为 idle');
+  });
+
+  it('老 loudnorm 接口未知 track 404', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnLegacy404', duration: 2 });
+    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/loudnorm/' + seeded.workId + '/99')).status, 404);
   });
 
   it('fetch-lrc 解析 srt/vtt；save-lrc 自动补全 timeEnd', async () => {
