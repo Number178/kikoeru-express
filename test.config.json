@@ -14,7 +14,8 @@
       "branches": 50
     },
     "exclude": [
-      "**/httpsServer.js"
+      "**/httpsServer.js",
+      "**/test/**"
     ]
   }
 }
