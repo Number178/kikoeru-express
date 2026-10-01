@@ -69,6 +69,11 @@ router.put('/translate/:id/:index',
       work = await db.knex('t_work').select('root_folder', 'dir').where('id', '=', work_id).first();
     } catch (err) { next(err); return; }
 
+    if (!work) {
+      res.status(404).send({ error: `找不到作品: ${work_id}` });
+      return;
+    }
+
     let loc;
     try {
       loc = resolveWork(work);

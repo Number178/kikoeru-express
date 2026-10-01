@@ -14,9 +14,10 @@ describe('translate 错误分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不
   after(async () => { await app.close(); });
   const base = () => app.baseUrl + '/api/lyric';
 
-  // 注意：PUT /translate/:id/:index 对未知作品会在内层 catch 里访问 work.root_folder
-  // 触发未处理 rejection（NODE_ENV=test 下会 exit(1) 干掉进程），因此这里不做该用例。
-  // 见本次调查记录的 translate.ts bug。
+  it('PUT 未知作品返回 404', async () => {
+    const res = await jsonRequest(base() + '/translate/999999/0', 'PUT', {});
+    assert.equal(res.status, 404);
+  });
 
   it('acquire 缺 worker_name 返回 400', async () => {
     const res = await jsonRequest(base() + '/translate/acquire', 'POST', {});
