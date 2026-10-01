@@ -2,7 +2,7 @@ import express from 'express';
 import { check, validationResult } from 'express-validator';
 import expressJwt from 'express-jwt';
 import { signToken, md5 } from '../auth/utils';
-import * as db from '../database/db';
+import { knex } from '../database/db';
 import { config } from '../config';
 
 const router = express.Router();
@@ -26,7 +26,7 @@ router.post('/me', [
   const name = req.body.name;
   const password = req.body.password;
 
-  db.knex('t_user')
+  knex('t_user')
     .where('name', '=', name)
     .andWhere('password', '=', md5(password))
     .first()

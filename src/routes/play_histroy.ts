@@ -2,7 +2,7 @@ import express from 'express';
 const router = express.Router();
 import { query, body } from 'express-validator';
 import { config } from '../config';
-import * as db from '../database/db';
+import { getPlayHistroy, updatePlayHistroy, deletePlayHistroy } from '../database/db';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 
@@ -21,7 +21,7 @@ router.get('/',
     const username = config.auth ? req.user.name : 'admin';
 
     try {
-      const {works, totalCount} = await db.getPlayHistroy({
+      const {works, totalCount} = await getPlayHistroy({
         username: username,
         limit: PAGE_SIZE,
         offset: offset,
@@ -58,7 +58,7 @@ router.put('/',
     // console.log('update historoy =', username, req.body.work_id, req.body.state)
     // console.log(`config.auth = ${config.auth}`)
     
-    db.updatePlayHistroy(username, Number(req.body.work_id), JSON.stringify(req.body.state))
+    updatePlayHistroy(username, Number(req.body.work_id), JSON.stringify(req.body.state))
         .then(() => {
           res.send({ message: '更新历史成功' });
         }).catch((err) =>{
@@ -75,7 +75,7 @@ router.delete('/',
 
     let username = config.auth ? req.user.name : 'admin';
     try {
-      await db.deletePlayHistroy(username, req.body.work_id);
+      await deletePlayHistroy(username, req.body.work_id);
       res.send({message: '删除历史记录成功'});
     } catch (err) {
       console.error(err);

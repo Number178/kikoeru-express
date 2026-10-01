@@ -71,5 +71,9 @@ describe('数据库故障时的错误分支', () => {
     // config：PUT 改 tagLanguage 与 refresh-tags 的 DB catch
     assert.equal((await jsonRequest(app.baseUrl + '/api/config/admin', 'PUT', { config: { tagLanguage: 'ja-jp' } })).status, 500);
     assert.equal((await postJson(app.baseUrl + '/api/config/admin/refresh-tags')).status, 500);
+
+    // scan：orphan-works 查询 catch 与 work-queue 入队 catch
+    assert.equal((await getJson(app.baseUrl + '/api/scan/orphan-works')).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/scan/work-queue', { headers: { 'content-type': 'application/json' }, body: JSON.stringify({}) })).status, 500);
   });
 });

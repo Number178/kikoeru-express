@@ -39,6 +39,16 @@ describe('鉴权：非 admin 的 403', () => {
     const queue = await getJson(app.baseUrl + '/api/scan/work-queue', { headers });
     assert.equal(queue.status, 403);
 
+    const queuePost = await request(app.baseUrl + '/api/scan/work-queue', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({}),
+    });
+    assert.equal(queuePost.status, 403);
+
+    const cancel = await request(app.baseUrl + '/api/scan/work-queue/cancel', {
+      method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({}),
+    });
+    assert.equal(cancel.status, 403);
+
     const orphan = await getJson(app.baseUrl + '/api/scan/orphan-works', { headers });
     assert.equal(orphan.status, 403);
 

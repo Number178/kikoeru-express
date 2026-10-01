@@ -2,7 +2,7 @@ import express from 'express';
 const router = express.Router();
 import { query, body } from 'express-validator';
 import { config } from '../config';
-import * as db from '../database/db';
+import { getWorksWithReviews, updateUserReview, deleteUserReview } from '../database/db';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
 
@@ -28,7 +28,7 @@ router.get('/',
     const filter = req.query.filter as string;
     
     try {
-      const {works, totalCount} = await db.getWorksWithReviews({username: username, limit: PAGE_SIZE, offset: offset, orderBy: order, sortOption: sort, filter});
+      const {works, totalCount} = await getWorksWithReviews({username: username, limit: PAGE_SIZE, offset: offset, orderBy: order, sortOption: sort, filter});
 
       normalize(works, {dateOnly: true});
 
@@ -69,7 +69,7 @@ router.put('/',
       progressOnly = true;
     }
     
-    db.updateUserReview(username, req.body.work_id, req.body.rating, req.body.review_text, req.body.progress, starOnly, progressOnly)
+    updateUserReview(username, req.body.work_id, req.body.rating, req.body.review_text, req.body.progress, starOnly, progressOnly)
         .then(() => {
           if (progressOnly) {
             res.send({ message: '更新进度成功' });
@@ -89,7 +89,7 @@ router.delete('/',
     if(!isValidRequest(req, res)) return;
 
     let username = config.auth ? req.user.name : 'admin';
-    db.deleteUserReview(username, Number(req.query.work_id))
+    deleteUserReview(username, Number(req.query.work_id))
       .then(() => {
         res.send({message: '删除标记成功'});
       }).catch((err) => next(err));
