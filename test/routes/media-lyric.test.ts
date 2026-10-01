@@ -6,7 +6,7 @@ import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
 import { getJson, jsonRequest } from '../helpers/http';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
-import { seedWorkWithTrack } from '../helpers/db';
+import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 
 const ffmpegAvailable = hasFfmpeg();
 
@@ -24,6 +24,19 @@ describe('media 歌词链路', { skip: ffmpegAvailable ? false : 'ffmpeg 不可�
 
     const check = await getJson(app.baseUrl + '/api/media/check-lrc/' + seeded.workId + '/0');
     assert.equal(check.status, 200);
+  });
+
+  it('GET /media/fetch-lrc 读取真实 lrc 文件', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'FetchLrcWork', duration: 2 });
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'lyric.lrc'), '[00:00.00]hello\n[00:01.00]world\n');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'lyric.lrc', ext: '.lrc', fileType: 'text' });
+
+    const res = await getJson(app.baseUrl + '/api/media/fetch-lrc/' + seeded.workId + '/1/0');
+    assert.equal(res.status, 200);
+    const body = res.body as { result?: boolean; lrc?: unknown[] };
+    assert.equal(body.result, true);
+    assert.ok(Array.isArray(body.lrc) && body.lrc.length >= 1, '应解析出歌词行');
   });
 
   it('POST /media/save-lrc 写入 vtt；非 vtt 返回 500', async () => {

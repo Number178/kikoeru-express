@@ -40,6 +40,27 @@ export async function seedWorkWithTrack(input: {
   return { workId, seq, relPath: input.relPath, duration: input.duration, circleId };
 }
 
+/** 给已存在的作品追加一条 track（如歌词文件） */
+export async function seedTrackRow(input: {
+  workId: number;
+  seq: number;
+  relPath: string;
+  ext: string;
+  fileType: string;
+  duration?: number | null;
+}): Promise<void> {
+  await knex('t_track').insert({
+    work_id: input.workId,
+    seq: input.seq,
+    rel_path: input.relPath,
+    ext: input.ext,
+    file_type: input.fileType,
+    size: 0,
+    mtime: 0,
+    duration: input.duration ?? null,
+  });
+}
+
 export async function getTrackLufs(workId: number, seq: number): Promise<number | null> {
   const row = await knex('t_track').select('lufs').where({ work_id: workId, seq }).first();
   return row ? (row.lufs ?? null) : null;
