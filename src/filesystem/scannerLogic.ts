@@ -309,6 +309,26 @@ export interface ScanCounts {
   updated: number;
 }
 
+/** 元数据更新统计 */
+export interface UpdateCounts {
+  updated: number;
+  failed: number;
+}
+
+/** 封面扫描统计 */
+export interface CoverScanCounts {
+  added: number;
+  skipped: number;
+  failed: number;
+}
+
+/** 失效作品清理统计 */
+export interface CleanupCounts {
+  removed: number;
+  kept: number;
+  failed: number;
+}
+
 /** 扫描结束文案（有更新时多一段「更新 N 个」） */
 export function formatScanSummary(counts: ScanCounts): string {
   return counts.updated
@@ -317,16 +337,16 @@ export function formatScanSummary(counts: ScanCounts): string {
 }
 
 /** 元数据更新结束文案 */
-export function formatUpdateSummary(counts: { updated: number; failed: number }): string {
+export function formatUpdateSummary(counts: UpdateCounts): string {
   return `扫描完成: 更新 ${counts.updated} 个，失败 ${counts.failed} 个.`;
 }
 
 /** 封面扫描结束文案 */
-export function formatCoverScanSummary(counts: { added: number; skipped: number; failed: number }): string {
+export function formatCoverScanSummary(counts: CoverScanCounts): string {
   return `扫描完成: 补齐 ${counts.added} 个，跳过 ${counts.skipped} 个，失败 ${counts.failed} 个.`;
 }
 
 /** 清理结束文案 */
-export function formatCleanupSummary(counts: { removed: number; kept: number; failed: number }): string {
+export function formatCleanupSummary(counts: CleanupCounts): string {
   return `清理完成: 移除 ${counts.removed} 个，保留 ${counts.kept} 个，失败 ${counts.failed} 个.`;
 }

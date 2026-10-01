@@ -26,16 +26,23 @@ import {
   resolveProcessFolderResult,
   buildCustomInitMeta,
   computeRenamedCustomPath,
-  resolveUpdateScrapeMode,
   findUnavailableSelectedProviders,
   resolveCoverScanDecision,
-  shouldRunFixVA,
   UpdateMetadataOption,
   formatScanSummary,
   formatUpdateSummary,
   formatCoverScanSummary,
   formatCleanupSummary,
 } from './scannerLogic';
+import {
+  scrapeMetadataWithFallback,
+  persistScrapedMetadata,
+  cleanupOneWork,
+  coverScanOneWork,
+  runUpdateMetadata,
+  runFixVADatabase,
+} from './scannerWorkflow';
+import type { CoverScanWork, ScannerHooks } from './scannerWorkflow';
 const isCustomCode = idConverter.isCustomCode;
 
 // ===== 类型定义 =====
@@ -160,6 +167,25 @@ const LOG = {
   },
 };
 
+/** 把模块内的 LOG / console 适配成注入式流程用的 hooks（生产路径；测试传入自己的 hooks） */
+function scannerHooks(): ScannerHooks {
+  return {
+    consoleLog: (message) => console.log(message),
+    consoleError: (message) => console.error(message),
+    mainLog: (message) => LOG.main.log(message),
+    mainInfo: (message) => LOG.main.info(message),
+    mainWarn: (message) => LOG.main.warn(message),
+    mainError: (message) => LOG.main.error(message),
+    taskAdd: (rjcode) => LOG.task.add(rjcode),
+    taskLog: (rjcode, message) => LOG.task.log(rjcode, message),
+    taskInfo: (rjcode, message) => LOG.task.info(rjcode, message),
+    taskWarn: (rjcode, message) => LOG.task.warn(rjcode, message),
+    taskError: (rjcode, message) => LOG.task.error(rjcode, message),
+    taskRemove: (rjcode, result) => LOG.task.remove(rjcode, result),
+    resultAdd: (rjcode, result, count) => LOG.result.add(rjcode, result, count),
+  };
+}
+
 process.on('message', (m: { emit: string, exit?: boolean }) => {
   if (m.emit === 'SCAN_INIT_STATE') {
     process.send?.({
@@ -193,32 +219,13 @@ async function waitIpcFlush(): Promise<void> {
 }
 
 
+// 一次调用 newScrapeWorkMetadataFromDLsite（内部自带 DLsite + KikoeruMeta 多 URL 重试），失败回退 ASMR ONE
 async function retryScrapeWorkMetadata(id: number): Promise<WorkMetadata | null> {
-  const rjcode = idConverter.idNumberToCode(id);
-
-  // ===== 新版：一次调用 newScrapeWorkMetadataFromDLsite，内部自带 DLsite + KikoeruMeta 多 URL 重试 =====
-  try {
-    console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据...`);
-    const data = await newScrapeWorkMetadataFromDLsite(id) as unknown as WorkMetadata;
-    console.log(`[${rjcode}] 从 DLsite 数据源抓取元数据成功`);
-    return data;
-  } catch(error) {
-    LOG.task.warn(rjcode, `DLSite 获取元数据失败: ${error.message}`);
-  }
-  // ===== 新版结束 =====
-
-  try {
-    // asmr one 抓取
-    console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据...`);
-    const data = await scrapeWorkMetadataFromAsmrOne(id);
-    console.log(`[${rjcode}] 从 ASMR ONE 数据源抓取元数据成功`);
-    return data;
-  } catch(error) {
-    LOG.task.warn(rjcode, `ASMR ONE获取元数据失败: ${error.message}`);
-  }
-
-  LOG.task.warn(rjcode, `所有尝试获取元数据的方法均失败，无法添加该作品`);
-  return null;
+  return scrapeMetadataWithFallback(id, {
+    scrapeDlsite: (workId) => newScrapeWorkMetadataFromDLsite(workId) as unknown as Promise<WorkMetadata>,
+    scrapeAsmr: (workId) => scrapeWorkMetadataFromAsmrOne(workId),
+    hooks: scannerHooks(),
+  });
 }
 
 /**
@@ -234,31 +241,14 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, hasL
   const rjcode = idConverter.idNumberToCode(id);
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...');
-      
+
   const metadata = await retryScrapeWorkMetadata(id);
 
-  if (metadata === null) {
-    LOG.task.error(rjcode, `元数据获取失败`);
-    return 'failed';
-  }
-
-  // 将抓取到的元数据插入到数据库
-  LOG.task.info(rjcode, '元数据抓取成功，准备添加到数据库...');
-  
-  metadata.rootFolderName = rootFolderName;
-  metadata.dir = dir;
-  metadata.lyric_status = hasLyric ? "local" : "";
-
-  try {
+  return persistScrapedMetadata(metadata, id, rootFolderName, dir, hasLyric, {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await db.insertWorkMetadata(metadata as any);
-  } catch(error) {
-    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
-    return 'failed';
-  }
-
-  LOG.task.info(rjcode, '元数据成功添加到数据库.');
-  return 'added';
+    insertWorkMetadata: async (m) => { await db.insertWorkMetadata(m as any); },
+    hooks: scannerHooks(),
+  });
 };
 
 // 插入一个自定义作品
@@ -517,55 +507,13 @@ export async function performCleanup(workId?: number) {
     failed: 0,  // 清理过程中出错
   };
 
-  await Promise.all(works.map(async (work) => {
-    const rjcode = idConverter.idNumberToCode(work.id); // zero-pad to 6 digits
-
-    // 检查作品所属的媒体库与路径是否仍然存在。
-    // 注意：必须严格区分「明确不存在」与「查询失败（网络/鉴权等）」——
-    // 后者若被误判为已删除，会造成批量误删用户数据（见方案 §8.1）。
-    let loc: WorkLocation | null;
-    try {
-      loc = resolveWork(work);
-    } catch {
-      // 配置里已找不到该媒体库：与改造前一致，视为不存在，继续走清理
-      loc = null;
-    }
-
-    if (loc) {
-      let exists: boolean;
-      try {
-        exists = await loc.provider.exists(loc.workRelPath);
-      } catch (err) {
-        counts.failed++;
-        LOG.main.error(`[${rjcode}] 检查作品文件夹时出错，已跳过（不视为已删除）：${err.message}`);
-        return;
-      }
-      if (exists) {
-        // 仍然存在，则不做清理
-        counts.kept++;
-        return;
-      }
-    }
-
-    try {
-      await db.removeWork(work.id, trxProvider); // 将其数据项从数据库中移除
-      counts.removed++;
-      LOG.main.log(`[${rjcode}] 作品文件夹已不存在，已移除其数据`);
-    } catch (err) {
-      counts.failed++;
-      LOG.main.error(`[${rjcode}] 在清理数据过程中出错: ${err.message}`);
-      return;
-    }
-
-    try {
-      // 然后删除其封面图片
-      deleteCoverImageFromDisk(rjcode);
-    } catch(err) {
-      if (err && err.code !== 'ENOENT') {
-        LOG.main.error(`[${rjcode}] 在删除封面过程中出错: ${err.message}`);
-      }
-    }
-  }));
+  await Promise.all(works.map((work) => cleanupOneWork(work, counts, {
+    resolveWork,
+    providerExists: (loc) => loc.provider.exists(loc.workRelPath),
+    removeWork: async (id) => { await db.removeWork(id, trxProvider); },
+    deleteCover: deleteCoverImageFromDisk,
+    hooks: scannerHooks(),
+  })));
 
   await trx.commit();
 
@@ -578,27 +526,16 @@ export async function performCleanup(workId?: number) {
   process.exit(0);
 }
 
-// 修复以往的数据库问题，老逻辑了，不太清楚具体修复的问题是什么，先放在这里
-// 成功返回true，失败返回false
-async function fixVADatabase() {
-  // Fix hash collision bug in t_va
-  // Scan to repopulate the Voice Actor data for those problematic works
-  // かの仔 and こっこ
-  let success = true;
-  let counts = { updated: 0 };
-  if (shouldRunFixVA(updateLock.isLockFilePresent, updateLock.lockFileConfig.fixVA)) {
-    LOG.main.log('开始进行声优元数据修复，需要联网');
-    try {
-      const updateResult = await fixVoiceActorBug();
-      counts.updated += updateResult.updated;
-      updateLock.removeLockFile();
-      LOG.main.log('完成元数据修复');
-    } catch (err) {
-      LOG.main.error(err.toString());
-      success = false;
-    }
-  }
-  return success;
+// 修复以往的数据库问题，老逻辑了：t_va 声优同名 hash 冲突，扫库重建（かの仔 / こっこ）
+// 成功返回 true，失败返回 false
+async function fixVADatabase(): Promise<boolean> {
+  return runFixVADatabase({
+    lockPresent: updateLock.isLockFilePresent,
+    fixVA: updateLock.lockFileConfig.fixVA,
+    fixVoiceActorBug,
+    removeLockFile: () => updateLock.removeLockFile(),
+    hooks: scannerHooks(),
+  });
 }
 
 // 尝试扫描（本次范围内的）媒体库的文件夹
@@ -747,46 +684,24 @@ async function performScan() {
  * @param {options = {}} options includeVA, includeTags
  */
 async function updateMetadata(id: number, options: UpdateMetadataOption = {}): Promise<"failed" | "updated"> {
-  let scrapeProcessor: () => Promise<Record<string, unknown> | undefined> = () => {
+  // dynamic 模式的同步异常按旧行为吞掉并记日志；异步 rejection 交给 runUpdateMetadata 的外层 catch
+  const scrape = (workId: number, mode: 'dynamic' | 'full') => {
+    if (mode === 'full') return retryScrapeWorkMetadata(workId) as Promise<Record<string, unknown> | null | undefined>;
     try {
-      return newDLSiteDynamicExtended(id) as unknown as Promise<Record<string, unknown> | undefined>;
+      return newDLSiteDynamicExtended(workId) as unknown as Promise<Record<string, unknown> | undefined>;
     } catch (error) {
-      LOG.task.warn(rjcode, `获取动态元数据失败: ${error.message}`);
+      LOG.task.warn(idConverter.idNumberToCode(workId), `获取动态元数据失败: ${error.message}`);
+      return Promise.resolve(undefined);
     }
   };
-  if (resolveUpdateScrapeMode(options) === 'full') {
-    // static + dynamic
-    scrapeProcessor = () => retryScrapeWorkMetadata(id);
-  }
 
-  const rjcode = idConverter.idNumberToCode(id); // zero-pad to 6 or 8 digits
-  LOG.task.add(rjcode); // LOG.task.add only accepts a string
-
-  try {
-    const work = await db.knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', id).first();
-    if (work && work.is_custom_meta >= 1) {
-      LOG.task.log(rjcode, `存在自定义元数据，为避免覆盖掉自定义内容，跳过当前作品的更新流程`);
-      return 'failed';
-    }
-
-    const metadata = await scrapeProcessor() as Record<string, unknown> | null | undefined; // 抓取该音声的元数据
-    if (!metadata) {
-      LOG.task.warn(rjcode, `获取元数据失败，跳过更新`);
-      return 'failed';
-    }
-    // 将抓取到的元数据插入到数据库
-    LOG.task.log(rjcode, `元数据抓取成功，准备更新元数据...`);
-    metadata.id = id;
-
+  return runUpdateMetadata(id, options, {
+    getWork: (workId) => db.knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', workId).first(),
+    scrape,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await db.updateWorkMetadata(metadata as any, options);
-    LOG.task.log(rjcode, `元数据更新成功`);
-    return 'updated';
-  } catch(err) {
-    LOG.task.error(rjcode, `在抓取元数据过程中出错: ${err}`);
-    console.error(err.stack);
-    return 'failed';
-  }
+    updateWorkMetadata: (metadata, opts) => db.updateWorkMetadata(metadata as any, opts),
+    hooks: scannerHooks(),
+  });
 };
 
 async function updateMetadataLimited(id: number, options: UpdateMetadataOption = {}): ReturnType<typeof updateMetadata> {
@@ -898,30 +813,11 @@ export async function performCoverScan(workId?: number) {
 
   // 低并发处理，避免对 DLsite/ASMR ONE 造成过大并发压力触发 429 限流
   const coverScanLimit = new LimitPromise(2);
-  const processOneWork = async (work: Record<string, unknown>) => {
-    const id = work.id as number;
-    const rjcode = idConverter.idNumberToCode(id);
-
-    // 自定义元数据作品没有 DLsite/ASMR ONE 封面，跳过
-    const lostCoverTypes = getLostCoverTypes(rjcode, config.coverFolderDir);
-    const decision = resolveCoverScanDecision((work.is_custom_meta as number) >= 1, lostCoverTypes);
-    if (decision === 'skip-custom') {
-      LOG.main.log(`[${rjcode}] 自定义作品，跳过封面扫描`);
-      counts.skipped++;
-      return;
-    }
-    if (decision === 'skip-complete') {
-      counts.skipped++;
-      return;
-    }
-
-    LOG.task.add(rjcode);
-    LOG.task.info(rjcode, `封面图片缺失 [${lostCoverTypes.join(', ')}]，尝试下载补齐...`);
-    const result = await getCoverImage(rjcode, lostCoverTypes); // 'added' | 'failed'
-    counts[result] += 1;
-    LOG.task.remove(rjcode, result);
-    LOG.result.add(rjcode, result, counts[result]);
-  };
+  const processOneWork = (work: Record<string, unknown>) => coverScanOneWork(work as unknown as CoverScanWork, counts, {
+    coverFolderDir: config.coverFolderDir,
+    downloadCover: (rjcode, types) => getCoverImage(rjcode, types),
+    hooks: scannerHooks(),
+  });
 
   await Promise.all(works.map((work) => coverScanLimit.call(processOneWork, work)));
 
