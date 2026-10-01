@@ -15,6 +15,7 @@ import {
   insertCustomMetadataCore,
   getCoverImageCore,
   fetchCoverForWorkCore,
+  makeUpdateScrapeFn,
 } from '../../src/filesystem/scannerWorkflow';
 import type { CoverImageDeps, ProcessFolderDeps, ScanPhasesDeps, ScannerHooks } from '../../src/filesystem/scannerWorkflow';
 import type { CleanupCounts, CoverScanCounts } from '../../src/filesystem/scannerLogic';
@@ -26,7 +27,6 @@ function recordingHooks() {
     consoleLog: [] as string[],
     consoleError: [] as string[],
     mainLog: [] as string[],
-    mainInfo: [] as string[],
     mainWarn: [] as string[],
     mainError: [] as string[],
     taskAdd: [] as string[],
@@ -41,7 +41,6 @@ function recordingHooks() {
     consoleLog: (m) => { calls.consoleLog.push(m); },
     consoleError: (m) => { calls.consoleError.push(m); },
     mainLog: (m) => { calls.mainLog.push(m); },
-    mainInfo: (m) => { calls.mainInfo.push(m); },
     mainWarn: (m) => { calls.mainWarn.push(m); },
     mainError: (m) => { calls.mainError.push(m); },
     taskAdd: (rjcode) => { calls.taskAdd.push(rjcode); },
@@ -777,6 +776,16 @@ describe('scannerWorkflow getCoverImageCore', () => {
     assert.equal(result, 'added');
   });
 
+  it('ASMR ONE 有 URL 但下载失败 → failed', async () => {
+    const result = await getCoverImageCore('RJ123456', ['main'], {
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => ({ main: 'a/main' }),
+      fetchImage: async () => { throw new Error('asmr boom'); },
+      saveImage: async () => {},
+    });
+    assert.equal(result, 'failed');
+  });
+
   it('主图下载抛错时记录「主图失败」并 failed', async () => {
     const { hooks, calls } = recordingHooks();
     const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
@@ -859,6 +868,54 @@ describe('scannerWorkflow fetchCoverForWorkCore', () => {
     assert.equal(result, 'failed');
   });
 });
+
+describe('scannerWorkflow getCoverImageCore skipFailed', () => {
+  it('skipFailed=true 时缺主图返回 skipped 并记 mainWarn', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await getCoverImageCore('RJ123456', ['main'], {
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => null,
+      fetchImage: async () => ({ data: Buffer.from('x') }),
+      saveImage: async () => {},
+      hooks,
+    }, true);
+    assert.equal(result, 'skipped');
+    assert.ok(calls.mainWarn.some((m) => m.includes('缺失部分图片')));
+  });
+
+  it('skipFailed=true 但主图成功仍返回 added', async () => {
+    const result = await getCoverImageCore('RJ123456', ['main'], {
+      getDlsiteCoverUrls: async () => ({ main: 'd/main' }),
+      getAsmrCoverUrls: async () => null,
+      fetchImage: async () => ({ data: Buffer.from('x') }),
+      saveImage: async () => {},
+    }, true);
+    assert.equal(result, 'added');
+  });
+});
+
+describe('scannerWorkflow makeUpdateScrapeFn', () => {
+  it('按 mode 选择 dynamic / full', async () => {
+    const fn = makeUpdateScrapeFn({
+      scrapeDynamic: async (id) => ({ from: 'dynamic', id }),
+      scrapeFull: async (id) => ({ from: 'full', id }),
+    });
+    assert.equal((await fn(1, 'dynamic'))?.from, 'dynamic');
+    assert.equal((await fn(1, 'full'))?.from, 'full');
+  });
+
+  it('dynamic 同步异常被吞掉并记录 taskWarn', async () => {
+    const { hooks, calls } = recordingHooks();
+    const fn = makeUpdateScrapeFn({
+      scrapeDynamic: () => { throw new Error('sync boom'); },
+      scrapeFull: async () => null,
+      hooks,
+    });
+    assert.equal(await fn(123456, 'dynamic'), undefined);
+    assert.ok(calls.taskWarn.some(([, m]) => m.includes('获取动态元数据失败')));
+  });
+});
+
 
 
 

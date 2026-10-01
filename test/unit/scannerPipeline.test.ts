@@ -10,6 +10,7 @@ import {
   tryProcessFolderListParallel,
   tryScanRootFolders,
   refreshWorks,
+  onScanMessage,
 } from '../../src/filesystem/scannerModules';
 import type { FileSystemProvider, FsEntry } from '../../src/filesystem/backend/types';
 import type { ScanFolder } from '../../src/filesystem/utils';
@@ -133,6 +134,40 @@ describe('scannerModules tryProcessFolderListParallel', () => {
         throw new Error('process boom');
       }),
     );
+    assert.equal(code, 1);
+  });
+});
+
+describe('scannerModules onScanMessage', () => {
+  it('SCAN_INIT_STATE 且无 send 时不报错', () => {
+    const originalSend = process.send;
+    (process as unknown as { send?: unknown }).send = undefined;
+    try {
+      onScanMessage({ emit: 'SCAN_INIT_STATE' });
+    } finally {
+      process.send = originalSend;
+    }
+  });
+
+  it('SCAN_INIT_STATE 回发当前状态', () => {
+    const sent: Array<{ event?: string }> = [];
+    const originalSend = process.send;
+    (process as unknown as { send: (m: unknown) => boolean }).send = (m) => {
+      sent.push(m as { event?: string });
+      return true;
+    };
+    try {
+      onScanMessage({ emit: 'SCAN_INIT_STATE' });
+    } finally {
+      process.send = originalSend;
+    }
+    assert.ok(sent.some((m) => m.event === 'SCAN_INIT_STATE'));
+  });
+
+  it('exit 消息触发 process.exit(1)', async () => {
+    const code = await runWithExitStub(async () => {
+      onScanMessage({ emit: 'x', exit: true });
+    });
     assert.equal(code, 1);
   });
 });

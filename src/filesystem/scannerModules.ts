@@ -1,10 +1,12 @@
-import fs from 'fs';
-import LimitPromise from 'limit-promise';
+import { existsSync, mkdirSync } from 'fs';
+// limit-promise 是 CJS 直接导出类；用 import= 以避免生成 __importDefault 辅助函数
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import LimitPromise = require('limit-promise');
 import { retryGet } from '../scraper/axios';
 import { newScrapeWorkMetadataFromDLsite, getCoverUrlsFromDLsite, newDLSiteDynamicExtended, defaultNVA } from '../scraper/dlsite-new';
 import type { CoverType } from '../scraper/dlsite-new';
 import { scrapeWorkMetadataFromAsmrOne, getCoverUrlsFromAsmrOne } from '../scraper/asmrOne';
-import * as db from '../database/db';
+import { knex, insertWorkMetadata, fillNewCustomMetaInfo, removeWork, updateWorkMetadata } from '../database/db';
 import { isContainLyric, getFolderList, deleteCoverImageFromDisk, saveCoverImageToDisk, scanFolderToLocation, ScanFolder } from './utils';
 import { requestWorkScan, waitForWorkScanQueueIdle } from './workScanQueue';
 import { allRootFoldersFromEnv, applyRootFolderFilter, describeScanScope, filterByScanScope, includeOrphanWorksFromEnv, scanRootFoldersFromEnv } from './scanScope';
@@ -13,7 +15,7 @@ import type { FileSystemProvider, WorkLocation } from './backend/types';
 import { nameToUUID } from '../scraper/utils';
 import { config } from '../config';
 import { updateLock } from '../upgrade';
-import * as idConverter from './idConverter';
+import { isCustomCode, idNumberToCode } from './idConverter';
 import { Knex } from 'knex';
 import {
   uniqueFolderListSeparate,
@@ -40,10 +42,10 @@ import {
   insertCustomMetadataCore,
   getCoverImageCore,
   fetchCoverForWorkCore,
+  makeUpdateScrapeFn,
 } from './scannerWorkflow';
 import type { CoverScanWork, ScannerHooks } from './scannerWorkflow';
 import { createScannerLogger } from './scannerLogger';
-const isCustomCode = idConverter.isCustomCode;
 
 // ===== 类型定义 =====
 
@@ -65,7 +67,6 @@ function scannerHooks(): ScannerHooks {
     consoleLog: (message) => console.log(message),
     consoleError: (message) => console.error(message),
     mainLog: (message) => LOG.main.log(message),
-    mainInfo: (message) => LOG.main.info(message),
     mainWarn: (message) => LOG.main.warn(message),
     mainError: (message) => LOG.main.error(message),
     taskAdd: (rjcode) => LOG.task.add(rjcode),
@@ -78,14 +79,17 @@ function scannerHooks(): ScannerHooks {
   };
 }
 
-process.on('message', (m: { emit: string, exit?: boolean }) => {
+/** 处理 fork 子进程收到的 IPC 消息（导出以便主进程测试） */
+export function onScanMessage(m: { emit: string, exit?: boolean }): void {
   handleScanMessage(m, {
     send: process.send ? (message) => { process.send?.(message as never); } : undefined,
     exit: (code) => process.exit(code),
     getState: () => scanState,
     hooks: scannerHooks(),
   });
-});
+}
+
+process.on('message', onScanMessage);
 
 /**
  * 等待 IPC 消息 flush 后再退出进程。
@@ -122,7 +126,7 @@ async function retryScrapeWorkMetadata(id: number): Promise<WorkMetadata | null>
  * @param {boolean} hasLyric 当前作品是否拥有本地字幕
  */
 async function getMetadata(id: number, rootFolderName: string, dir: string, hasLyric: boolean): Promise<'added' | 'failed'> {
-  const rjcode = idConverter.idNumberToCode(id);
+  const rjcode = idNumberToCode(id);
 
   LOG.task.info(rjcode, '从 DLSite 抓取元数据...');
 
@@ -130,7 +134,7 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, hasL
 
   return persistScrapedMetadata(metadata, id, rootFolderName, dir, hasLyric, {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    insertWorkMetadata: async (m) => { await db.insertWorkMetadata(m as any); },
+    insertWorkMetadata: async (m) => { await insertWorkMetadata(m as any); },
     hooks: scannerHooks(),
   });
 };
@@ -140,10 +144,10 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, hasL
 // 如果插入失败，返回null
 async function insertCustomMetadata(code: string, loc: WorkLocation, hasLyric: boolean): Promise<WorkMetadata | null> {
   return insertCustomMetadataCore(code, loc, hasLyric, {
-    fillNewCustomMetaInfo: async (meta) => { await db.fillNewCustomMetaInfo(meta); },
+    fillNewCustomMetaInfo: async (meta) => { await fillNewCustomMetaInfo(meta); },
     insertWorkMetadata: async (meta) => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      await db.insertWorkMetadata(meta as any);
+      await insertWorkMetadata(meta as any);
     },
     defaultVA: defaultNVA,
     hooks: scannerHooks(),
@@ -157,27 +161,23 @@ async function insertCustomMetadata(code: string, loc: WorkLocation, hasLyric: b
  * @param {number} id work id
  * @param {Array} types img types: ['main', 'sam', 'sam@2x', 'sam@3x', '240x240', '360x360']
  */
+function coverImageDeps() {
+  return {
+    getDlsiteCoverUrls: getCoverUrlsFromDLsite,
+    getAsmrCoverUrls: getCoverUrlsFromAsmrOne,
+    fetchImage: (url: string) => retryGet(url, { retry: {}, responseType: 'arraybuffer' }),
+    saveImage: saveCoverImageToDisk,
+    hooks: scannerHooks(),
+  };
+}
+
 async function getCoverImageForTranslated(code: string, types: CoverType[], skipFailed = false): Promise<CoverResult> {
-  const rjcode = code;
-
-  const result = await getCoverImage(rjcode, types);
-
-  if (result === 'failed' && skipFailed) {
-    LOG.main.warn(`${rjcode} 作品本身在DlSite上缺失部分图片，忽略这些问题`);
-    return 'skipped';
-  }
-
-  return result;
+  // skipFailed（翻译/新增作品允许缺图）的判定在 getCoverImageCore 内，已主进程覆盖
+  return getCoverImageCore(code, types, coverImageDeps(), skipFailed);
 }
 
 async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
-  return getCoverImageCore(coverForCode, types, {
-    getDlsiteCoverUrls: getCoverUrlsFromDLsite,
-    getAsmrCoverUrls: getCoverUrlsFromAsmrOne,
-    fetchImage: (url) => retryGet(url, { retry: {}, responseType: 'arraybuffer' }),
-    saveImage: saveCoverImageToDisk,
-    hooks: scannerHooks(),
-  });
+  return getCoverImageCore(coverForCode, types, coverImageDeps()) as Promise<'added' | 'failed'>;
 }
 
 /**
@@ -189,7 +189,7 @@ async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 
   const loc = scanFolderToLocation(folder);
   return processFolderCore(folder, loc, {
     countWork: async (id) => {
-      const res = await db.knex('t_work')
+      const res = await knex('t_work')
         .select('id')
         .where('id', '=', id)
         .count()
@@ -231,7 +231,7 @@ export async function performCleanup(workId?: number) {
   // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
   await initProviders();
 
-  const trxProvider = db.knex.transactionProvider();
+  const trxProvider = knex.transactionProvider();
   const trx = await trxProvider();
 
   // 媒体库分三类：
@@ -254,7 +254,7 @@ export async function performCleanup(workId?: number) {
   }
 
   LOG.main.info(workId
-    ? `开始清理失效作品 (作品 ${idConverter.idNumberToCode(workId)})`
+    ? `开始清理失效作品 (作品 ${idNumberToCode(workId)})`
     : '开始清理失效作品');
   LOG.main.info(`共 ${works.length} 个作品，开始检查其文件夹是否仍然存在...`);
 
@@ -267,7 +267,7 @@ export async function performCleanup(workId?: number) {
   await Promise.all(works.map((work) => cleanupOneWork(work, counts, {
     resolveWork,
     providerExists: (loc) => loc.provider.exists(loc.workRelPath),
-    removeWork: async (id) => { await db.removeWork(id, trxProvider); },
+    removeWork: async (id) => { await removeWork(id, trxProvider); },
     deleteCover: deleteCoverImageFromDisk,
     hooks: scannerHooks(),
   })));
@@ -277,7 +277,7 @@ export async function performCleanup(workId?: number) {
   const message = formatCleanupSummary(counts);
   LOG.finish(message);
   await waitIpcFlush();
-  db.knex.destroy();
+  knex.destroy();
   // 单个作品清理失败已在上面逐条记录，并在 finish 消息中汇总；
   // 与 performCoverScan 保持一致，不通过退出码再抛一次 SCAN_ERROR（会与 SCAN_FINISHED 竞争）
   process.exit(0);
@@ -285,7 +285,7 @@ export async function performCleanup(workId?: number) {
 
 // 修复以往的数据库问题，老逻辑了：t_va 声优同名 hash 冲突，扫库重建（かの仔 / こっこ）
 // 成功返回 true，失败返回 false
-async function fixVADatabase(): Promise<boolean> {
+export async function fixVADatabase(): Promise<boolean> {
   return runFixVADatabase({
     lockPresent: updateLock.isLockFilePresent,
     fixVA: updateLock.lockFileConfig.fixVA,
@@ -410,8 +410,8 @@ async function performScan() {
   return runScanPhases({
     ensureCoverFolder: () => ensureCoverFolder({
       coverFolderDir: config.coverFolderDir,
-      exists: fs.existsSync,
-      mkdir: (dirPath) => fs.mkdirSync(dirPath, { recursive: true }),
+      exists: existsSync,
+      mkdir: (dirPath) => mkdirSync(dirPath, { recursive: true }),
       hooks: scannerHooks(),
     }),
     fixVADatabase,
@@ -424,7 +424,7 @@ async function performScan() {
     // 独立运行时（无父进程托管队列）在本进程内把扫描跑完，避免进程退出丢任务；
     // fork 子进程的队列为空（请求已转交主进程），这里会立即返回
     waitQueueIdle: waitForWorkScanQueueIdle,
-    destroyDb: () => db.knex.destroy(),
+    destroyDb: () => knex.destroy(),
     exit: (code) => process.exit(code),
   });
 };
@@ -436,21 +436,17 @@ async function performScan() {
  */
 async function updateMetadata(id: number, options: UpdateMetadataOption = {}): Promise<"failed" | "updated"> {
   // dynamic 模式的同步异常按旧行为吞掉并记日志；异步 rejection 交给 runUpdateMetadata 的外层 catch
-  const scrape = (workId: number, mode: 'dynamic' | 'full') => {
-    if (mode === 'full') return retryScrapeWorkMetadata(workId) as Promise<Record<string, unknown> | null | undefined>;
-    try {
-      return newDLSiteDynamicExtended(workId) as unknown as Promise<Record<string, unknown> | undefined>;
-    } catch (error) {
-      LOG.task.warn(idConverter.idNumberToCode(workId), `获取动态元数据失败: ${error.message}`);
-      return Promise.resolve(undefined);
-    }
-  };
+  const scrape = makeUpdateScrapeFn({
+    scrapeDynamic: (workId) => newDLSiteDynamicExtended(workId) as unknown as Promise<Record<string, unknown> | undefined>,
+    scrapeFull: (workId) => retryScrapeWorkMetadata(workId),
+    hooks: scannerHooks(),
+  });
 
   return runUpdateMetadata(id, options, {
-    getWork: (workId) => db.knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', workId).first(),
+    getWork: (workId) => knex('t_work').select(["id", "is_custom_meta"]).where('id', '=', workId).first(),
     scrape,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    updateWorkMetadata: (metadata, opts) => db.updateWorkMetadata(metadata as any, opts),
+    updateWorkMetadata: (metadata, opts) => updateWorkMetadata(metadata as any, opts),
     hooks: scannerHooks(),
   });
 };
@@ -464,7 +460,7 @@ async function updateVoiceActorLimited(id: number): ReturnType<typeof updateMeta
  
 async function performUpdate(options: UpdateMetadataOption) {
   const selectedRootFolders = scanRootFoldersFromEnv();
-  const baseQuery = applyRootFolderFilter(db.knex('t_work').select('id'), selectedRootFolders);
+  const baseQuery = applyRootFolderFilter(knex('t_work').select('id'), selectedRootFolders);
   const processor = (id: number) => updateMetadataLimited(id, options);
   LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
 
@@ -473,12 +469,12 @@ async function performUpdate(options: UpdateMetadataOption) {
   const message = formatUpdateSummary(counts);
   LOG.finish(message);
   await waitIpcFlush();
-  db.knex.destroy();
+  knex.destroy();
   if (counts.failed) process.exit(1);
 };
 
 async function fixVoiceActorBug() {
-  const baseQuery = db.knex('r_va_work').select('va_id', 'work_id');
+  const baseQuery = knex('r_va_work').select('va_id', 'work_id');
   const filter = (query: Knex.QueryBuilder) => query.where('va_id', nameToUUID('かの仔')).orWhere('va_id', nameToUUID('こっこ'));
   const processor = (id: number) => updateVoiceActorLimited(id);
   return await refreshWorks(filter(baseQuery), 'work_id', processor);
@@ -496,7 +492,7 @@ export async function refreshWorks(query: Knex.QueryBuilder, idColumnName: strin
 
   await Promise.all(works.map(async (work: Record<string, unknown>) => {
     const workid = work[idColumnName] as number;
-    const rjcode = idConverter.idNumberToCode(workid);
+    const rjcode = idNumberToCode(workid);
     
     const result = (await processor(workid)) === 'failed'
     ? 'failed'
@@ -518,7 +514,7 @@ export async function refreshWorks(query: Knex.QueryBuilder, idColumnName: strin
  */
 export async function fetchCoverForWork(id: number): Promise<CoverResult> {
   return fetchCoverForWorkCore(id, {
-    getWork: (workId) => db.knex('t_work').select('is_custom_meta').where('id', '=', workId).first(),
+    getWork: (workId) => knex('t_work').select('is_custom_meta').where('id', '=', workId).first(),
     coverFolderDir: config.coverFolderDir,
     getCoverImage,
     hooks: scannerHooks(),
@@ -532,12 +528,12 @@ export async function fetchCoverForWork(id: number): Promise<CoverResult> {
  */
 export async function performCoverScan(workId?: number) {
   const selectedRootFolders = scanRootFoldersFromEnv();
-  const baseQuery = applyRootFolderFilter(db.knex('t_work').select('id', 'is_custom_meta'), selectedRootFolders);
+  const baseQuery = applyRootFolderFilter(knex('t_work').select('id', 'is_custom_meta'), selectedRootFolders);
   const works = workId ? await baseQuery.where('id', '=', workId) : await baseQuery;
   if (!workId) LOG.main.info(`本次扫描范围：${describeScanScope(selectedRootFolders)}`);
 
   LOG.main.info(workId
-    ? `开始扫描缺失封面 (作品 ${idConverter.idNumberToCode(workId)})`
+    ? `开始扫描缺失封面 (作品 ${idNumberToCode(workId)})`
     : '开始扫描缺失封面');
   LOG.main.info(`共 ${works.length} 个作品. 开始检查缺失封面`);
 
@@ -560,7 +556,7 @@ export async function performCoverScan(workId?: number) {
   const message = formatCoverScanSummary(counts);
   LOG.finish(message);
   await waitIpcFlush();
-  db.knex.destroy();
+  knex.destroy();
   // 封面补齐失败（DLsite/ASMR ONE 无可用封面）属于预期结果，不视为扫描错误
   process.exit(0);
 }

@@ -7,8 +7,8 @@
  * 的部分抽成不依赖 I/O 的纯函数，scannerModules 只负责把它们与副作用组合起来；
  * 主进程测试 import 本模块即可逐分支覆盖。
  */
-import path from 'path';
-import fs from 'fs';
+import { join, posix } from 'path';
+import { existsSync } from 'fs';
 import type { Knex } from 'knex';
 import type { CoverType } from '../scraper/dlsite-new';
 import type { ScanFolder } from './utils';
@@ -147,9 +147,9 @@ export const COVER_TYPES: CoverType[] = ['main', 'sam', '240x240'];
 export function getLostCoverTypes(
   rjcode: string,
   coverFolderDir: string,
-  exists: (filePath: string) => boolean = fs.existsSync,
+  exists: (filePath: string) => boolean = existsSync,
 ): CoverType[] {
-  return COVER_TYPES.filter((type) => !exists(path.join(coverFolderDir, `${rjcode}_img_${type}.jpg`)));
+  return COVER_TYPES.filter((type) => !exists(join(coverFolderDir, `${rjcode}_img_${type}.jpg`)));
 }
 
 /**
@@ -214,7 +214,7 @@ export function buildCustomInitMeta(input: CustomInitMetaInput): Record<string, 
     "vas": [
       defaultVA,
     ] as unknown[],
-    "title": replaceCustomCode(path.posix.basename(workRelPath), ''), // 用文件夹名作为初始名字
+    "title": replaceCustomCode(posix.basename(workRelPath), ''), // 用文件夹名作为初始名字
     "circle": {
       "id": 0,
       "name": "自定义社团",
@@ -246,9 +246,9 @@ export function computeRenamedCustomPath(
   workRelPath: string,
   rjcode: string,
 ): { basename: string; newBasename: string; newWorkRelPath: string } {
-  const basename = path.posix.basename(workRelPath);
+  const basename = posix.basename(workRelPath);
   const newBasename = replaceCustomCode(basename, rjcode);
-  const newWorkRelPath = path.posix.join(path.posix.dirname(workRelPath), newBasename);
+  const newWorkRelPath = posix.join(posix.dirname(workRelPath), newBasename);
   return { basename, newBasename, newWorkRelPath };
 }
 

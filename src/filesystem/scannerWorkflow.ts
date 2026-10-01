@@ -38,8 +38,6 @@ export interface ScannerHooks {
   consoleError?: (message: string) => void;
   /** LOG.main.log */
   mainLog?: (message: string) => void;
-  /** LOG.main.info */
-  mainInfo?: (message: string) => void;
   /** LOG.main.warn */
   mainWarn?: (message: string) => void;
   /** LOG.main.error */
@@ -293,7 +291,8 @@ export async function getCoverImageCore(
   coverForCode: string,
   types: CoverType[],
   deps: CoverImageDeps,
-): Promise<'added' | 'failed'> {
+  skipFailed = false,
+): Promise<'added' | 'skipped' | 'failed'> {
   deps.hooks?.taskInfo?.(coverForCode, '从 DLsite 下载封面...');
 
   const id = codeToIdNumber(coverForCode);
@@ -357,7 +356,13 @@ export async function getCoverImageCore(
   const success = results.filter(Boolean) as CoverType[];
   // 请求类型中包含主图(main/240x240)时，按主图是否成功判定（新增作品必须有大图）；
   // 只请求非主图类型（如仅缺 sam）时，任一类型下载成功即视为补齐成功
-  return resolveCoverResult(types, success);
+  const result = resolveCoverResult(types, success);
+  // 翻译/新增作品允许缺图：失败时按 skipped 处理（与旧行为一致）
+  if (result === 'failed' && skipFailed) {
+    deps.hooks?.mainWarn?.(`${coverForCode} 作品本身在DlSite上缺失部分图片，忽略这些问题`);
+    return 'skipped';
+  }
+  return result;
 }
 
 // ===== 详情页「抓取封面」 =====
@@ -477,6 +482,33 @@ export function handleScanMessage(m: { emit: string; exit?: boolean }, deps: Sca
     deps.hooks?.mainError?.(' ! 终止扫描进程.');
     deps.exit(1);
   }
+}
+
+// ===== 更新元数据的抓取函数 =====
+
+export interface UpdateScrapeFnDeps {
+  scrapeDynamic: (id: number) => Promise<Record<string, unknown> | undefined>;
+  scrapeFull: (id: number) => Promise<Record<string, unknown> | null>;
+  hooks?: ScannerHooks;
+}
+
+/**
+ * 构造 updateMetadata 用的抓取函数：
+ * - mode='full' 走 static + dynamic（scrapeFull）；
+ * - 否则走 dynamic（scrapeDynamic），其**同步异常**按旧行为吞掉并记日志（异步 rejection 交由外层 catch）。
+ */
+export function makeUpdateScrapeFn(
+  deps: UpdateScrapeFnDeps,
+): (id: number, mode: 'dynamic' | 'full') => Promise<Record<string, unknown> | null | undefined> {
+  return (workId, mode) => {
+    if (mode === 'full') return deps.scrapeFull(workId);
+    try {
+      return deps.scrapeDynamic(workId);
+    } catch (error) {
+      deps.hooks?.taskWarn?.(idNumberToCode(workId), `获取动态元数据失败: ${error.message}`);
+      return Promise.resolve(undefined);
+    }
+  };
 }
 
 // ===== 失效作品清理：单个作品 =====

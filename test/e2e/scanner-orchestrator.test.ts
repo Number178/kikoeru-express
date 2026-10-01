@@ -10,10 +10,21 @@ import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
 import { seedWorkWithTrack } from '../helpers/db';
 import { knex } from '../../src/database/db';
-import { performCleanup, performCoverScan, performUpdate } from '../../src/filesystem/scannerModules';
+import {
+  performCleanup,
+  performCoverScan,
+  performUpdate,
+  fixVADatabase,
+  tryProcessFolderListParallel,
+} from '../../src/filesystem/scannerModules';
 import { idNumberToCode } from '../../src/filesystem/idConverter';
+import { getProvider } from '../../src/filesystem/backend/registry';
+import { waitForWorkScanQueueIdle } from '../../src/filesystem/workScanQueue';
+import { updateLock } from '../../src/upgrade';
+import { nameToUUID } from '../../src/scraper/utils';
 import { config } from '../../src/config';
 import { TEST_MEDIA_ROOT } from '../setup/isolate';
+import type { ScanFolder } from '../../src/filesystem/utils';
 
 /** 调用以 process.exit 结尾的编排函数：拦截 exit / destroy，返回退出码。 */
 async function runInterceptingExit(fn: () => Promise<void>): Promise<number | undefined> {
@@ -40,7 +51,10 @@ async function runInterceptingExit(fn: () => Promise<void>): Promise<number | un
 describe('scanner 编排入口', () => {
   let app: TestApp;
   before(async () => { app = await startTestApp(); });
-  after(async () => { await app.close(); });
+  after(async () => {
+    await waitForWorkScanQueueIdle();
+    await app.close();
+  });
 
   it('performCleanup：未限定范围且不清理孤儿 → 无可清理对象，exit(0)', async () => {
     delete process.env.KIKOERU_SCAN_ROOT_FOLDERS;
@@ -93,5 +107,95 @@ describe('scanner 编排入口', () => {
 
     const code = await runInterceptingExit(() => performUpdate({}));
     assert.equal(code, 1);
+  });
+
+  it('performUpdate：无作品时 failed=0，不退出', async () => {
+    await knex('t_work').del();
+    const code = await runInterceptingExit(() => performUpdate({}));
+    assert.equal(code, undefined);
+  });
+
+  it('performCoverScan：未指定 workId 时按范围扫描', async () => {
+    await knex('t_work').del();
+    const seeded = await seedWorkWithTrack({ workDir: 'orchestrator-cover-any/RJ100007', relPath: 'a.mp3', ext: '.mp3', duration: 1 });
+    await knex('t_work').where('id', '=', seeded.workId).update({ is_custom_meta: 1 });
+
+    const code = await runInterceptingExit(() => performCoverScan());
+    assert.equal(code, 0);
+  });
+
+  it('tryProcessFolderListParallel：默认处理器走 processFolderLimited', async () => {
+    const code = 'CC55667788';
+    const dir = path.join(TEST_MEDIA_ROOT, code);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'audio.mp3'), 'x');
+
+    const provider = getProvider('test');
+    const folder: ScanFolder = { provider, rootFolderName: 'test', relativePath: code, code };
+    const counts = await tryProcessFolderListParallel([folder]);
+    assert.equal(counts.added, 1);
+  });
+
+  it('fixVADatabase：锁存在时执行声优修复并移除锁', async () => {
+    await knex('t_work').del();
+    await knex('r_va_work').del();
+    const seeded = await seedWorkWithTrack({ workDir: 'orchestrator-va/RJ100008', relPath: 'a.mp3', ext: '.mp3', duration: 1 });
+    await knex('t_work').where('id', '=', seeded.workId).update({ is_custom_meta: 1 });
+    const vaId = nameToUUID('かの仔');
+    await knex('t_va').insert({ id: vaId, name: 'かの仔' }).onConflict('id').ignore();
+    await knex('r_va_work').insert({ va_id: vaId, work_id: seeded.workId });
+
+    updateLock.createLockFile({ fixVA: true });
+    const ok = await fixVADatabase();
+    assert.equal(ok, true);
+    assert.equal(updateLock.isLockFilePresent, false);
+  });
+
+  it('performCleanup：限定媒体库范围时记录范围，exit(0)', async () => {
+    process.env.KIKOERU_SCAN_ROOT_FOLDERS = 'test';
+    try {
+      const code = await runInterceptingExit(() => performCleanup());
+      assert.equal(code, 0);
+    } finally {
+      delete process.env.KIKOERU_SCAN_ROOT_FOLDERS;
+    }
+  });
+
+  it('performCleanup：config.rootFolders 为空时回退空数组', async () => {
+    const original = config.rootFolders;
+    (config as unknown as { rootFolders: unknown }).rootFolders = undefined;
+    try {
+      const code = await runInterceptingExit(() => performCleanup());
+      assert.equal(code, 0);
+    } finally {
+      (config as unknown as { rootFolders: unknown }).rootFolders = original;
+    }
+  });
+
+  it('performCleanup：includeOrphanWorks 为真时记录孤儿范围', async () => {
+    process.env.KIKOERU_SCAN_INCLUDE_ORPHANS = '1';
+    try {
+      const code = await runInterceptingExit(() => performCleanup());
+      assert.equal(code, 0);
+    } finally {
+      delete process.env.KIKOERU_SCAN_INCLUDE_ORPHANS;
+    }
+  });
+
+  it('performCleanup：process.send 存在时等待 IPC flush', async () => {
+    const originalSend = process.send;
+    const sent: unknown[] = [];
+    (process as unknown as { send: (m: unknown, h?: unknown, o?: unknown, cb?: (err: Error | null) => void) => boolean }).send =
+      (m, _h, _o, cb) => { sent.push(m); cb?.(null); return true; };
+    try {
+      delete process.env.KIKOERU_SCAN_ROOT_FOLDERS;
+      delete process.env.KIKOERU_SCAN_ALL_ROOT_FOLDERS;
+      delete process.env.KIKOERU_SCAN_INCLUDE_ORPHANS;
+      const code = await runInterceptingExit(() => performCleanup());
+      assert.equal(code, 0);
+      assert.ok(sent.some((m) => (m as { event?: string }).event === 'SCAN_FLUSH_ACK'));
+    } finally {
+      process.send = originalSend;
+    }
   });
 });
