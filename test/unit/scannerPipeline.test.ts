@@ -165,28 +165,3 @@ describe('scannerModules refreshWorks', () => {
   });
 });
 
-describe('scannerModules IPC 消息', () => {
-  it('SCAN_INIT_STATE 消息回发当前状态', () => {
-    const sent: Array<{ event?: string }> = [];
-    const originalSend = process.send;
-    (process as unknown as { send: (message: unknown) => boolean }).send = (message: unknown) => {
-      sent.push(message as { event?: string });
-      return true;
-    };
-    try {
-      (process as unknown as { emit: (event: string, payload: unknown) => boolean }).emit('message', { emit: 'SCAN_INIT_STATE' });
-    } finally {
-      process.send = originalSend;
-    }
-    assert.ok(sent.some((m) => m.event === 'SCAN_INIT_STATE'));
-  });
-
-  it('exit 消息触发 process.exit(1)', async () => {
-    const code = await runWithExitStub(async () => {
-      (process as unknown as { emit: (event: string, payload: unknown) => boolean }).emit('message', { emit: 'other', exit: true });
-      return undefined;
-    });
-    assert.equal(code, 1);
-  });
-});
-

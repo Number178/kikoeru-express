@@ -5,17 +5,25 @@
  * 这类带分支和少量副作用的编排，但 DB / provider / 网络 / 日志全部通过参数注入，
  * 从而能在主进程测试里替换成假实现、逐分支覆盖（原先只在 fork 子进程里跑，拿不到覆盖率）。
  */
-import { idNumberToCode } from './idConverter';
+import { codeToIdNumber, idNumberToCode } from './idConverter';
 import type { CoverType } from '../scraper/dlsite-new';
 import type { WorkLocation } from './backend/types';
+import type { ScanFolder } from './utils';
 import {
+  COVER_TYPES,
+  buildCustomInitMeta,
+  computeRenamedCustomPath,
+  formatScanSummary,
   getLostCoverTypes,
+  resolveCoverResult,
   resolveCoverScanDecision,
+  resolveProcessFolderResult,
   resolveUpdateScrapeMode,
   shouldRunFixVA,
   type CleanupCounts,
   type CoverScanCounts,
   type CleanupWorkRow,
+  type ScanCounts,
   type UpdateMetadataOption,
 } from './scannerLogic';
 
@@ -126,6 +134,349 @@ export async function persistScrapedMetadata(
 
   deps.hooks?.taskInfo?.(rjcode, '元数据成功添加到数据库.');
   return 'added';
+}
+
+// ===== 扫描单个作品 =====
+
+export interface ProcessFolderDeps {
+  /** 查询 t_work 是否已存在该作品（返回 count 原始值，沿用旧的真值判断） */
+  countWork: (id: number) => Promise<unknown>;
+  isCustomCode: (code: string) => boolean;
+  hasLyric: (loc: WorkLocation) => Promise<boolean>;
+  insertCustomMetadata: (code: string, loc: WorkLocation, hasLyric: boolean) => Promise<{ id: number; code: string } | null>;
+  getMetadata: (id: number, rootFolderName: string, dir: string, hasLyric: boolean) => Promise<'added' | 'failed'>;
+  requestWorkScan: (id: number, mode: 'import') => void;
+  getCoverImageForTranslated: (code: string, types: CoverType[], skipFailed: boolean) => Promise<'added' | 'skipped' | 'failed'>;
+  hooks?: ScannerHooks;
+}
+
+/**
+ * 处理单个扫描到的文件夹：自定义作品走 insertCustomMetadata，新作品抓元数据再抓封面。
+ * 返回 'added' | 'skipped' | 'failed'（新自定义作品的 folder.code 会被原地改成实际分配的番号）。
+ */
+export async function processFolderCore(
+  folder: ScanFolder,
+  loc: WorkLocation,
+  deps: ProcessFolderDeps,
+): Promise<'added' | 'skipped' | 'failed'> {
+  const count = await deps.countWork(codeToIdNumber(folder.code));
+  const rjcode = folder.code; // zero-pad to 6 digits
+  const coverTypes = COVER_TYPES;
+
+  let coverResult: string;
+
+  if (deps.isCustomCode(rjcode)) {
+    if (count) {
+      // 已有的自定义作品，跳过处理
+      coverResult = 'skipped';
+    } else {
+      // 新增的自定义编码作品
+      const hasLyric = await deps.hasLyric(loc);
+      deps.hooks?.taskInfo?.(rjcode, `作品中是否有字幕：${hasLyric}`);
+
+      const insertedMetaOrNull = await deps.insertCustomMetadata(folder.code, loc, hasLyric);
+      if (!insertedMetaOrNull) {
+        return 'failed';
+      }
+      folder.code = insertedMetaOrNull.code;
+      // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
+      deps.requestWorkScan(insertedMetaOrNull.id, 'import');
+
+      coverResult = 'skipped'; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
+    }
+  } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
+    // 已经成功写入元数据，跳过处理（封面补齐由「扫描缺失封面」或详情页「抓取封面」完成）
+    coverResult = 'skipped';
+  } else {
+    deps.hooks?.taskAdd?.(rjcode);
+    deps.hooks?.taskInfo?.(rjcode, `发现新文件夹: [${loc.rootFolderName}] ${loc.workRelPath}`);
+
+    // 检查本地字幕
+    const hasLyric = await deps.hasLyric(loc);
+    deps.hooks?.taskInfo?.(rjcode, `作品中是否有字幕：${hasLyric}`);
+
+    const work_id = codeToIdNumber(folder.code);
+    const result = await deps.getMetadata(work_id, folder.rootFolderName, folder.relativePath, hasLyric); // 获取元数据
+
+    // 如果获取元数据失败，跳过封面图片下载
+    if (result === 'failed') {
+      return 'failed';
+    }
+
+    // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
+    deps.requestWorkScan(work_id, 'import');
+
+    // 不要在乎图片是否下载成功，dlsite上一些老作品已经没有图片了，会下载失败
+    // 只要元数据插入成功就行
+    coverResult = await deps.getCoverImageForTranslated(folder.code, coverTypes, true /*skip failed*/);
+  }
+
+  // 到这一步其实都已经插入了元数据，最后根据 coverResult 判断任务结果
+  return resolveProcessFolderResult(coverResult, !!count);
+}
+
+// ===== 自定义作品入库 =====
+
+export interface InsertCustomMetadataDeps {
+  fillNewCustomMetaInfo: (meta: Record<string, unknown>) => Promise<void>;
+  insertWorkMetadata: (meta: Record<string, unknown>) => Promise<void>;
+  /** 默认声优占位对象（来自 dlsite-new） */
+  defaultVA: unknown;
+  hooks?: ScannerHooks;
+}
+
+/**
+ * 新增自定义作品：分配自定义 id、强制改名、写 t_work。
+ * 改名失败必须放弃入库（返回 null），此时尚未写 t_work，不做回滚。
+ */
+export async function insertCustomMetadataCore(
+  code: string,
+  loc: WorkLocation,
+  hasLyric: boolean,
+  deps: InsertCustomMetadataDeps,
+): Promise<Record<string, unknown> | null> {
+  const initMeta: Record<string, unknown> = buildCustomInitMeta({
+    workRelPath: loc.workRelPath,
+    rootFolderName: loc.rootFolderName,
+    hasLyric,
+    id: codeToIdNumber(code),
+    defaultVA: deps.defaultVA,
+  });
+  await deps.fillNewCustomMetaInfo(initMeta);
+  deps.hooks?.consoleLog?.(`insert custom metadata: ${JSON.stringify(initMeta)}`);
+
+  const rjcode = idNumberToCode(initMeta.id as number);
+  initMeta.code = rjcode;
+  deps.hooks?.taskAdd?.(rjcode);
+  deps.hooks?.taskInfo?.(rjcode, `新增自定义作品，配置code为：${rjcode}`);
+
+  const { basename, newBasename, newWorkRelPath } = computeRenamedCustomPath(loc.workRelPath, rjcode);
+
+  // 改名是 CC 作品的**强制前置步骤**：不改名的话所有 CC 作品都叫 CC000000 会互相冲突。
+  try {
+    await loc.provider.rename(loc.workRelPath, newWorkRelPath);
+  } catch (err) {
+    deps.hooks?.taskError?.(rjcode, `重命名作品文件夹失败，放弃该作品入库：${err.message}`);
+    return null;
+  }
+
+  initMeta.dir = newWorkRelPath;
+  deps.hooks?.taskInfo?.(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
+
+  try {
+    await deps.insertWorkMetadata(initMeta);
+  } catch (error) {
+    deps.hooks?.taskError?.(rjcode, `元数据添加失败: ${error.message}`);
+    return null;
+  }
+
+  return initMeta;
+}
+
+// ===== 封面抓取 =====
+
+export interface CoverImageDeps {
+  getDlsiteCoverUrls: (id: number) => Promise<Partial<Record<CoverType, string>> | null | undefined>;
+  getAsmrCoverUrls: (id: number) => Promise<Partial<Record<CoverType, string>> | null | undefined>;
+  /** 拉取图片内容（生产为 retryGet responseType=arraybuffer） */
+  fetchImage: (url: string) => Promise<{ data: Buffer }>;
+  /** 保存到封面目录 */
+  saveImage: (data: Buffer, code: string, type: CoverType) => Promise<void>;
+  hooks?: ScannerHooks;
+}
+
+/**
+ * 从 DLsite 下载封面，类型缺失时回退 ASMR ONE 补 URL 再试。
+ * 主图(main/240x240)决定新增作品是否成功；只补非主图时任一成功即可。
+ */
+export async function getCoverImageCore(
+  coverForCode: string,
+  types: CoverType[],
+  deps: CoverImageDeps,
+): Promise<'added' | 'failed'> {
+  deps.hooks?.taskInfo?.(coverForCode, '从 DLsite 下载封面...');
+
+  const id = codeToIdNumber(coverForCode);
+  const coverUrls = await deps.getDlsiteCoverUrls(id);
+
+  // 从给定 URL 下载某类型封面，成功返回 true（实际网络结果才是判断封面是否缺失的依据）
+  const download = async (type: CoverType, url: string): Promise<boolean> => {
+    try {
+      const imageRes = await deps.fetchImage(url);
+      deps.hooks?.taskInfo?.(coverForCode, `封面 ${coverForCode}_img_${type}.jpg network response got`);
+      await deps.saveImage(imageRes.data, coverForCode, type);
+      deps.hooks?.taskInfo?.(coverForCode, `封面 ${coverForCode}_img_${type}.jpg 下载成功.`);
+      return true;
+    } catch (err) {
+      const msg = type === 'main' ? '主图失败' : '非主图或缩略图下载失败请忽略';
+      deps.hooks?.taskWarn?.(coverForCode, `在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
+      deps.hooks?.mainWarn?.(`[${coverForCode}] 在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
+      return false;
+    }
+  };
+
+  // 先请求 DLsite 网络数据下载封面，无 URL 或下载失败的类型才是真正缺失的
+  const failedTypes: CoverType[] = [];
+  const results: (CoverType | null)[] = await Promise.all(types.map(async (type): Promise<CoverType | null> => {
+    const url = coverUrls?.[type];
+    if (!url) {
+      deps.hooks?.taskWarn?.(coverForCode, `封面 ${type} 无 URL，跳过`);
+      failedTypes.push(type);
+      return null;
+    }
+
+    deps.hooks?.taskInfo?.(coverForCode, `从 DLsite 下载封面 ${type}, url: ${url}`);
+    const ok = await download(type, url);
+    if (!ok) failedTypes.push(type);
+    return ok ? type : null;
+  }));
+
+  // 缺失的封面类型，再请求 ASMR ONE 网络数据补充 URL，继续尝试下载
+  if (failedTypes.length) {
+    deps.hooks?.taskInfo?.(coverForCode, `封面类型 [${failedTypes.join(', ')}] 缺失，尝试从 ASMR ONE 获取...`);
+    const asmrOneCoverUrls = await deps.getAsmrCoverUrls(id);
+    if (asmrOneCoverUrls) {
+      const retried: (CoverType | null)[] = await Promise.all(failedTypes.map(async (type): Promise<CoverType | null> => {
+        const url = asmrOneCoverUrls[type];
+        if (!url) {
+          deps.hooks?.taskWarn?.(coverForCode, `ASMR ONE 没有封面 ${type} 的 URL，跳过`);
+          return null;
+        }
+
+        deps.hooks?.taskInfo?.(coverForCode, `从 ASMR ONE 下载封面 ${type}, url: ${url}`);
+        return (await download(type, url)) ? type : null;
+      }));
+      results.push(...retried);
+    } else {
+      // getCoverUrlsFromAsmrOne 返回 null：workInfo 请求失败（404/429/超时）或该作品无封面 URL 字段
+      deps.hooks?.taskWarn?.(coverForCode, 'ASMR ONE 获取封面 URL 失败（作品未收录、请求出错或无封面数据），无法补齐');
+      deps.hooks?.mainWarn?.(`[${coverForCode}] ASMR ONE 获取封面 URL 失败，详见服务器 main log`);
+    }
+  }
+
+  const success = results.filter(Boolean) as CoverType[];
+  // 请求类型中包含主图(main/240x240)时，按主图是否成功判定（新增作品必须有大图）；
+  // 只请求非主图类型（如仅缺 sam）时，任一类型下载成功即视为补齐成功
+  return resolveCoverResult(types, success);
+}
+
+// ===== 详情页「抓取封面」 =====
+
+export interface FetchCoverForWorkDeps {
+  getWork: (id: number) => Promise<{ is_custom_meta?: number } | undefined>;
+  coverFolderDir: string;
+  exists?: (filePath: string) => boolean;
+  getCoverImage: (rjcode: string, types: CoverType[]) => Promise<'added' | 'failed'>;
+  hooks?: ScannerHooks;
+}
+
+/** 抓取单个作品的缺失封面（作品详情页「抓取封面」按钮，主进程调用） */
+export async function fetchCoverForWorkCore(
+  id: number,
+  deps: FetchCoverForWorkDeps,
+): Promise<'added' | 'skipped' | 'failed'> {
+  const rjcode = idNumberToCode(id);
+
+  const work = await deps.getWork(id);
+  if (!work) return 'failed';
+
+  const lostCoverTypes = getLostCoverTypes(rjcode, deps.coverFolderDir, deps.exists);
+  const decision = resolveCoverScanDecision(Number(work.is_custom_meta) >= 1, lostCoverTypes);
+  if (decision === 'skip-custom') {
+    deps.hooks?.taskWarn?.(rjcode, '自定义作品没有 DLsite/ASMR ONE 封面，跳过');
+    return 'skipped';
+  }
+  if (decision === 'skip-complete') {
+    deps.hooks?.taskInfo?.(rjcode, '封面图片完整，无需下载');
+    return 'skipped';
+  }
+
+  deps.hooks?.taskAdd?.(rjcode);
+  deps.hooks?.taskInfo?.(rjcode, `封面图片缺失 [${lostCoverTypes.join(', ')}]，尝试下载补齐...`);
+  const result = await deps.getCoverImage(rjcode, lostCoverTypes);
+  deps.hooks?.taskRemove?.(rjcode, result);
+  return result;
+}
+
+// ===== 封面目录 / 全量扫描流程 / IPC =====
+
+export interface EnsureCoverFolderDeps {
+  coverFolderDir: string;
+  exists: (filePath: string) => boolean;
+  mkdir: (dirPath: string) => void;
+  hooks?: ScannerHooks;
+}
+
+/** 确保封面存放目录存在；创建失败返回 false（调用方据此退出） */
+export function ensureCoverFolder(deps: EnsureCoverFolderDeps): boolean {
+  if (deps.exists(deps.coverFolderDir)) return true;
+  try {
+    deps.mkdir(deps.coverFolderDir);
+    return true;
+  } catch (err) {
+    deps.hooks?.mainError?.(`在创建存放音声封面图片的文件夹时出错: ${err.message}`);
+    return false;
+  }
+}
+
+export interface ScanPhasesDeps {
+  ensureCoverFolder: () => boolean;
+  fixVADatabase: () => Promise<boolean>;
+  describeScope: () => string;
+  listFolders: () => Promise<ScanFolder[]>;
+  processFolders: (folders: ScanFolder[]) => Promise<ScanCounts>;
+  onInfo: (message: string) => void;
+  finish: (message: string) => void;
+  waitIpcFlush: () => Promise<void>;
+  waitQueueIdle: () => Promise<void>;
+  destroyDb: () => void;
+  exit: (code: number) => void;
+}
+
+/**
+ * 全量扫描流程：建封面目录 → 修声优（可选）→ 列文件夹 → 逐作品处理 → 汇总。
+ * 退出码：封面目录创建失败或声优修复失败 → 1；否则 → 0。
+ */
+export async function runScanPhases(deps: ScanPhasesDeps): Promise<void> {
+  if (!deps.ensureCoverFolder()) {
+    deps.exit(1);
+    return;
+  }
+
+  const fixVADatabaseSuccess = await deps.fixVADatabase();
+  deps.onInfo(`本次扫描范围：${deps.describeScope()}`);
+  const folderList = await deps.listFolders();
+  const folderResult = await deps.processFolders(folderList);
+
+  const message = formatScanSummary(folderResult);
+  deps.onInfo('作品文件信息（含音频时长）由后台扫描队列继续处理，不影响本次扫描结果');
+  deps.finish(message);
+  await deps.waitIpcFlush();
+  await deps.waitQueueIdle();
+
+  deps.destroyDb();
+  if (!fixVADatabaseSuccess) {
+    deps.exit(1);
+    return;
+  }
+  deps.exit(0);
+}
+
+export interface ScanMessageDeps {
+  send: ((message: unknown) => void) | undefined;
+  exit: (code: number) => void;
+  getState: () => unknown;
+  hooks?: ScannerHooks;
+}
+
+/** 处理 fork 子进程收到的 IPC 消息：请求初始状态 / 终止扫描 */
+export function handleScanMessage(m: { emit: string; exit?: boolean }, deps: ScanMessageDeps): void {
+  if (m.emit === 'SCAN_INIT_STATE') {
+    deps.send?.({ event: 'SCAN_INIT_STATE', payload: deps.getState() });
+  } else if (m.exit) {
+    deps.hooks?.mainError?.(' ! 终止扫描进程.');
+    deps.exit(1);
+  }
 }
 
 // ===== 失效作品清理：单个作品 =====

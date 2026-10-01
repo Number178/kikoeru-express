@@ -4,14 +4,22 @@ import assert from 'node:assert/strict';
 import {
   scrapeMetadataWithFallback,
   persistScrapedMetadata,
+  processFolderCore,
   cleanupOneWork,
   coverScanOneWork,
   runUpdateMetadata,
   runFixVADatabase,
+  ensureCoverFolder,
+  runScanPhases,
+  handleScanMessage,
+  insertCustomMetadataCore,
+  getCoverImageCore,
+  fetchCoverForWorkCore,
 } from '../../src/filesystem/scannerWorkflow';
-import type { ScannerHooks } from '../../src/filesystem/scannerWorkflow';
+import type { CoverImageDeps, ProcessFolderDeps, ScanPhasesDeps, ScannerHooks } from '../../src/filesystem/scannerWorkflow';
 import type { CleanupCounts, CoverScanCounts } from '../../src/filesystem/scannerLogic';
 import type { WorkLocation } from '../../src/filesystem/backend/types';
+import type { ScanFolder } from '../../src/filesystem/utils';
 
 function recordingHooks() {
   const calls = {
@@ -403,3 +411,454 @@ describe('scannerWorkflow runFixVADatabase', () => {
     assert.ok(calls.mainError.some((m) => m.includes('va boom')));
   });
 });
+
+describe('scannerWorkflow processFolderCore', () => {
+  const loc = fakeLocation('dir');
+
+  function scanFolder(code: string): ScanFolder {
+    return {
+      provider: {} as unknown as ScanFolder['provider'],
+      relativePath: code,
+      rootFolderName: 'test',
+      code,
+    };
+  }
+
+  function baseDeps(overrides: Partial<ProcessFolderDeps> = {}): ProcessFolderDeps {
+    return {
+      countWork: async () => 0,
+      isCustomCode: () => false,
+      hasLyric: async () => false,
+      insertCustomMetadata: async () => null,
+      getMetadata: async () => 'added',
+      requestWorkScan: () => {},
+      getCoverImageForTranslated: async () => 'added',
+      ...overrides,
+    };
+  }
+
+  it('新增自定义作品：code 回写并触发后台扫描', async () => {
+    const folder = scanFolder('CC12345678');
+    let scanned: [number, string] | null = null;
+    const result = await processFolderCore(folder, loc, baseDeps({
+      countWork: async () => 0,
+      isCustomCode: () => true,
+      hasLyric: async () => true,
+      insertCustomMetadata: async () => ({ id: 999, code: 'RJ000999' }),
+      requestWorkScan: (id, mode) => { scanned = [id, mode]; },
+    }));
+    assert.equal(result, 'added');
+    assert.equal(folder.code, 'RJ000999');
+    assert.deepEqual(scanned, [999, 'import']);
+  });
+
+  it('已有自定义作品 → skipped，不再插入', async () => {
+    let inserted = false;
+    const result = await processFolderCore(scanFolder('CC12345678'), loc, baseDeps({
+      countWork: async () => 1,
+      isCustomCode: () => true,
+      insertCustomMetadata: async () => { inserted = true; return null; },
+    }));
+    assert.equal(result, 'skipped');
+    assert.equal(inserted, false);
+  });
+
+  it('自定义作品插入失败 → failed', async () => {
+    const result = await processFolderCore(scanFolder('CC12345678'), loc, baseDeps({
+      countWork: async () => 0,
+      isCustomCode: () => true,
+      insertCustomMetadata: async () => null,
+    }));
+    assert.equal(result, 'failed');
+  });
+
+  it('已入库的非自定义作品 → skipped，不抓元数据', async () => {
+    let fetched = false;
+    const result = await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 1,
+      getMetadata: async () => { fetched = true; return 'added'; },
+    }));
+    assert.equal(result, 'skipped');
+    assert.equal(fetched, false);
+  });
+
+  it('新作品元数据失败 → failed，不抓封面', async () => {
+    let cover = false;
+    const result = await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 0,
+      getMetadata: async () => 'failed',
+      getCoverImageForTranslated: async () => { cover = true; return 'added'; },
+    }));
+    assert.equal(result, 'failed');
+    assert.equal(cover, false);
+  });
+
+  it('新作品元数据成功 + 封面 added → added', async () => {
+    const scanned: number[] = [];
+    const result = await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 0,
+      getMetadata: async () => 'added',
+      getCoverImageForTranslated: async () => 'added',
+      requestWorkScan: (id) => { scanned.push(id); },
+    }));
+    assert.equal(result, 'added');
+    assert.equal(scanned.length, 1);
+  });
+
+  it('新作品无封面（skipped）也算 added', async () => {
+    const result = await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 0,
+      getMetadata: async () => 'added',
+      getCoverImageForTranslated: async () => 'skipped',
+    }));
+    assert.equal(result, 'added');
+  });
+
+  it('新作品封面 failed → failed', async () => {
+    const result = await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 0,
+      getMetadata: async () => 'added',
+      getCoverImageForTranslated: async () => 'failed',
+    }));
+    assert.equal(result, 'failed');
+  });
+
+  it('把新文件夹与字幕状态写进 hooks 日志', async () => {
+    const { hooks, calls } = recordingHooks();
+    await processFolderCore(scanFolder('RJ123456'), loc, baseDeps({
+      countWork: async () => 0,
+      hasLyric: async () => true,
+      getMetadata: async () => 'added',
+      getCoverImageForTranslated: async () => 'added',
+      hooks,
+    }));
+    assert.ok(calls.taskAdd.includes('RJ123456'));
+    assert.ok(calls.taskInfo.some(([, m]) => m.includes('发现新文件夹')));
+    assert.ok(calls.taskInfo.some(([, m]) => m.includes('作品中是否有字幕：true')));
+  });
+});
+
+describe('scannerWorkflow ensureCoverFolder', () => {
+  it('目录已存在时不创建', () => {
+    let mkdir = false;
+    assert.equal(ensureCoverFolder({ coverFolderDir: '/covers', exists: () => true, mkdir: () => { mkdir = true; } }), true);
+    assert.equal(mkdir, false);
+  });
+
+  it('目录不存在则创建', () => {
+    let created = '';
+    assert.equal(ensureCoverFolder({ coverFolderDir: '/covers', exists: () => false, mkdir: (dir) => { created = dir; } }), true);
+    assert.equal(created, '/covers');
+  });
+
+  it('创建失败返回 false 并记录错误', () => {
+    const { hooks, calls } = recordingHooks();
+    assert.equal(ensureCoverFolder({ coverFolderDir: '/covers', exists: () => false, mkdir: () => { throw new Error('mkdir boom'); }, hooks }), false);
+    assert.ok(calls.mainError.some((m) => m.includes('文件夹时出错')));
+  });
+});
+
+describe('scannerWorkflow runScanPhases', () => {
+  function scanDeps(overrides: Partial<ScanPhasesDeps> = {}): { deps: ScanPhasesDeps; calls: string[] } {
+    const calls: string[] = [];
+    const deps: ScanPhasesDeps = {
+      ensureCoverFolder: () => { calls.push('ensure'); return true; },
+      fixVADatabase: async () => { calls.push('fixVA'); return true; },
+      describeScope: () => '全部媒体库',
+      listFolders: async () => { calls.push('list'); return []; },
+      processFolders: async () => { calls.push('process'); return { added: 1, failed: 2, skipped: 3, updated: 0 }; },
+      onInfo: (m) => { calls.push(`info:${m}`); },
+      finish: (m) => { calls.push(`finish:${m}`); },
+      waitIpcFlush: async () => { calls.push('flush'); },
+      waitQueueIdle: async () => { calls.push('idle'); },
+      destroyDb: () => { calls.push('destroy'); },
+      exit: (code) => { calls.push(`exit:${code}`); },
+      ...overrides,
+    };
+    return { deps, calls };
+  }
+
+  it('按顺序执行各阶段并以 0 退出', async () => {
+    const { deps, calls } = scanDeps();
+    await runScanPhases(deps);
+    assert.deepEqual(calls, [
+      'ensure',
+      'fixVA',
+      'info:本次扫描范围：全部媒体库',
+      'list',
+      'process',
+      'info:作品文件信息（含音频时长）由后台扫描队列继续处理，不影响本次扫描结果',
+      'finish:扫描完成: 新增 1 个，跳过 3 个，失败 2 个.',
+      'flush',
+      'idle',
+      'destroy',
+      'exit:0',
+    ]);
+  });
+
+  it('有更新时汇总文案带「更新 N 个」', async () => {
+    const { deps, calls } = scanDeps({ processFolders: async () => ({ added: 0, failed: 0, skipped: 0, updated: 4 }) });
+    await runScanPhases(deps);
+    assert.ok(calls.some((c) => c === 'finish:扫描完成: 更新 4 个，新增 0 个，跳过 0 个，失败 0 个.'));
+  });
+
+  it('封面目录创建失败 → 直接 exit(1)，不继续', async () => {
+    let fixCalled = false;
+    const { deps, calls } = scanDeps({ ensureCoverFolder: () => false, fixVADatabase: async () => { fixCalled = true; return true; } });
+    await runScanPhases(deps);
+    assert.equal(fixCalled, false);
+    assert.deepEqual(calls, ['exit:1']);
+  });
+
+  it('声优修复失败 → 仍完成流程但以 1 退出', async () => {
+    const { deps, calls } = scanDeps({ fixVADatabase: async () => { calls.push('fixVA'); return false; } });
+    await runScanPhases(deps);
+    assert.equal(calls[calls.length - 1], 'exit:1');
+    assert.ok(calls.includes('destroy'));
+  });
+});
+
+describe('scannerWorkflow handleScanMessage', () => {
+  it('SCAN_INIT_STATE 回发当前状态', () => {
+    const sent: unknown[] = [];
+    handleScanMessage({ emit: 'SCAN_INIT_STATE' }, {
+      send: (m) => sent.push(m),
+      exit: () => { throw new Error('should not exit'); },
+      getState: () => ({ tasks: [1], failedTasks: [], mainLogs: [], results: [] }),
+    });
+    assert.deepEqual(sent, [{ event: 'SCAN_INIT_STATE', payload: { tasks: [1], failedTasks: [], mainLogs: [], results: [] } }]);
+  });
+
+  it('exit 消息记录错误并 exit(1)', () => {
+    const { hooks, calls } = recordingHooks();
+    const exits: number[] = [];
+    handleScanMessage({ emit: 'x', exit: true }, { send: undefined, exit: (code) => exits.push(code), getState: () => ({}), hooks });
+    assert.deepEqual(exits, [1]);
+    assert.ok(calls.mainError.some((m) => m.includes('终止扫描进程')));
+  });
+
+  it('其他消息不做任何事', () => {
+    let side = false;
+    handleScanMessage({ emit: 'x' }, { send: () => { side = true; }, exit: () => { side = true; }, getState: () => ({}) });
+    assert.equal(side, false);
+  });
+});
+
+describe('scannerWorkflow insertCustomMetadataCore', () => {
+  function customLocation(workRelPath: string, rename?: (oldRel: string, newRel: string) => Promise<void>): WorkLocation {
+    return {
+      provider: {
+        kind: 'local',
+        name: 'test',
+        writable: true,
+        rename: rename ?? (async () => {}),
+      } as unknown as WorkLocation['provider'],
+      rootFolderName: 'test',
+      workRelPath,
+      writable: true,
+    };
+  }
+
+  it('成功：填 id → 改名 → 入库，返回带 code 的 meta', async () => {
+    const { hooks, calls } = recordingHooks();
+    const renamed: Array<[string, string]> = [];
+    const inserted: Record<string, unknown>[] = [];
+    const loc = customLocation('sub/CC000000', async (a, b) => { renamed.push([a, b]); });
+    const result = await insertCustomMetadataCore('CC12345678', loc, true, {
+      fillNewCustomMetaInfo: async () => {},
+      insertWorkMetadata: async (m) => { inserted.push(m); },
+      defaultVA: { id: 'n/a' },
+      hooks,
+    });
+    assert.ok(result);
+    assert.equal(result?.code, 'CC12345678');
+    assert.equal(result?.dir, 'sub/CC12345678');
+    assert.deepEqual(renamed, [['sub/CC000000', 'sub/CC12345678']]);
+    assert.equal(inserted.length, 1);
+    assert.ok(calls.taskAdd.includes('CC12345678'));
+    assert.ok(calls.taskInfo.some(([, m]) => m.includes('修改原文件夹名称')));
+  });
+
+  it('改名失败放弃入库返回 null，不写 t_work', async () => {
+    const { hooks, calls } = recordingHooks();
+    let inserted = false;
+    const result = await insertCustomMetadataCore('CC12345678', customLocation('CC000000', async () => { throw new Error('rename boom'); }), false, {
+      fillNewCustomMetaInfo: async () => {},
+      insertWorkMetadata: async () => { inserted = true; },
+      defaultVA: {},
+      hooks,
+    });
+    assert.equal(result, null);
+    assert.equal(inserted, false);
+    assert.ok(calls.taskError.some(([, m]) => m.includes('重命名作品文件夹失败')));
+  });
+
+  it('入库失败返回 null', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await insertCustomMetadataCore('CC12345678', customLocation('CC000000'), false, {
+      fillNewCustomMetaInfo: async () => {},
+      insertWorkMetadata: async () => { throw new Error('insert boom'); },
+      defaultVA: {},
+      hooks,
+    });
+    assert.equal(result, null);
+    assert.ok(calls.taskError.some(([, m]) => m.includes('元数据添加失败')));
+  });
+});
+
+describe('scannerWorkflow getCoverImageCore', () => {
+  function coverDeps(overrides: Partial<CoverImageDeps> = {}): CoverImageDeps {
+    return {
+      getDlsiteCoverUrls: async () => ({ main: 'd/main', sam: 'd/sam', '240x240': 'd/240' }),
+      getAsmrCoverUrls: async () => null,
+      fetchImage: async () => ({ data: Buffer.from('x') }),
+      saveImage: async () => {},
+      ...overrides,
+    };
+  }
+
+  it('全部 URL 都下载成功 → added', async () => {
+    const saved: string[] = [];
+    const result = await getCoverImageCore('RJ123456', ['main', 'sam', '240x240'], coverDeps({
+      saveImage: async (_d, _c, type) => { saved.push(type); },
+    }));
+    assert.equal(result, 'added');
+    assert.deepEqual(saved.sort(), ['240x240', 'main', 'sam']);
+  });
+
+  it('DLsite 无 URL 时用 ASMR ONE 补主图 → added', async () => {
+    const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => ({ main: 'a/main' }),
+    }));
+    assert.equal(result, 'added');
+  });
+
+  it('DLsite 下载失败时用 ASMR ONE 补主图 → added', async () => {
+    const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
+      getDlsiteCoverUrls: async () => ({ main: 'd/main' }),
+      getAsmrCoverUrls: async () => ({ main: 'a/main' }),
+      fetchImage: async (url) => {
+        if (url.startsWith('d/')) throw new Error('dl boom');
+        return { data: Buffer.from('x') };
+      },
+    }));
+    assert.equal(result, 'added');
+  });
+
+  it('ASMR ONE 返回 null → failed 并记录 task/main 警告', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => null,
+      hooks,
+    }));
+    assert.equal(result, 'failed');
+    assert.ok(calls.taskWarn.some(([, m]) => m.includes('ASMR ONE 获取封面 URL 失败')));
+    assert.ok(calls.mainWarn.some((m) => m.includes('ASMR ONE 获取封面 URL 失败')));
+  });
+
+  it('ASMR ONE 无该类型 URL → 跳过并 failed', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => ({}),
+      hooks,
+    }));
+    assert.equal(result, 'failed');
+    assert.ok(calls.taskWarn.some(([, m]) => m.includes('没有封面 main 的 URL')));
+  });
+
+  it('只缺非主图（sam）时 ASMR 补齐即可 added', async () => {
+    const result = await getCoverImageCore('RJ123456', ['sam'], coverDeps({
+      getDlsiteCoverUrls: async () => ({}),
+      getAsmrCoverUrls: async () => ({ sam: 'a/sam' }),
+    }));
+    assert.equal(result, 'added');
+  });
+
+  it('主图下载抛错时记录「主图失败」并 failed', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await getCoverImageCore('RJ123456', ['main'], coverDeps({
+      getDlsiteCoverUrls: async () => ({ main: 'd/main' }),
+      getAsmrCoverUrls: async () => null,
+      fetchImage: async () => { throw new Error('net boom'); },
+      hooks,
+    }));
+    assert.equal(result, 'failed');
+    assert.ok(calls.taskWarn.some(([, m]) => m.includes('主图失败')));
+    assert.ok(calls.mainWarn.length >= 1);
+  });
+
+  it('240x240 也算主图', async () => {
+    const result = await getCoverImageCore('RJ123456', ['240x240'], coverDeps({
+      getDlsiteCoverUrls: async () => ({ '240x240': 'd/240' }),
+    }));
+    assert.equal(result, 'added');
+  });
+});
+
+describe('scannerWorkflow fetchCoverForWorkCore', () => {
+  it('作品不存在 → failed', async () => {
+    const result = await fetchCoverForWorkCore(123456, {
+      getWork: async () => undefined,
+      coverFolderDir: '/covers',
+      getCoverImage: async () => 'added',
+    });
+    assert.equal(result, 'failed');
+  });
+
+  it('自定义作品 → skipped', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await fetchCoverForWorkCore(123456, {
+      getWork: async () => ({ is_custom_meta: 1 }),
+      coverFolderDir: '/covers',
+      getCoverImage: async () => 'added',
+      hooks,
+    });
+    assert.equal(result, 'skipped');
+    assert.ok(calls.taskWarn.some(([, m]) => m.includes('自定义作品')));
+  });
+
+  it('封面完整 → skipped', async () => {
+    const { hooks, calls } = recordingHooks();
+    const result = await fetchCoverForWorkCore(123456, {
+      getWork: async () => ({}),
+      coverFolderDir: '/covers',
+      exists: () => true,
+      getCoverImage: async () => 'added',
+      hooks,
+    });
+    assert.equal(result, 'skipped');
+    assert.ok(calls.taskInfo.some(([, m]) => m.includes('封面图片完整')));
+  });
+
+  it('有缺失时调用 getCoverImage 并记录任务', async () => {
+    const { hooks, calls } = recordingHooks();
+    const requested: string[] = [];
+    const result = await fetchCoverForWorkCore(123456, {
+      getWork: async () => ({}),
+      coverFolderDir: '/covers',
+      exists: (p) => p.endsWith('_main.jpg'),
+      getCoverImage: async (_rjcode, types) => { requested.push(...types); return 'added'; },
+      hooks,
+    });
+    assert.equal(result, 'added');
+    assert.deepEqual(requested.sort(), ['240x240', 'sam']);
+    assert.deepEqual(calls.taskAdd, ['RJ123456']);
+    assert.deepEqual(calls.taskRemove, [['RJ123456', 'added']]);
+  });
+
+  it('下载失败返回 failed', async () => {
+    const result = await fetchCoverForWorkCore(123456, {
+      getWork: async () => ({}),
+      coverFolderDir: '/covers',
+      exists: () => false,
+      getCoverImage: async () => 'failed',
+    });
+    assert.equal(result, 'failed');
+  });
+});
+
+
+

@@ -20,16 +20,8 @@ import {
   partitionScanFolders,
   resolveCleanupScope,
   buildCleanupQuery,
-  COVER_TYPES,
-  getLostCoverTypes,
-  resolveCoverResult,
-  resolveProcessFolderResult,
-  buildCustomInitMeta,
-  computeRenamedCustomPath,
   findUnavailableSelectedProviders,
-  resolveCoverScanDecision,
   UpdateMetadataOption,
-  formatScanSummary,
   formatUpdateSummary,
   formatCoverScanSummary,
   formatCleanupSummary,
@@ -37,18 +29,23 @@ import {
 import {
   scrapeMetadataWithFallback,
   persistScrapedMetadata,
+  processFolderCore,
   cleanupOneWork,
   coverScanOneWork,
   runUpdateMetadata,
   runFixVADatabase,
+  ensureCoverFolder,
+  runScanPhases,
+  handleScanMessage,
+  insertCustomMetadataCore,
+  getCoverImageCore,
+  fetchCoverForWorkCore,
 } from './scannerWorkflow';
 import type { CoverScanWork, ScannerHooks } from './scannerWorkflow';
+import { createScannerLogger } from './scannerLogger';
 const isCustomCode = idConverter.isCustomCode;
 
 // ===== 类型定义 =====
-
-/** console 日志级别 */
-type LogLevel = 'log' | 'info' | 'debug' | 'warn' | 'error';
 
 /** 抓取完成后的作品元数据（static + dynamic 合并） */
 type WorkMetadata = Record<string, unknown>;
@@ -58,115 +55,10 @@ type CoverResult = 'added' | 'skipped' | 'failed';
 
 // ====================
 
-const tasks: { rjcode: string; logs: Array<{ level: string; message: string }>; result?: string | null }[] = [];
-const failedTasks: unknown[] = [];
-const mainLogs: unknown[] = [];
-const results: unknown[] = [];
-
-const LOG = {
-  finish(message: string) {
-    console.log(` * ${message}`);
-    process.send?.({
-      event: 'SCAN_FINISHED',
-      payload: { message }
-    }); 
-  },
-  main: {
-    __internal__(level: LogLevel, message: string) {
-      console[level]("main log", message);
-
-      mainLogs.push({level, message });
-      process.send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
-    },
-    log(msg: string) { // default log at level info
-      this.__internal__("info", msg);
-    },
-    debug(msg: string) {
-      this.__internal__("debug", msg);
-    },
-    info(msg: string) {
-      this.__internal__("info", msg);
-    },
-    error(msg: string) {
-      this.__internal__("error", msg);
-    },
-    warn(msg: string) {
-      this.__internal__("warn", msg);
-    }
-  },
-  result: {
-    add(rjcode: string, result: string | null, count: number) {
-      results.push({
-        rjcode,
-        result,
-        count
-      });
-      process.send?.({
-        event: 'SCAN_RESULTS',
-        payload: { results }
-      });
-    }
-  },
-  task: {
-    // 添加作品专门的log记录
-    add(taskId: string) { // taskId == rjcode, e.g. "443322" or "01134321"
-      console.log(`LOG.task.add '${taskId}'`);
-      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
-      tasks.push({
-        rjcode: taskId,
-        result: null,
-        logs: []
-      });
-    },
-
-    // 移除作品的专属log，如果该作品的对应任务失败，则发送相应的失败消息
-    remove(taskId: string, result: string) {
-      console.log(`LOG.task.remove '${taskId}'`);
-      const index = tasks.findIndex(task => task.rjcode === taskId);
-      if (index == -1) {
-        // 当前任务并没有被添加，则跳过remove操作
-        return;
-      }
-
-      const removedTask = tasks[index];
-      removedTask.result = result;
-      tasks.splice(index, 1);
-      process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
-
-      if (removedTask.result === 'failed') {
-        failedTasks.push(removedTask);
-        process.send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
-      }
-    },
-    __internal_task__(taskId: string, level: LogLevel, msg: string) {
-      console.assert(typeof(taskId) === "string" && (taskId.length === 8 || taskId.length === 10));
-      console[level](`task[${taskId}] log`, msg);
-
-      const task = tasks.find(task => task.rjcode === taskId);
-      if (task) {
-        task.logs.push({ level, message: msg, });
-        process.send?.({ event: 'SCAN_TASKS', payload: { tasks } });
-      }
-    },
-    log(taskId: string, msg: string) { // default log at level info
-      this.__internal_task__(taskId, "info", msg);
-    },
-    debug(taskId: string, msg: string) {
-      this.__internal_task__(taskId, "debug", msg);
-    },
-    info(taskId: string, msg: string) {
-      this.__internal_task__(taskId, "info", msg);
-    },
-    error(taskId: string, msg: string) {
-      this.__internal_task__(taskId, "error", msg);
-    },
-    warn(taskId: string, msg: string) {
-      this.__internal_task__(taskId, "warn", msg);
-    }
-
-  },
-};
-
+// 日志/IPC 状态容器；send 注入后主进程测试可用假 send 断言（见 scannerLogger）
+const { LOG, state: scanState } = createScannerLogger(
+  process.send ? (message) => { process.send?.(message as never); } : undefined,
+);
 /** 把模块内的 LOG / console 适配成注入式流程用的 hooks（生产路径；测试传入自己的 hooks） */
 function scannerHooks(): ScannerHooks {
   return {
@@ -187,20 +79,12 @@ function scannerHooks(): ScannerHooks {
 }
 
 process.on('message', (m: { emit: string, exit?: boolean }) => {
-  if (m.emit === 'SCAN_INIT_STATE') {
-    process.send?.({
-      event: 'SCAN_INIT_STATE',
-      payload: {
-        tasks,
-        failedTasks,
-        mainLogs,
-        results
-      }
-    });
-  } else if (m.exit) {
-    LOG.main.error(' ! 终止扫描进程.');
-    process.exit(1);
-  }
+  handleScanMessage(m, {
+    send: process.send ? (message) => { process.send?.(message as never); } : undefined,
+    exit: (code) => process.exit(code),
+    getState: () => scanState,
+    hooks: scannerHooks(),
+  });
 });
 
 /**
@@ -255,44 +139,15 @@ async function getMetadata(id: number, rootFolderName: string, dir: string, hasL
 // 如果插入成功，返回插入的meta信息，并且会自动分配一个自定义作品id，在meta.id中存储
 // 如果插入失败，返回null
 async function insertCustomMetadata(code: string, loc: WorkLocation, hasLyric: boolean): Promise<WorkMetadata | null> {
-  const initMeta: Record<string, unknown> = buildCustomInitMeta({
-    workRelPath: loc.workRelPath,
-    rootFolderName: loc.rootFolderName,
-    hasLyric,
-    id: idConverter.codeToIdNumber(code),
+  return insertCustomMetadataCore(code, loc, hasLyric, {
+    fillNewCustomMetaInfo: async (meta) => { await db.fillNewCustomMetaInfo(meta); },
+    insertWorkMetadata: async (meta) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await db.insertWorkMetadata(meta as any);
+    },
     defaultVA: defaultNVA,
+    hooks: scannerHooks(),
   });
-  await db.fillNewCustomMetaInfo(initMeta);
-  console.log("insert custom metadata: ", initMeta);
-
-  const rjcode = idConverter.idNumberToCode(initMeta.id as number);
-  initMeta.code = rjcode;
-  LOG.task.add(rjcode);
-  LOG.task.info(rjcode, `新增自定义作品，配置code为：${rjcode}`);
-
-  const { basename, newBasename, newWorkRelPath } = computeRenamedCustomPath(loc.workRelPath, rjcode);
-
-  // 改名是 CC 作品的**强制前置步骤**（S11/D11）：不改名的话所有 CC 作品都叫 CC000000 会互相冲突。
-  // 因此改名失败必须放弃入库 —— 此时尚未写入任何 t_work 记录，直接返回 null 即可，不做回滚删除。
-  try {
-    await loc.provider.rename(loc.workRelPath, newWorkRelPath);
-  } catch (err) {
-    LOG.task.error(rjcode, `重命名作品文件夹失败，放弃该作品入库：${err.message}`);
-    return null;
-  }
-
-  initMeta.dir = newWorkRelPath;
-  LOG.task.info(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
-
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await db.insertWorkMetadata(initMeta as any);
-  } catch(error) {
-    LOG.task.error(rjcode, `元数据添加失败: ${error.message}`);
-    return null;
-  }
-
-  return initMeta;
 }
 
 
@@ -316,70 +171,13 @@ async function getCoverImageForTranslated(code: string, types: CoverType[], skip
 }
 
 async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<'added' | 'failed'> {
-  LOG.task.info(coverForCode, '从 DLsite 下载封面...');
-
-  const id = idConverter.codeToIdNumber(coverForCode);
-  const coverUrls = await getCoverUrlsFromDLsite(id);
-
-  // 从给定 URL 下载某类型封面，成功返回 true（实际的网络请求结果才是判断封面是否缺失的依据）
-  const download = async (type: CoverType, url: string): Promise<boolean> => {
-    try {
-      const imageRes = await retryGet(url, { retry: {}, responseType: 'arraybuffer' });
-      LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg network response got`);
-      await saveCoverImageToDisk(imageRes.data, coverForCode, type);
-      LOG.task.info(coverForCode, `封面 ${coverForCode}_img_${type}.jpg 下载成功.`);
-      return true;
-    } catch (err) {
-      const msg = type === "main" ? "主图失败" : "非主图或缩略图下载失败请忽略";
-      LOG.task.warn(coverForCode, `在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
-      LOG.main.warn(`[${coverForCode}] 在下载封面 ${coverForCode}_img_${type}.jpg 过程中出错: ${err.message}, url = ${url}, msg = ${msg}`);
-      return false;
-    }
-  };
-
-  // 先请求 DLsite 网络数据下载封面，无 URL 或下载失败的类型才是真正缺失的
-  const failedTypes: CoverType[] = [];
-  const results:(CoverType|null)[] = await Promise.all(types.map(async (type): Promise<CoverType | null> => {
-    const url = coverUrls?.[type];
-    if (!url) {
-      LOG.task.warn(coverForCode, `封面 ${type} 无 URL，跳过`);
-      failedTypes.push(type);
-      return null;
-    }
-
-    LOG.task.info(coverForCode, `从 DLsite 下载封面 ${type}, url: ${url}`);
-    const ok = await download(type, url);
-    if (!ok) failedTypes.push(type);
-    return ok ? type : null;
-  }));
-
-  // 缺失的封面类型，再请求 ASMR ONE 网络数据补充 URL，继续尝试下载
-  if (failedTypes.length) {
-    LOG.task.info(coverForCode, `封面类型 [${failedTypes.join(', ')}] 缺失，尝试从 ASMR ONE 获取...`);
-    const asmrOneCoverUrls = await getCoverUrlsFromAsmrOne(id);
-    if (asmrOneCoverUrls) {
-      const retried:(CoverType|null)[] = await Promise.all(failedTypes.map(async (type): Promise<CoverType | null> => {
-        const url = asmrOneCoverUrls[type];
-        if (!url) {
-          LOG.task.warn(coverForCode, `ASMR ONE 没有封面 ${type} 的 URL，跳过`);
-          return null;
-        }
-
-        LOG.task.info(coverForCode, `从 ASMR ONE 下载封面 ${type}, url: ${url}`);
-        return (await download(type, url)) ? type : null;
-      }));
-      results.push(...retried);
-    } else {
-      // getCoverUrlsFromAsmrOne 返回 null：workInfo 请求失败（404/429/超时）或该作品无封面 URL 字段
-      LOG.task.warn(coverForCode, 'ASMR ONE 获取封面 URL 失败（作品未收录、请求出错或无封面数据），无法补齐');
-      LOG.main.warn(`[${coverForCode}] ASMR ONE 获取封面 URL 失败，详见服务器 main log`);
-    }
-  }
-
-  const success = results.filter(Boolean) as CoverType[];
-  // 请求类型中包含主图(main/240x240)时，按主图是否成功判定（新增作品必须有大图）；
-  // 只请求非主图类型（如仅缺 sam）时，任一类型下载成功即视为补齐成功
-  return resolveCoverResult(types, success);
+  return getCoverImageCore(coverForCode, types, {
+    getDlsiteCoverUrls: getCoverUrlsFromDLsite,
+    getAsmrCoverUrls: getCoverUrlsFromAsmrOne,
+    fetchImage: (url) => retryGet(url, { retry: {}, responseType: 'arraybuffer' }),
+    saveImage: saveCoverImageToDisk,
+    hooks: scannerHooks(),
+  });
 }
 
 /**
@@ -389,67 +187,26 @@ async function getCoverImage(coverForCode: string, types: CoverType[]): Promise<
  */
 async function processFolder(folder: ScanFolder): Promise<'added' | 'skipped' | 'failed'> {
   const loc = scanFolderToLocation(folder);
-
-  const res = await db.knex('t_work')
-    .select('id')
-    .where('id', '=', idConverter.codeToIdNumber(folder.code))
-    .count()
-    .first();
-
-  const rjcode = folder.code; // zero-pad to 6 digits
-  const coverTypes: CoverType[] = COVER_TYPES;
-  const count = res['count(*)'];
-
-  let coverResult: string;
-
-  if (isCustomCode(rjcode)) {
-    if (count) {
-      // 已有的自定义作品，跳过处理
-      coverResult = "skipped";
-    } else {
-      // 新增的自定义编码作品
-      const hasLyric = await isContainLyric(loc);
-      LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
-
-      const insertedMetaOrNull = await insertCustomMetadata(folder.code, loc, hasLyric);
-      if (!insertedMetaOrNull) {
-        return 'failed';
-      }
-      folder.code = insertedMetaOrNull.code as string;
-      // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
-      requestWorkScan(insertedMetaOrNull.id as number, 'import');
-
-      coverResult = "skipped"; // 自定义作品的封面需要用户手动设置，这里跳过封面设置
-    }
-  } else if (count) { // 查询数据库，检查是否已经写入该音声的元数据
-    // 已经成功写入元数据，跳过处理（封面补齐由「扫描缺失封面」或详情页「抓取封面」完成）
-    coverResult = 'skipped';
-  } else {
-    LOG.task.add(rjcode);
-    LOG.task.info(rjcode, `发现新文件夹: [${loc.rootFolderName}] ${loc.workRelPath}`);
-
-    // 检查本地字幕
-    const hasLyric = await isContainLyric(loc);
-    LOG.task.info(rjcode, `作品中是否有字幕：${hasLyric}`);
-
-    const work_id = idConverter.codeToIdNumber(folder.code);
-    const result = await getMetadata(work_id, folder.rootFolderName, folder.relativePath, hasLyric); // 获取元数据
-
-    // 如果获取元数据失败，跳过封面图片下载
-    if (result === 'failed') {
-      return 'failed';
-    }
-
-    // 文件清单/mtime/字幕状态/音频时长都由后台扫描队列一次性处理，不阻塞入库（见 workScanQueue）
-    requestWorkScan(work_id, 'import');
-    
-    // 不要在乎图片是否下载成功，dlsite上一些老作品已经没有图片了，会下载失败
-    // 只要元数据插入成功就行
-    coverResult = await getCoverImageForTranslated(folder.code, coverTypes, true /*skip failed*/);
-  }
-
-  // 到这一步其实都已经插入了元数据，最后根据 coverResult 判断任务结果
-  return resolveProcessFolderResult(coverResult, !!count);
+  return processFolderCore(folder, loc, {
+    countWork: async (id) => {
+      const res = await db.knex('t_work')
+        .select('id')
+        .where('id', '=', id)
+        .count()
+        .first();
+      return res['count(*)'];
+    },
+    isCustomCode,
+    hasLyric: isContainLyric,
+    insertCustomMetadata: async (folderCode, location, hasLyric) => {
+      const meta = await insertCustomMetadata(folderCode, location, hasLyric);
+      return meta ? { id: meta.id as number, code: meta.code as string } : null;
+    },
+    getMetadata,
+    requestWorkScan: (id) => requestWorkScan(id, 'import'),
+    getCoverImageForTranslated,
+    hooks: scannerHooks(),
+  });
 }
 
 const MAX = config.maxParallelism; // 并发请求上限
@@ -649,33 +406,27 @@ async function performScan() {
   // 每个 fork 子进程都会重新加载 config，需要重新建立 provider 注册表
   await initProviders();
 
-  if (!fs.existsSync(config.coverFolderDir)) {
-    try {
-      fs.mkdirSync(config.coverFolderDir, { recursive: true });
-    } catch(err) {
-      LOG.main.error(`在创建存放音声封面图片的文件夹时出错: ${err.message}`);
-      process.exit(1);
-    }
-  }
-
-  const fixVADatabaseSuccess = await fixVADatabase();
-  LOG.main.info(`本次扫描范围：${describeScanScope(scanRootFoldersFromEnv())}`);
-  const folderList = await tryScanRootFolders();
-  const folderResult = await tryProcessFolderListParallel(folderList);
-
-  const message = formatScanSummary(folderResult);
-  LOG.main.info('作品文件信息（含音频时长）由后台扫描队列继续处理，不影响本次扫描结果');
-  LOG.finish(message);
-  await waitIpcFlush();
-  // 独立运行时（无父进程托管队列）在本进程内把扫描跑完，避免进程退出丢任务；
-  // fork 子进程的队列为空（请求已转交主进程），这里会立即返回
-  await waitForWorkScanQueueIdle();
-
-  db.knex.destroy();
-  if (!fixVADatabaseSuccess) {
-    process.exit(1);
-  }
-  process.exit(0);
+  // 流程编排抽到 scannerWorkflow.runScanPhases，这里只做接线
+  return runScanPhases({
+    ensureCoverFolder: () => ensureCoverFolder({
+      coverFolderDir: config.coverFolderDir,
+      exists: fs.existsSync,
+      mkdir: (dirPath) => fs.mkdirSync(dirPath, { recursive: true }),
+      hooks: scannerHooks(),
+    }),
+    fixVADatabase,
+    describeScope: () => describeScanScope(scanRootFoldersFromEnv()),
+    listFolders: tryScanRootFolders,
+    processFolders: tryProcessFolderListParallel,
+    onInfo: (message) => LOG.main.info(message),
+    finish: (message) => LOG.finish(message),
+    waitIpcFlush,
+    // 独立运行时（无父进程托管队列）在本进程内把扫描跑完，避免进程退出丢任务；
+    // fork 子进程的队列为空（请求已转交主进程），这里会立即返回
+    waitQueueIdle: waitForWorkScanQueueIdle,
+    destroyDb: () => db.knex.destroy(),
+    exit: (code) => process.exit(code),
+  });
 };
 
 /**
@@ -766,27 +517,12 @@ export async function refreshWorks(query: Knex.QueryBuilder, idColumnName: strin
  * @returns 'added' 封面补齐 'skipped' 无缺失封面 'failed' 下载失败
  */
 export async function fetchCoverForWork(id: number): Promise<CoverResult> {
-  const rjcode = idConverter.idNumberToCode(id);
-
-  const work = await db.knex('t_work').select('is_custom_meta').where('id', '=', id).first();
-  if (!work) return 'failed';
-
-  const lostCoverTypes = getLostCoverTypes(rjcode, config.coverFolderDir);
-  const decision = resolveCoverScanDecision(work.is_custom_meta >= 1, lostCoverTypes);
-  if (decision === 'skip-custom') {
-    LOG.task.warn(rjcode, '自定义作品没有 DLsite/ASMR ONE 封面，跳过');
-    return 'skipped';
-  }
-  if (decision === 'skip-complete') {
-    LOG.task.info(rjcode, '封面图片完整，无需下载');
-    return 'skipped';
-  }
-
-  LOG.task.add(rjcode);
-  LOG.task.info(rjcode, `封面图片缺失 [${lostCoverTypes.join(', ')}]，尝试下载补齐...`);
-  const result = await getCoverImage(rjcode, lostCoverTypes);
-  LOG.task.remove(rjcode, result);
-  return result;
+  return fetchCoverForWorkCore(id, {
+    getWork: (workId) => db.knex('t_work').select('is_custom_meta').where('id', '=', workId).first(),
+    coverFolderDir: config.coverFolderDir,
+    getCoverImage,
+    hooks: scannerHooks(),
+  });
 }
 
 /**
