@@ -52,9 +52,13 @@ export function waitForAnyEvent(
   });
 }
 
-/** 连接测试服务器并等待连接成功的 success 事件。 */
-export async function connectSocket(port: number, timeoutMs = 10000): Promise<TestSocket> {
-  const socket = ioClient('http://127.0.0.1:' + port, { transports: ['websocket'], forceNew: true }) as TestSocket;
+/** 连接测试服务器并等待连接成功的 success 事件。传 token 时会带在 query 上供 socketio-jwt-auth 校验。 */
+export async function connectSocket(port: number, timeoutMs = 10000, options: { token?: string } = {}): Promise<TestSocket> {
+  const socket = ioClient('http://127.0.0.1:' + port, {
+    transports: ['websocket'],
+    forceNew: true,
+    ...(options.token ? { query: { auth_token: options.token } } : {}),
+  }) as TestSocket;
   await waitForEvent(socket, 'success', timeoutMs);
   return socket;
 }
