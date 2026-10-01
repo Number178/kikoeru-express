@@ -14,8 +14,7 @@
       "branches": 50
     },
     "exclude": [
-      "**/httpsServer.js",
-      "**/database/migrations/*.js"
+      "**/httpsServer.js"
     ]
   }
 }
