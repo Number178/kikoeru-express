@@ -15,10 +15,12 @@ export async function seedWorkWithTrack(input: {
   ext: string;
   duration: number;
   title?: string;
+  /** 作品所属媒体库名，默认 'test'；可传不存在的名字以覆盖“找不到文件夹”分支 */
+  rootFolder?: string;
 }): Promise<SeededTrack> {
   const [circleId] = await knex('t_circle').insert({ name: 'test-circle-' + Date.now().toString(36) });
   const [workId] = await knex('t_work').insert({
-    root_folder: 'test',
+    root_folder: input.rootFolder ?? 'test',
     dir: input.workDir,
     title: input.title ?? 'test work',
     circle_id: circleId,

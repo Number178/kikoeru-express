@@ -40,12 +40,26 @@ describe('metadata 边界分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不�
     assert.equal(res.status, 500);
   });
 
-  it('GET /circles 与未知 tag 404', async () => {
-    const list = await getJson(app.baseUrl + '/api/circles/');
-    assert.equal(list.status, 200);
-    assert.ok(Array.isArray(list.body));
+  it('GET /circles、/tags、/vas 聚合列表与未知 tag 404', async () => {
+    const seeded = await seedWorkWithTrack({ ...createSineWav(2), title: 'LabelWork', duration: 2 });
+    for (const field of ['circles', 'tags', 'vas']) {
+      const list = await getJson(app.baseUrl + '/api/' + field + '/');
+      assert.equal(list.status, 200, field + ' 列表应 200');
+      assert.ok(Array.isArray(list.body), field + ' 应返回数组');
+    }
 
     const tag = await getJson(app.baseUrl + '/api/tags/999999');
     assert.equal(tag.status, 404);
+    assert.ok(seeded.workId > 0);
+  });
+
+  it('关键词为 RJ 编号或纯数字时进入编号搜索分支', async () => {
+    const withPrefix = await getJson(app.baseUrl + '/api/search?keyword=RJ123456');
+    assert.equal(withPrefix.status, 200);
+    assert.ok(Array.isArray((withPrefix.body as { works?: unknown[] }).works));
+
+    const numeric = await getJson(app.baseUrl + '/api/search?keyword=123456');
+    assert.equal(numeric.status, 200);
+    assert.ok(Array.isArray((numeric.body as { works?: unknown[] }).works));
   });
 });

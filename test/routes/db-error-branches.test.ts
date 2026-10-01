@@ -1,0 +1,39 @@
+/** 通过销毁 knex 连接模拟数据库故障，覆盖各路由的 catch / next(err) 错误分支。 */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startTestApp } from '../helpers/app';
+import type { TestApp } from '../helpers/app';
+import { getJson, postJson, jsonRequest } from '../helpers/http';
+import { knex } from '../../src/database/db';
+
+describe('数据库故障时的错误分支', () => {
+  let app: TestApp;
+  before(async () => { app = await startTestApp(); });
+  after(async () => { await app.close(); });
+
+  it('断开数据库后各接口走 catch / next(err) 返回 500', async () => {
+    await knex.destroy();
+
+    // review：GET 查询 catch + PUT 更新 catch
+    assert.equal((await getJson(app.baseUrl + '/api/review')).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/review', 'PUT', { work_id: 1, rating: 1 })).status, 500);
+
+    // play_histroy：GET/PUT catch + DELETE next(err)
+    assert.equal((await getJson(app.baseUrl + '/api/histroy')).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/histroy', 'PUT', { work_id: 1, state: {} })).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/histroy', 'DELETE', { work_id: 1 })).status, 500);
+
+    // auth：登录查询 catch
+    const login = await postJson(app.baseUrl + '/api/auth/me', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'admin', password: 'admin' }),
+    });
+    assert.equal(login.status, 500);
+
+    // credentials：GET users catch + POST/PUT/DELETE 的 next(err)
+    assert.equal((await getJson(app.baseUrl + '/api/credentials/users')).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'POST', { name: 'user99', password: 'secret', group: 'user' })).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'PUT', { name: 'user99', newPassword: 'secret' })).status, 500);
+    assert.equal((await jsonRequest(app.baseUrl + '/api/credentials/user', 'DELETE', { users: [{ name: 'user99' }] })).status, 500);
+  });
+});
