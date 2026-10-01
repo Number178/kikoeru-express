@@ -99,6 +99,31 @@ describe('media-process 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不�
     }
   });
 
+  it('转码收尾异常：copy 失败 + unlink 报错 + 清理定时器立即执行', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'TcFinalize', duration: 2 });
+    const out = genTranscodeOutputPath(config.audioCacheFolderDir, seeded.workId, 0, 128);
+    fs.rmSync(out, { force: true });
+
+    const origCopy = fs.copyFileSync;
+    const origUnlink = fs.unlink;
+    const origSetTimeout = global.setTimeout;
+    (fs as unknown as { copyFileSync: unknown }).copyFileSync = (): never => { throw new Error('copy boom'); };
+    (fs as unknown as { unlink: unknown }).unlink = (_p: unknown, cb: (e?: Error) => void): void => { cb(new Error('unlink boom')); };
+    (global as unknown as { setTimeout: unknown }).setTimeout = (fn: (...a: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+      if (ms === 10000) { fn(...args); return 0; }
+      return (origSetTimeout as unknown as (...a: unknown[]) => unknown)(fn, ms, ...args);
+    };
+    try {
+      const res = await getJson(media() + '/transcode/' + seeded.workId + '/0');
+      assert.ok(res.status >= 500, '收尾失败应返回错误');
+    } finally {
+      (fs as unknown as { copyFileSync: unknown }).copyFileSync = origCopy;
+      (fs as unknown as { unlink: unknown }).unlink = origUnlink;
+      (global as unknown as { setTimeout: unknown }).setTimeout = origSetTimeout;
+    }
+  });
+
   it('transcode start：未知 track 404；已有产物 ready', async () => {
     assert.equal((await postJson(media() + '/transcode/start/999999/0')).status, 404);
 
