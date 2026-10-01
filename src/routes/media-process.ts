@@ -4,10 +4,10 @@ import path from 'path';
 import { param } from 'express-validator';
 import { EventEmitter } from 'events';
 import { config } from '../config';
-import * as db from '../database/db';
-import * as audioProcessor from '../filesystem/audioProcessor';
-import * as trackStore from '../database/trackStore';
-import * as audioCache from '../filesystem/audioCache';
+import { knex } from '../database/db';
+import { calculateLUFSReadOnly, convertAudioToM4a, genTranscodeTaskIdentifier } from '../filesystem/audioProcessor';
+import { getTrackRow, updateTrackLufs } from '../database/trackStore';
+import { deleteOldTranscodeFiles, genTranscodeOutputPath, genTranscodeTempOutputPath } from '../filesystem/audioCache';
 import { lightTaskQueue } from '../utils/TaskQueue';
 import { ensureDir, supportedMediaExtList, parseSafeInt } from '../filesystem/utils';
 import { resolveWork, toRootFolderRelPath } from '../filesystem/backend/registry';
@@ -176,9 +176,9 @@ export async function doTranscodeOrReadFromCache(
   readOnly = false,
   onEvent?: TranscodeListener,
 ): Promise<string | null> {
-  const transcodeTaskIdentifier = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+  const transcodeTaskIdentifier = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
 
-  const work = await db.knex('t_work')
+  const work = await knex('t_work')
     .select('root_folder', 'dir')
     .where('id', '=', workId)
     .first();
@@ -188,7 +188,7 @@ export async function doTranscodeOrReadFromCache(
     throw new Error('找不到文件夹: "' + work.root_folder + '"，请尝试重启服务器或重新扫描.');
   }
 
-  const trackRow = await trackStore.getTrackRow(workId, hashIndex);
+  const trackRow = await getTrackRow(workId, hashIndex);
   if (!trackRow) {
     throw new Error('找不到 track: ' + workId + '/' + hashIndex);
   }
@@ -201,8 +201,8 @@ export async function doTranscodeOrReadFromCache(
   }
 
   // 统一缓存目录：<audio_cache>/<番号>/transcode/<seq>_<bitrate>.m4a
-  const transcodePath = audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
-  const transcodeTempPath = audioCache.genTranscodeTempOutputPath(config.audioCacheFolderDir, workId);
+  const transcodePath = genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
+  const transcodeTempPath = genTranscodeTempOutputPath(config.audioCacheFolderDir, workId);
 
   if (fs.existsSync(transcodePath)) {
     return transcodePath;
@@ -219,7 +219,7 @@ export async function doTranscodeOrReadFromCache(
   }
 
   try {
-    await audioProcessor.convertAudioToM4a(source, transcodeTempPath, targetBitRate, onProgress);
+    await convertAudioToM4a(source, transcodeTempPath, targetBitRate, onProgress);
   } catch (err) {
     // 远程文件不可用（如网盘资源未就绪 / 直链失效）等异常：记录原因并清理临时文件
     recordTranscodeFailure(transcodeTaskIdentifier, err && (err as Error).message ? (err as Error).message : String(err));
@@ -245,7 +245,7 @@ export async function doTranscodeOrReadFromCache(
   }); // 删除临时文件，不用同步等待，能删掉就行，有可能会报错，不用处理
 
   setTimeout(() => {
-    audioCache.deleteOldTranscodeFiles(config.audioCacheFolderDir, config.transcodeKeepCount);
+    deleteOldTranscodeFiles(config.audioCacheFolderDir, config.transcodeKeepCount);
   }, 1000 * 10); // 延时执行一次缓存清理
 
   if (!fs.existsSync(transcodePath)) {
@@ -272,7 +272,7 @@ function transcodeEventUpdater(handle: TaskHandle<TranscodeProgressObject>): Tra
  * 期间同 key 的其他请求可通过 transcodeRegistry.isActive 感知并等待。
  */
 export async function runTranscodeTask(workId: number, hashIndex: number, targetBitRate: number): Promise<string | null> {
-  const key = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+  const key = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
   const handle = transcodeRegistry.create(key, { retained: false, extra: { percent: 0 } });
   const promise = doTranscodeOrReadFromCache(workId, hashIndex, targetBitRate, false, transcodeEventUpdater(handle));
   handle.promise = promise;
@@ -291,7 +291,7 @@ export async function runTranscodeTask(workId: number, hashIndex: number, target
  * 进度由 /transcode/stream_notify 订阅；终态保留一段时间供迟到订阅者读取。
  */
 export function startTranscodeTask(workId: number, hashIndex: number, targetBitRate: number): TaskHandle<TranscodeProgressObject> {
-  const key = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+  const key = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
   const existing = transcodeRegistry.getActive(key);
   if (existing) return existing;
 
@@ -316,7 +316,7 @@ async function computeAndPersistLoudnorm(
 ): Promise<{ loudnorm: unknown; peakLevels: Array<{ ptsTime: number; peakLevel: number }> }> {
   const result = await lightTaskQueue.add(() => {
     onState({ state: 'running', percent: 0 });
-    return audioProcessor.calculateLUFSReadOnly(source, {
+    return calculateLUFSReadOnly(source, {
       durationSec,
       onProgress: (percent) => onState({ state: 'running', percent }),
     });
@@ -325,7 +325,7 @@ async function computeAndPersistLoudnorm(
   const loudnorm = result as unknown as { input_i?: string } & Record<string, unknown>;
   const lufsValue = Number(loudnorm && loudnorm.input_i);
   if (Number.isFinite(lufsValue)) {
-    await trackStore.updateTrackLufs(workId, seq, lufsValue);
+    await updateTrackLufs(workId, seq, lufsValue);
   }
   return { loudnorm, peakLevels: [] };
 }
@@ -381,13 +381,13 @@ export function createMediaProcessRouter(): express.Router {
       const hashIndex = parseInt(req.params.index);
       const targetBitRate = parseSafeInt(req.query.bitRate, 128);
       try {
-        const trackRow = await trackStore.getTrackRow(workId, hashIndex);
+        const trackRow = await getTrackRow(workId, hashIndex);
         if (!trackRow) {
           res.status(404).send({ error: '找不到 track: ' + workId + '/' + hashIndex });
           return;
         }
-        const key = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
-        const transcodePath = audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
+        const key = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+        const transcodePath = genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
         const ready = fs.existsSync(transcodePath);
         const active = transcodeRegistry.getActive(key);
         const task = transcodeRegistry.get(key);
@@ -423,13 +423,13 @@ export function createMediaProcessRouter(): express.Router {
       const hashIndex = parseInt(req.params.index);
       const targetBitRate = parseSafeInt(req.query.bitRate, 128);
       try {
-        const trackRow = await trackStore.getTrackRow(workId, hashIndex);
+        const trackRow = await getTrackRow(workId, hashIndex);
         if (!trackRow) {
           res.status(404).send({ error: '找不到 track: ' + workId + '/' + hashIndex });
           return;
         }
-        const key = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
-        const transcodePath = audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
+        const key = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+        const transcodePath = genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate);
         if (fs.existsSync(transcodePath)) {
           res.send({ status: 'ready', alreadyRunning: false, ready: true, transcoding: false, state: 'done', progress: null, workId, seq: hashIndex, bitRate: targetBitRate });
           return;
@@ -463,7 +463,7 @@ export function createMediaProcessRouter(): express.Router {
       const hashIndex = parseInt(req.params.index);
       const targetBitRate = parseSafeInt(req.query.bitRate, 128);
 
-      const trackRow = await trackStore.getTrackRow(workId, hashIndex);
+      const trackRow = await getTrackRow(workId, hashIndex);
       if (!trackRow) {
         res.status(404).send({ error: '找不到 track: ' + workId + '/' + hashIndex });
         return;
@@ -477,11 +477,11 @@ export function createMediaProcessRouter(): express.Router {
 
       const sendEvent = (data: unknown) => { res.write('data: ' + JSON.stringify(data) + '\n\n'); };
 
-      const key = audioProcessor.genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
+      const key = genTranscodeTaskIdentifier(workId, hashIndex, targetBitRate);
       const found = transcodeRegistry.get(key);
       // 没有进行中的任务：已完成（产物可读）就告知 done，否则告知 idle（本接口不启动转码）
       if (!found) {
-        const ready = fs.existsSync(audioCache.genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate));
+        const ready = fs.existsSync(genTranscodeOutputPath(config.audioCacheFolderDir, workId, hashIndex, targetBitRate));
         sendEvent(ready ? { state: 'done', percent: 100 } : { state: 'idle', percent: 0 });
         res.end();
         return;
@@ -521,7 +521,7 @@ export function createMediaProcessRouter(): express.Router {
       const workId = Number(req.params.id);
       const seq = Number(req.params.hash);
 
-      const trackRow = await trackStore.getTrackRow(workId, seq);
+      const trackRow = await getTrackRow(workId, seq);
       if (!trackRow) {
         res.status(404).send({ error: '找不到 track: ' + workId + '/' + seq });
         return;
@@ -538,7 +538,7 @@ export function createMediaProcessRouter(): express.Router {
       const found = loudnormRegistry.get(taskKey(workId, seq));
       // 没有进行中的任务：已有结果（t_track.lufs 可读）就告知 done，否则告知 idle（本接口不启动计算）
       if (!found) {
-        const fresh = await trackStore.getTrackRow(workId, seq);
+        const fresh = await getTrackRow(workId, seq);
         sendEvent(fresh && fresh.lufs !== null && fresh.lufs !== undefined ? { state: 'done', percent: 100 } : { state: 'idle', percent: 0 });
         res.end();
         return;
@@ -578,7 +578,7 @@ export function createMediaProcessRouter(): express.Router {
       const workId = Number(req.params.id);
       const seq = Number(req.params.hash);
       try {
-        const trackRow = await trackStore.getTrackRow(workId, seq);
+        const trackRow = await getTrackRow(workId, seq);
         if (!trackRow) {
           res.status(404).send({ error: '找不到 track: ' + workId + '/' + seq });
           return;
@@ -616,7 +616,7 @@ export function createMediaProcessRouter(): express.Router {
       const workId = Number(req.params.id);
       const seq = Number(req.params.hash);
       try {
-        const work = await db.knex('t_work')
+        const work = await knex('t_work')
           .select('root_folder', 'dir')
           .where('id', '=', workId)
           .first();
@@ -627,7 +627,7 @@ export function createMediaProcessRouter(): express.Router {
           return;
         }
 
-        const trackRow = await trackStore.getTrackRow(workId, seq);
+        const trackRow = await getTrackRow(workId, seq);
         if (!trackRow) {
           res.status(404).send({ error: '找不到 track: ' + workId + '/' + seq });
           return;

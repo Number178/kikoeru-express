@@ -3,7 +3,11 @@ import fs from 'fs';
 import express from 'express';
 const router = express.Router();
 import { param, query } from 'express-validator';
-import * as db from '../database/db';
+import {
+  advanceSearch, countQuery, getLabels, getMetadata, getWorkMetadata, getWorksBy,
+  getWorksByKeyWord, knex, lyricFilter, nsfwFilter, removeWork, setWorkMemo,
+  uncensorDlsiteTags, updateWorkLocalLyricStatus,
+} from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
 import { isValidRequest } from './utils/validate';
@@ -46,7 +50,7 @@ router.get('/work/:id',
     if (config.auth) {
       username = req.user.name;
     }
-    db.getWorkMetadata(Number(req.params.id), username)
+    getWorkMetadata(Number(req.params.id), username)
       .then(work => {
         // work is an Array of length 1
         normalize(work);
@@ -67,7 +71,7 @@ router.get('/workInfo/:code',
     if (config.auth) {
       username = req.user.name;
     }
-    db.getWorkMetadata(id, username)
+    getWorkMetadata(id, username)
       .then(work => {
         // work is an Array of length 1
         normalize(work);
@@ -85,7 +89,7 @@ router.get('/tracks/:id',
     const work_id = Number(req.params.id);
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('title', 'root_folder', 'dir', 'memo')
         .where('id', '=', work_id)
         .first();
@@ -105,7 +109,7 @@ router.get('/tracks/:id',
             delete cleaned.duration;
             delete cleaned.mtime;
             delete cleaned.durationFail;
-            await db.setWorkMemo(work_id, cleaned);
+            await setWorkMemo(work_id, cleaned);
           }
           const finalTracks = migrated > 0 ? await getTrackList(work_id, loc) : tracks;
           // 还有音频没扫到时长，或本次发现 t_track 有增删 → 排入后台扫描队列（不阻塞本次响应，队列逐个作品处理）
@@ -153,8 +157,8 @@ router.get('/works',
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username)));
-      const totalCount = await db.countQuery(query(), 'id');
+      const query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, getWorksBy(username)));
+      const totalCount = await countQuery(query(), 'id');
 
       let works = null;
 
@@ -193,7 +197,7 @@ router.get('/:field(circle|tag|va)s/:id',
     // In case regex matching goes wrong
     if(!isValidRequest(req, res)) return;
 
-    return db.getMetadata({field: req.params.field, id: req.params.id})
+    return getMetadata({field: req.params.field, id: req.params.id})
       .then(item => {
         if (item) {
           res.send(item); 
@@ -232,15 +236,15 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
       // 临时测试，如果keyword是json字符串，则强制进入高级测试内容
       const conditions = JSON.parse(keyword);
       // console.warn(`in advance mode(page = ${currentPage}), search for: `, conditions)
-      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, 
-        db.advanceSearch(conditions, username)
+      query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, 
+        advanceSearch(conditions, username)
       ));
     } else {
       // console.warn("normal keyword search, keyword = ", keyword)
-      query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksByKeyWord(username, keyword)));
+      query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, getWorksByKeyWord(username, keyword)));
     }
 
-    const totalCount = await db.countQuery(query(), 'id');
+    const totalCount = await countQuery(query(), 'id');
 
     let works = null;
 
@@ -288,8 +292,8 @@ router.get('/:field(circle|tag|va)s/:id/works',
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => db.lyricFilter(lyric as string, db.nsfwFilter(nsfw as number, db.getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
-      const totalCount = await db.countQuery(query(), 'id');
+      const query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
+      const totalCount = await countQuery(query(), 'id');
 
       let works = null;
 
@@ -325,7 +329,7 @@ router.get('/:field(circle|tag|va)s/',
     if(!isValidRequest(req, res)) return;
 
     const field = req.params.field;
-    db.getLabels(field)
+    getLabels(field)
       .orderBy(`name`, 'asc')
       .then(list => res.send(list))
       .catch(err => next(err));
@@ -333,7 +337,7 @@ router.get('/:field(circle|tag|va)s/',
 
 router.post('/uncensor/tags', async function(req, res) {
   console.log("uncensor tags name");
-  await db.uncensorDlsiteTags();
+  await uncensorDlsiteTags();
   res.send({ result: "finished" });
 });
 
@@ -346,7 +350,7 @@ router.post('/work/scan/:id',
 
     const work_id = parseInt(req.params.id);
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir', 'lyric_status', 'memo')
         .where('id', '=', work_id)
         .first();
@@ -357,8 +361,8 @@ router.post('/work/scan/:id',
       }
       const oldMemo = parseWorkMemo(work.memo);
       const { memo } = await scrapeWorkMemoLight(loc);
-      await db.setWorkMemo(work_id, memo);
-      await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+      await setWorkMemo(work_id, memo);
+      await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
       // 同步 t_track：用户手动扫描，包含非音频文件的新增/删除（全量 stat 更新属性）
       await syncWorkTracks(work_id, loc);
       // D4：顺手把历史 memo 的时长迁移进 t_track（文件未变才采用）
@@ -405,7 +409,7 @@ router.post('/work/fix/gbk/:id',
     const work_id = req.params.id;
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('title', 'root_folder', 'dir', 'lyric_status', 'memo')
         .where('id', '=', work_id)
         .first();
@@ -419,8 +423,8 @@ router.post('/work/fix/gbk/:id',
 
           const oldMemo = parseWorkMemo(work.memo);
           const { memo } = await scrapeWorkMemoLight(loc);
-          await db.setWorkMemo(work_id, memo);
-          await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+          await setWorkMemo(work_id, memo);
+          await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
           await syncWorkTracks(work_id, loc);
           // 文件名已改变 → 旧 memo 的时长 key 多已失效，migrate 只会命中未变文件
           await migrateDurationsFromMemo(work_id, oldMemo);
@@ -456,7 +460,7 @@ router.delete('/work/:id',
     const deleteFiles = req.query.deleteFiles === 'true';
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir', 'title')
         .where('id', '=', work_id)
         .first();
@@ -487,7 +491,7 @@ router.delete('/work/:id',
       }
 
       // 删除数据库记录
-      await db.knex.transaction(async (trx) => { await db.removeWork(work_id, async () => trx); });
+      await knex.transaction(async (trx) => { await removeWork(work_id, async () => trx); });
 
       res.send({
         success: true,
@@ -512,7 +516,7 @@ router.get('/work/:id/fileinfo',
     const work_id = parseInt(req.params.id);
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('root_folder', 'dir')
         .where('id', '=', work_id)
         .first();
@@ -573,7 +577,7 @@ router.get('/work/:id/trackinfo',
     const work_id = parseInt(req.params.id);
 
     try {
-      const work = await db.knex('t_work')
+      const work = await knex('t_work')
         .select('id', 'title', 'root_folder', 'dir', 'track_max_seq')
         .where('id', '=', work_id)
         .first();
