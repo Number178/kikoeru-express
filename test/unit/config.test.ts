@@ -26,6 +26,16 @@ describe('config', () => {
     assert.notEqual(config.production, true);
   });
 
+  it('非 openlist / 非占位符的 rootFolders 原样保留', () => {
+    const saved = config.rootFolders;
+    try {
+      setNewConfigValue({ rootFolders: [{ name: 'local-x', path: '/x' } as never] });
+      assert.equal(config.rootFolders[0].name, 'local-x');
+    } finally {
+      config.rootFolders = saved;
+    }
+  });
+
   it('openlist 媒体库的密码占位符会回填真实密码', () => {
     const saved = config.rootFolders;
     const folder = {

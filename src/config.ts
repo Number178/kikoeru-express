@@ -256,7 +256,8 @@ export function setNewConfigValue(newConfigValues: Partial<Config>) {
 
 // 实时处理某些配置参数
 // 有些值需要特殊处理，例如相对路径需要被处理成绝对路径
-function fixSomeConfigParameter(inputConfig: Config): Config {
+// 导出以便单测覆盖各配置解析分支（行为不变）
+export function fixSomeConfigParameter(inputConfig: Config): Config {
   const outputConfig = Object.assign({}, cloneDeep(defaultConfig), cloneDeep(inputConfig));
 
   // 已废弃的配置项：清理旧 config.json 中的残留，避免继续出现在管理后台
