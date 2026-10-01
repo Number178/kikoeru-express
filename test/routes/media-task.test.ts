@@ -5,6 +5,7 @@ import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
 import { getJson, postJson } from '../helpers/http';
 import { seedWorkWithTrack } from '../helpers/db';
+import { waveformRegistry } from '../../src/routes/media-process';
 
 describe('统一任务路由分发', () => {
   let app: TestApp;
@@ -46,6 +47,28 @@ describe('统一任务路由分发', () => {
       assert.equal((status.body as { task?: string }).task, name);
       assert.equal((status.body as { state?: string }).state, 'absent');
       assert.equal((await getJson(media() + '/task/' + name + '/result/' + workId + '/' + seq + q)).status, 404);
+    }
+  });
+
+  it('result?wait=1 超过 waitMs 返回 503', async () => {
+    const { workId, seq } = await seedWorkWithTrack({
+      workDir: 'task-wait-timeout-' + Date.now().toString(36),
+      relPath: 'a.mp3',
+      ext: '.mp3',
+      duration: 1,
+      title: 'TaskWaitTimeout',
+    });
+    const original = waveformRegistry.getActive;
+    (waveformRegistry as unknown as { getActive: () => unknown }).getActive = () => ({
+      info: { state: 'running', percent: 0, updatedAt: Date.now() },
+      promise: new Promise(() => { /* 永不结束，用于触发等待超时 */ }),
+    });
+    try {
+      const res = await getJson(media() + '/task/waveform/result/' + workId + '/' + seq + '?wait=1&waitMs=20');
+      assert.equal(res.status, 503);
+      assert.match((res.body as { error?: string }).error ?? '', /超时/);
+    } finally {
+      (waveformRegistry as unknown as { getActive: unknown }).getActive = original;
     }
   });
 });

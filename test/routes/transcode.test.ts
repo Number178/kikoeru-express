@@ -78,4 +78,19 @@ describe('transcode 统一任务接口与老接口回归', { skip: ffmpegAvailab
     assert.equal((await getBinary(task + '/result/' + workId + '/' + seq + '?bitRate=128')).status, 404);
     assert.equal((await getJson(task + '/status/999999/0')).status, 404);
   });
+
+  it('result?wait=1 阻塞到转码完成后返回 m4a', async () => {
+    const fx = createSineWav(2);
+    const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
+    const task = app.baseUrl + '/api/media/task/transcode';
+    const q = '?bitRate=128';
+
+    const started = await postJson(task + '/start/' + workId + '/' + seq + q);
+    assert.equal((started.body as { status?: string }).status, 'started');
+
+    const result = await getBinary(task + '/result/' + workId + '/' + seq + q + '&wait=1&waitMs=60000');
+    assert.equal(result.status, 200);
+    assert.match(String(result.headers.get('content-type')), /audio\/mp4/);
+    assert.ok(result.buffer.length > 100);
+  });
 });

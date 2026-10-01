@@ -45,6 +45,8 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
    - **202** → 仍在计算。body 是 JSON，含 `notifyUrl`，可连 SSE 等待后重试。
    - **404** → 尚无产物（未发起或已失败）。
 
+   > 若希望一个请求内等到计算完成，可加 `?wait=1&waitMs=60000`：服务端阻塞到完成（返回 200 KWAV）或超时（返回 503）。
+
 > **stream_notify 只做通知，不发起计算**：计算始终由第 2 步的 `POST /task/waveform/start` 请求启动（并发同 track 只算一次）。所以必须先调第 2 步，再连 SSE。
 
 ---
@@ -81,6 +83,8 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 | --- | --- | --- |
 | `resolution` | number | 每桶时长（秒）。服务端基准是 `0.05`，取值范围会被 clamp 到 `[0.05, 60]`；`<=0.05` 或不传即返回基准数据。 |
 | `bucketDurationSec` | number | `resolution` 的别名（二选一）。 |
+| `wait` | string | `1`/`true`（别名 `blocking`）时，若产物未就绪且任务进行中，阻塞到任务结束再返回；默认不阻塞（立即 202）。 |
+| `waitMs` | number | 阻塞等待上限（毫秒），别名 `timeoutMs`；默认 15 分钟，上限 60 分钟。 |
 
 > 计算/落盘永远是基准 `0.05s`；更粗的 `resolution` 是服务端在基准数据上合并后返回，不会重新解码。响应里的 `bucketSizeSamples` / `buckets` / 二进制头部会如实反映合并后的结果。客户端也可以只取基准数据、自己在本地合并。
 
@@ -89,9 +93,10 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 | 状态码 | Content-Type | 含义 / body |
 | --- | --- | --- |
 | 200 | `application/octet-stream` | KWAV v4 二进制（见 §3） |
-| 202 | `application/json` | 仍在计算中。响应头带 `Retry-After: 1`。body 见下 |
+| 202 | `application/json` | 仍在计算中（未带 `wait`）。响应头带 `Retry-After: 1`。body 见下 |
 | 404 | `application/json` | 没有这个 track（`{"error":"找不到 track: {id}/{seq}"}`）或尚无产物 |
-| 500 | `application/json` | 找不到该作品所属媒体库：`{"error":"..."}` |
+| 500 | `application/json` | 找不到该作品所属媒体库，或任务失败 / 结束后仍无产物 |
+| 503 | `application/json` | 带 `wait` 但等待超过 `waitMs` 仍未完成；响应头带 `Retry-After: 1` |
 
 202 body 示例：
 

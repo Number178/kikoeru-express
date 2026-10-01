@@ -78,4 +78,16 @@ describe('waveform 统一任务接口（start/status/stream_notify/result）', {
     assert.equal(wf.channels, 2);
     assert.notDeepEqual(wf.peaks[0], wf.peaks[1]);
   });
+
+  it('result?wait=1 阻塞到计算完成后返回 KWAV', async () => {
+    const fx = createSineWav(2);
+    const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
+    const task = app.baseUrl + '/api/media/task/waveform';
+
+    await postJson(task + '/start/' + workId + '/' + seq);
+    const res = await getBinary(task + '/result/' + workId + '/' + seq + '?wait=1&waitMs=60000');
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(res.buffer.toString('ascii', 0, 4), 'KWAV');
+  });
 });

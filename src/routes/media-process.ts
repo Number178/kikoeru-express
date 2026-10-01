@@ -430,9 +430,9 @@ export function startWaveformTask(workId: number, seq: number, source: string, w
   if (existing) return existing;
 
   const handle = waveformRegistry.create(key, { retained: true });
-  void computeAndPersistWaveform(workId, seq, source, wantFormat, (patch) => waveformRegistry.update(handle, patch)).then(
-    () => waveformRegistry.finish(handle, { state: 'done', percent: 100 }),
-    (err: Error) => waveformRegistry.finish(handle, { state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
+  handle.promise = computeAndPersistWaveform(workId, seq, source, wantFormat, (patch) => waveformRegistry.update(handle, patch)).then(
+    () => { waveformRegistry.finish(handle, { state: 'done', percent: 100 }); },
+    (err: Error) => { waveformRegistry.finish(handle, { state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }); },
   );
   return handle;
 }
@@ -484,6 +484,8 @@ interface TaskInfoLike {
 interface TaskHandleLike {
   info: TaskInfoLike;
   emitter: EventEmitter;
+  /** 任务结果 Promise；result 路由的阻塞等待基于它 */
+  promise?: Promise<unknown>;
 }
 
 interface TaskRegistryLike {
@@ -703,6 +705,54 @@ function streamTaskProgress(req: express.Request, res: express.Response, descrip
   onProgress(task.info);
 }
 
+// result 路由的可选阻塞等待参数
+export const RESULT_WAIT_DEFAULT_MS = 15 * 60 * 1000;
+export const RESULT_WAIT_MAX_MS = 60 * 60 * 1000;
+
+function parseWaitFlag(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  return ['1', 'true', 'yes', 'on'].includes(value.toLowerCase());
+}
+
+/** ?wait=1（别名 ?blocking=1）时才阻塞等待 */
+function wantsResultWait(query: express.Request['query']): boolean {
+  return parseWaitFlag(query.wait) || parseWaitFlag(query.blocking);
+}
+
+/** ?waitMs=（别名 ?timeoutMs=），默认 15 分钟、上限 60 分钟 */
+function parseResultWaitMs(query: express.Request['query']): number {
+  const raw = query.waitMs !== undefined ? query.waitMs : query.timeoutMs;
+  const parsed = parseSafeInt(raw as string, RESULT_WAIT_DEFAULT_MS);
+  if (!Number.isFinite(parsed) || parsed <= 0) return RESULT_WAIT_DEFAULT_MS;
+  return Math.min(parsed, RESULT_WAIT_MAX_MS);
+}
+
+/**
+ * 等待进行中的任务结束（或超时），刷新 track 行后判断产物是否就绪。
+ * 返回 ready=true 时调用方直接取产物；timedOut/error 分别对应超时与任务失败。
+ */
+async function waitForTaskResult(
+  handle: TaskHandleLike,
+  timeoutMs: number,
+  reloadReady: () => Promise<boolean>,
+): Promise<{ ready: boolean; timedOut: boolean; error?: string }> {
+  let timedOut = false;
+  let error: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const taskPromise: Promise<unknown> = handle.promise ?? Promise.resolve();
+  const settled: Promise<void> = taskPromise.then(
+    (): void => { /* 任务正常结束由 ready 判定 */ },
+    (err: unknown): void => { error = err instanceof Error ? err.message : String(err); },
+  );
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(() => { timedOut = true; resolve(); }, timeoutMs);
+  });
+  await Promise.race([settled, timeout]);
+  if (timer) clearTimeout(timer);
+  const ready = await reloadReady();
+  return { ready, timedOut, error };
+}
+
 export function createMediaProcessRouter(): express.Router {
   const router = express.Router();
 
@@ -814,7 +864,8 @@ export function createMediaProcessRouter(): express.Router {
     }
   );
 
-  // 下载最终产物：就绪直接返回；进行中 202 + notifyUrl；否则 404
+  // 下载最终产物：就绪直接返回；进行中 202 + notifyUrl；否则 404。
+  // 可选 ?wait=1（别名 ?blocking=1）阻塞等待任务结束，?waitMs=（别名 ?timeoutMs=）设上限。
   router.get('/task/:task/result/:id/:seq',
     param('id').isInt(),
     param('seq').isInt(),
@@ -833,6 +884,30 @@ export function createMediaProcessRouter(): express.Router {
         }
         const active = descriptor.registry.getActive(key);
         if (active) {
+          // 可选阻塞等待：默认不阻塞，直接 202；带 ?wait=1 时等任务结束或超时
+          if (wantsResultWait(ctx.query)) {
+            const waitMs = parseResultWaitMs(ctx.query);
+            const outcome = await waitForTaskResult(active, waitMs, async () => {
+              const fresh = await getTrackRow(ctx.workId, ctx.seq);
+              if (fresh) ctx.trackRow = fresh;
+              return descriptor.ready(ctx);
+            });
+            if (outcome.ready) {
+              await descriptor.sendResult(ctx, res);
+              return;
+            }
+            if (outcome.timedOut) {
+              res.setHeader('Retry-After', '1');
+              res.status(503).send({
+                ...resultRetryPayload(taskName, ctx, active, taskProgressView(descriptor, active.info, ctx)),
+                error: '等待结果超时',
+              });
+              return;
+            }
+            const message = outcome.error || active.info.error || '任务已结束但结果不可用';
+            res.status(500).send({ error: message, task: taskName, workId: ctx.workId, seq: ctx.seq, state: active.info.state });
+            return;
+          }
           res.setHeader('Retry-After', '1');
           res.status(202).send(resultRetryPayload(taskName, ctx, active, taskProgressView(descriptor, active.info, ctx)));
           return;

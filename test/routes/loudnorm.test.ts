@@ -64,6 +64,19 @@ describe('loudnorm 统一任务接口与老接口回归', { skip: ffmpegAvailabl
     assert.equal(res.status, 404);
   });
 
+  it('result?wait=1 阻塞到计算完成后返回 loudnorm JSON', async () => {
+    const fx = createSineWav(2);
+    const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
+    const task = app.baseUrl + '/api/media/task/loudnorm';
+
+    await postJson(task + '/start/' + workId + '/' + seq);
+    const res = await getJson(task + '/result/' + workId + '/' + seq + '?wait=1&waitMs=60000');
+    assert.equal(res.status, 200);
+    const body = res.body as { loudnorm?: { input_i?: string }; peakLevels?: unknown[] };
+    assert.ok(typeof body.loudnorm?.input_i === 'string');
+    assert.deepEqual(body.peakLevels, []);
+  });
+
   it('老接口冷计算（清掉 lufs）阻塞返回并落库', async () => {
     const fx = createSineWav(2);
     const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
