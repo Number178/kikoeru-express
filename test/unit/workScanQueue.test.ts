@@ -7,10 +7,12 @@ import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack } from '../helpers/db';
 import {
   requestWorkScan,
+  enqueueWorkScan,
   enqueueAllWorksForScan,
   cancelBulkWorkScan,
   waitForWorkScanQueueIdle,
   getWorkScanQueueStatus,
+  normalizeWorkScanReason,
   SCAN_CHILD_ENV,
 } from '../../src/filesystem/workScanQueue';
 
@@ -87,5 +89,41 @@ describe('workScanQueue', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }
     const res = cancelBulkWorkScan();
     assert.equal(res.cancelled, false);
     assert.equal(res.removed, 0);
+  });
+
+  it('normalizeWorkScanReason：合法值原样，非法值 unknown', () => {
+    assert.equal(normalizeWorkScanReason('manual-rescan'), 'manual-rescan');
+    assert.equal(normalizeWorkScanReason('unknown'), 'unknown');
+    assert.equal(normalizeWorkScanReason('bogus'), 'unknown');
+    assert.equal(normalizeWorkScanReason(undefined), 'unknown');
+  });
+
+  it('enqueueWorkScan：priority 把已在排队的作品提到队首', async () => {
+    await waitForWorkScanQueueIdle();
+    enqueueWorkScan([111111, 222222, 333333]);
+    // runQueue 已同步 shift 第一个，pending = [222222, 333333]
+    enqueueWorkScan(333333, { priority: true });
+    enqueueWorkScan(222222, { priority: true });
+    const pending = getWorkScanQueueStatus().pending.map((p) => p.id);
+    assert.deepEqual(pending, [222222, 333333]);
+    assert.ok(getWorkScanQueueStatus().pending.every((p) => typeof p.code === 'string'), 'pending 应带 code');
+    await waitForWorkScanQueueIdle();
+  });
+
+  it('enqueueAllWorksForScan：批量进行中返回 started:false', async () => {
+    await seedWorkWithTrack({ ...createSineWav(2), title: 'BulkTwice', duration: 2 });
+    const first = await enqueueAllWorksForScan(['test']);
+    assert.equal(first.started, true);
+    const second = await enqueueAllWorksForScan(['test']);
+    assert.equal(second.started, false);
+    assert.match(second.message, /已在运行中/);
+    cancelBulkWorkScan();
+    await waitForWorkScanQueueIdle();
+  });
+
+  it('enqueueAllWorksForScan：范围内没有作品时 started:false', async () => {
+    const res = await enqueueAllWorksForScan(['no-such-root-folder-xyz']);
+    assert.equal(res.started, false);
+    assert.equal(res.total, 0);
   });
 });

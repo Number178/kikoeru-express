@@ -1,7 +1,7 @@
 import { config } from '../config';
-import * as db from '../database/db';
-import * as trackStore from '../database/trackStore';
-import * as idConverter from './idConverter';
+import { knex, updateWorkLocalLyricStatus, setWorkMemo } from '../database/db';
+import { getTrackRows } from '../database/trackStore';
+import { idNumberToCode } from './idConverter';
 import { resolveWork } from './backend/registry';
 import {
   asleep,
@@ -311,7 +311,7 @@ export async function enqueueAllWorksForScan(rootFolders: string[] = []): Promis
   }
 
   // 只扫描选中的媒体库（空数组 = 全部媒体库）
-  const baseQuery = db.knex('t_work').select('id');
+  const baseQuery = knex('t_work').select('id');
   const works = rootFolders.length ? await baseQuery.whereIn('root_folder', rootFolders) : await baseQuery;
   const ids = works.map((work) => work.id as number);
   const scopeText = rootFolders.length ? `媒体库 ${rootFolders.join('、')}` : '全部媒体库';
@@ -361,7 +361,7 @@ export function getWorkScanQueueStatus(): WorkScanQueueStatus {
     current: current ? { ...current } : null,
     pending: pending.map((item) => ({
       id: item.id,
-      code: idConverter.idNumberToCode(item.id),
+      code: idNumberToCode(item.id),
       reason: item.reason,
       queuedAt: item.queuedAt,
     })),
@@ -394,7 +394,7 @@ async function runQueue(): Promise<void> {
         await scanOneWork(entry.id, entry.reason);
       } catch (err) {
         finishWorkBookkeeping(entry.id, entry.reason, { title: '', scanned: 0, succeeded: 0, failed: 0 }, `扫描出错：${err.message}`);
-        log('error', `[${idConverter.idNumberToCode(entry.id)}] 扫描作品文件失败：${err.message}`);
+        log('error', `[${idNumberToCode(entry.id)}] 扫描作品文件失败：${err.message}`);
         console.error(err.stack);
       }
       // 扫描结束后才允许重新入队（扫描期间重复请求会被合并掉）
@@ -408,9 +408,9 @@ async function runQueue(): Promise<void> {
 
 /** 扫描单个作品：文件清单 + mtime + 字幕状态 + 音频时长，一次性写回 memo */
 async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void> {
-  const rjcode = idConverter.idNumberToCode(workId);
+  const rjcode = idNumberToCode(workId);
 
-  const work = await db.knex('t_work')
+  const work = await knex('t_work')
     .select('id', 'title', 'root_folder', 'dir', 'memo', 'lyric_status')
     .where('id', '=', workId)
     .first();
@@ -450,12 +450,12 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
   const { memo } = await scrapeWorkMemoLight(loc);
 
   // 2) 字幕状态
-  if (await db.updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, workId)) {
+  if (await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, workId)) {
     log('info', `[${rjcode}] 歌词状态发生改变：${memo.isContainLyric ? '有' : '无'}本地字幕`);
   }
 
   // 3) memo 收敛为 { isContainLyric }（旧 memo 的时长在下一步迁移）
-  await db.setWorkMemo(workId, memo);
+  await setWorkMemo(workId, memo);
 
   // 4) 同步 t_track：新增（seq = 高水位 +1）/ 删除 / 属性变更；已有 hash 稳定不变
   await syncWorkTracks(workId, loc);
@@ -465,7 +465,7 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
 
   // 6) 补齐 t_track 里仍缺时长的音频（新增 / 文件已变更 / 迁移未覆盖的）
   current.phase = 'probing';
-  const rows = await trackStore.getTrackRows(workId);
+  const rows = await getTrackRows(workId);
   const { scanned, succeeded, failed } = await scanWorkDurations(
     loc,
     rows,
@@ -509,7 +509,7 @@ function finishWorkBookkeeping(
 ): void {
   pushRecent({
     id: workId,
-    code: idConverter.idNumberToCode(workId),
+    code: idNumberToCode(workId),
     title: result.title,
     reason,
     finishedAt: Date.now(),
