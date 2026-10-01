@@ -32,6 +32,7 @@ describe('syncer 分支', () => {
       if (url.startsWith('/tracks-obj/')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ notArray: true })); return; }
       if (url.startsWith('/tracks/')) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify([{ title: 'a' }])); return; }
       if (url.startsWith('/d/')) { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end(Buffer.from('DATA')); return; }
+      if (url.startsWith('/slow/')) { setTimeout(() => { try { res.writeHead(200, { 'content-type': 'application/octet-stream' }); res.end(Buffer.from('DATA')); } catch { /* closed */ } }, 800); return; }
       res.writeHead(404); res.end('nope');
     });
   });
@@ -74,6 +75,59 @@ describe('syncer 分支', () => {
     assert.equal((await jsonRequest(app.baseUrl + '/api/syncer', 'POST', {
       host: mock.url, code: '', rootFolderName: 'test', overwrite: false, treeTracks: [],
     })).status, 500);
+  });
+
+  it('GET 参数全为空返回 500', async () => {
+    const res = await getJson(app.baseUrl + '/api/syncer?host=&metaApi=&trackApi=&filter=');
+    assert.equal(res.status, 500);
+    assert.equal((res.body as { error?: string }).error, 'parameter should not be empty');
+  });
+
+  it('realDownloadTask 内部异常：任务标记 error/finished', async () => {
+    const code = 'bad\u0000code';
+    const post = await jsonRequest(app.baseUrl + '/api/syncer', 'POST', {
+      host: mock.url, code, rootFolderName: 'test', overwrite: false,
+      treeTracks: [{ title: 'a.bin', type: 'file', mediaDownloadUrl: mock.url + '/d/a.bin' }],
+    });
+    assert.equal(post.status, 200);
+    await waitFor(async () => {
+      const list = await getJson(app.baseUrl + '/api/syncer/task');
+      const task = (list.body as { info: Array<{ code: string; error?: boolean; finished?: boolean }> }).info.find((t) => t.code === code);
+      return Boolean(task?.error && task?.finished);
+    }, { timeoutMs: 10000, description: 'syncer 内部异常任务结束' });
+  });
+
+  it('同 code 任务未完成且不覆盖返回 500', async () => {
+    const code = 'RJ999002';
+    const tree = [{ title: 'a.bin', type: 'file', mediaDownloadUrl: mock.url + '/slow/a.bin' }];
+    const first = await jsonRequest(app.baseUrl + '/api/syncer', 'POST', { host: mock.url, code, rootFolderName: 'test', overwrite: false, treeTracks: tree });
+    assert.equal(first.status, 200);
+
+    const conflict = await jsonRequest(app.baseUrl + '/api/syncer', 'POST', { host: mock.url, code, rootFolderName: 'test', overwrite: false, treeTracks: tree });
+    assert.equal(conflict.status, 500);
+
+    // 等任务结束，避免测试结束后仍有异步下载活动
+    await waitFor(async () => {
+      const list = await getJson(app.baseUrl + '/api/syncer/task');
+      const tasks = (list.body as { info: Array<{ code: string; finished?: boolean }> }).info.filter((t) => t.code === code);
+      return tasks.length > 0 && tasks.every((t) => t.finished);
+    }, { timeoutMs: 15000, description: 'syncer slow tasks 结束' });
+  });
+
+  it('DELETE 运行中的任务返回 500', async () => {
+    const code = 'RJ999003';
+    const tree = [{ title: 'a.bin', type: 'file', mediaDownloadUrl: mock.url + '/slow/a.bin' }];
+    await jsonRequest(app.baseUrl + '/api/syncer', 'POST', { host: mock.url, code, rootFolderName: 'test', overwrite: false, treeTracks: tree });
+    const list = await getJson(app.baseUrl + '/api/syncer/task');
+    const task = (list.body as { info: Array<{ id: string; code: string }> }).info.find((t) => t.code === code);
+    assert.ok(task, '任务应存在');
+    assert.equal((await jsonRequest(app.baseUrl + '/api/syncer/task?id=' + task.id, 'DELETE')).status, 500);
+
+    await waitFor(async () => {
+      const list2 = await getJson(app.baseUrl + '/api/syncer/task');
+      const t = (list2.body as { info: Array<{ id: string; finished?: boolean }> }).info.find((x) => x.id === task.id);
+      return Boolean(t?.finished);
+    }, { timeoutMs: 15000, description: 'syncer slow task 结束' });
   });
 
   it('POST 任务后可按 id 查询 / 停止 / 重启 / 删除', async () => {
