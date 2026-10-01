@@ -12,7 +12,7 @@ import type { TestApp } from '../helpers/app';
 import { startMockServer } from '../helpers/mockServer';
 import type { MockServer } from '../helpers/mockServer';
 import { openlistMock } from '../helpers/openlistMock';
-import { getBinary, getJson, request, jsonRequest } from '../helpers/http';
+import { getJson, request, jsonRequest } from '../helpers/http';
 import { collectSse, eventStates } from '../helpers/sse';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
@@ -58,7 +58,7 @@ describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' 
       assert.equal((await jsonRequest(base + '/save-lrc/' + seeded.workId, 'POST', { writePath: 'a.vtt', lrc: [] })).status, 500);
       assert.equal((await getJson(base + '/check-lrc/' + seeded.workId + '/0')).status, 500);
       assert.equal((await getJson(base + '/calculate/loudnorm/' + seeded.workId + '/0')).status, 500);
-      assert.equal((await getJson(base + '/calculate/waveform/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await request(base + '/task/waveform/start/' + seeded.workId + '/0', { method: 'POST' })).status, 500);
     } finally {
       registryModule.resolveWork = original;
     }
@@ -158,7 +158,7 @@ describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' 
       .where({ work_id: seeded.workId, seq: 0 })
       .update({ waveform_path: 'broken.kwav', waveform_format: 'KWAV/' + WAVEFORM_VERSION });
 
-    const evs = await collectSse(app.baseUrl + '/api/media/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+    const evs = await collectSse(app.baseUrl + '/api/media/task/waveform/stream_notify/' + seeded.workId + '/0', {
       timeoutMs: 10000,
       until: (e) => eventStates(e).length > 0,
     });
@@ -226,9 +226,9 @@ describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' 
     ts.updateTrackWaveform = async () => { throw new Error('persist boom'); };
     try {
       const media = app.baseUrl + '/api/media';
-      const cold = await getBinary(media + '/calculate/waveform/' + seeded.workId + '/0');
-      assert.equal(cold.status, 202);
-      const events = await collectSse(media + '/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+      const cold = await request(media + '/task/waveform/start/' + seeded.workId + '/0', { method: 'POST' });
+      assert.equal(cold.status, 200);
+      const events = await collectSse(media + '/task/waveform/stream_notify/' + seeded.workId + '/0', {
         until: (e) => eventStates(e).some((s) => s === 'done' || s === 'failed'),
         timeoutMs: 60000,
       });

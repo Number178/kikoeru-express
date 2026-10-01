@@ -111,12 +111,12 @@ describe('media 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' },
   });
 
   it('waveform 未知 track 404、无任务 idle', async () => {
-    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/waveform/999999/0')).status, 404);
-    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/waveform/stream_notify/999999/0')).status, 404);
+    assert.equal((await getJson(app.baseUrl + '/api/media/task/waveform/status/999999/0')).status, 404);
+    assert.equal((await getJson(app.baseUrl + '/api/media/task/waveform/stream_notify/999999/0')).status, 404);
 
     const fx = createSineWav(2);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'WfIdle', duration: 2 });
-    const events = await collectSse(app.baseUrl + '/api/media/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+    const events = await collectSse(app.baseUrl + '/api/media/task/waveform/stream_notify/' + seeded.workId + '/0', {
       timeoutMs: 10000,
       until: (evs) => eventStates(evs).length > 0,
     });

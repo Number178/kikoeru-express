@@ -1,7 +1,7 @@
 # Waveform 接口 / KWAV v4 二进制格式（客户端实现参考）
 
 > 面向 iOS 客户端开发。描述 kikoeru-express 的波形接口调用流程、相关数据接口字段，以及 KWAV v4 二进制解析。
-> 服务端实现位置：`src/routes/media.ts`（路由）、`src/filesystem/audioWaveform.ts`（计算）、`src/filesystem/waveformCodec.ts`（编解码）。
+> 服务端实现位置：`src/routes/media-process.ts`（统一任务路由 `/api/media/task/waveform/...`）、`src/filesystem/audioWaveform.ts`（计算）、`src/filesystem/waveformCodec.ts`（编解码）。
 
 ---
 
@@ -14,8 +14,8 @@
 ⚠️ **重要**：waveform 接口的第二个路径段是**纯整数 seq**，不是 `"{workId}/{seq}"`。即：
 
 ```
-GET /api/media/calculate/waveform/128949/1      ✅（id=128949, seq=1）
-GET /api/media/calculate/waveform/128949/128949/1  ❌（路径段数量不对）
+GET /api/media/task/waveform/result/128949/1        ✅（id=128949, seq=1）
+GET /api/media/task/waveform/result/128949/128949/1  ❌（路径段数量不对）
 ```
 
 客户端从 track 节点拿 `hash` 后需要拆出 seq：
@@ -32,18 +32,20 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 > 第 0 步：先做能力探测 `GET /api/caniuse?apiName=waveform`；`supported == false` 时直接降级，不要调用后面的波形接口（接口说明见 `.ai/knownledge/服务器能力探测接口caniuse.md`）。
 
 1. `GET /api/tracks/:id` 拿到文件树，取某个 `type == "audio"` 节点的 `hash`，拆出 `seq`。
-2. `GET /api/media/calculate/waveform/{workId}/{seq}`
+2. `POST /api/media/task/waveform/start/{workId}/{seq}` 发起后台计算（立即返回、幂等）。
+3. 查询状态或等待进度：
+   - 轮询 `GET /api/media/task/waveform/status/{workId}/{seq}`（`ready` / `state` / `progress`）；
+   - 或连 `GET /api/media/task/waveform/stream_notify/{workId}/{seq}`（SSE，`text/event-stream`）持续读取事件：
+     - `{state:"queued"}` / `{state:"running", percent:0-100}` → 继续等；
+     - `{state:"done"}` → 服务端会随即关闭连接；进入第 4 步；
+     - `{state:"failed"}` → 计算失败（带 `error`），可提示用户或稍后重试（重新从第 2 步开始）；
+     - `{state:"idle"}` → 当前没有进行中的计算任务（stream_notify 不负责启动计算）。正常流程不会出现，出现说明第 2 步没成功启动任务。
+4. `GET /api/media/task/waveform/result/{workId}/{seq}` 取数据：
    - **200** → 响应体是 KWAV 二进制，直接解析（见 §3）。
-   - **202** → 波形尚未就绪。body 是 JSON，含 `notifyUrl`。进入第 3 步。
-   - **404** → 这个 track 不存在（与「未就绪」区分开）。
-3. `GET {notifyUrl}`（SSE，`text/event-stream`）持续读取事件：
-   - `{state:"queued"}` / `{state:"running", percent:0-100}` → 继续等；
-   - `{state:"done"}` → 服务端会随即关闭连接；进入第 4 步；
-   - `{state:"failed"}` → 计算失败（带 `error`），可提示用户或稍后重试（重新从第 2 步开始）；
-   - `{state:"idle"}` → 当前没有进行中的计算任务（本接口不负责启动计算）。正常流程不会出现，出现说明第 2 步没成功启动任务。
-4. 再次 `GET /api/media/calculate/waveform/{workId}/{seq}`，此时应返回 **200** + KWAV 二进制。
+   - **202** → 仍在计算。body 是 JSON，含 `notifyUrl`，可连 SSE 等待后重试。
+   - **404** → 尚无产物（未发起或已失败）。
 
-> **stream_notify 只做通知，不发起计算**：计算始终由第 2 步的 `/calculate/waveform` 请求启动（并发同 track 只算一次）。所以必须先调第 2 步，再连 SSE。
+> **stream_notify 只做通知，不发起计算**：计算始终由第 2 步的 `POST /task/waveform/start` 请求启动（并发同 track 只算一次）。所以必须先调第 2 步，再连 SSE。
 
 ---
 
@@ -69,9 +71,9 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 
 `folder` 节点只有 `{type, title, children}`。
 
-### 2.2 `GET /api/media/calculate/waveform/:id/:hash`
+### 2.2 `GET /api/media/task/waveform/result/:id/:seq`
 
-取波形数据。`:id` = workId，`:hash` = **纯整数 seq**。
+取波形数据（最终产物）。`:id` = workId，`:seq` = **纯整数 seq**。
 
 **Query 参数**
 
@@ -87,8 +89,8 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 | 状态码 | Content-Type | 含义 / body |
 | --- | --- | --- |
 | 200 | `application/octet-stream` | KWAV v4 二进制（见 §3） |
-| 202 | `application/json` | 未就绪。响应头带 `Retry-After: 1`。body 见下 |
-| 404 | `application/json` | 没有这个 track：`{"error":"找不到 track: {id}/{seq}"}` |
+| 202 | `application/json` | 仍在计算中。响应头带 `Retry-After: 1`。body 见下 |
+| 404 | `application/json` | 没有这个 track（`{"error":"找不到 track: {id}/{seq}"}`）或尚无产物 |
 | 500 | `application/json` | 找不到该作品所属媒体库：`{"error":"..."}` |
 
 202 body 示例：
@@ -96,17 +98,19 @@ let seq = Int(hash.split(separator: "/").last ?? "") ?? 0
 ```json
 {
   "status": "not_ready",
+  "task": "waveform",
   "workId": 128949,
   "seq": 5,
-  "notifyUrl": "/api/media/calculate/waveform/stream_notify/128949/5"
+  "state": "running",
+  "notifyUrl": "/api/media/task/waveform/stream_notify/128949/5"
 }
 ```
 
 `notifyUrl` 是相对路径，客户端需拼接服务器 base（与其它 `/api/...` 一致）。
 
-### 2.3 `GET /api/media/calculate/waveform/stream_notify/:id/:hash`
+### 2.3 `GET /api/media/task/waveform/stream_notify/:id/:seq`
 
-SSE 进度通知。`:id` = workId，`:hash` = **纯整数 seq**。
+SSE 进度通知。`:id` = workId，`:seq` = **纯整数 seq**。
 
 **响应头**
 
@@ -341,7 +345,7 @@ for try await line in bytes.lines {
 
 ## 6. 工程注意事项
 
-1. **先请求数据接口再连 SSE**：`/calculate/waveform` 才启动计算；`stream_notify` 只订阅。只连 SSE 会拿到 `idle`。
+1. **先 start 再连 SSE**：`POST /task/waveform/start` 才启动计算；`stream_notify` 只订阅。只连 SSE 会拿到 `idle`。
 2. **202 不等于失败**：这是「已受理、正在后台计算」。
 3. **并发去重**：服务端对同一 `(workId, seq)` 的计算做了去重，同一 track 的多个客户端/多次请求只会实际解码一次。
 4. **缓存**：波形结果落盘在服务器 `<audio_cache>/<workId>/waveform/<seq>.kwav`，之后数据请求直接读盘返回（秒级）。文件内容变化时服务端会自动失效重算。
@@ -350,6 +354,6 @@ for try await line in bytes.lines {
    - 216s m4a（44.1kHz 立体声）：约 **0.24s**；
    - 1866s（31 分钟）flac：约 **1.1s**。
    多个不同 track 同时请求时，服务端是**串行**处理重型任务的，后面的会排队。
-7. **失败重试**：收到 `failed` 后重新调用 `/calculate/waveform`（会重新启动一次计算），再连 SSE。
+7. **失败重试**：收到 `failed` 后重新调用 `POST /task/waveform/start`（会重新启动一次计算），再连 SSE。
 8. **远程媒体库**：同样支持；首次计算会完整下载解码一次，之后走落盘缓存。计算期间 `stream_notify` 会持续给进度（大文件可能较久）。
 9. **绘制**：`posPeaks`/`negPeaks` 画非对称波形（更真实）；`peaks` 画对称包络；`rms` 画能量。dB 值可先映射到 0–1（例如 `(max(db,-60)+60)/60`）再乘像素高度。

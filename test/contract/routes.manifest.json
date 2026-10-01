@@ -22,8 +22,6 @@
   "GET /api/lyric/translate/lrc",
   "GET /api/me",
   "GET /api/media/calculate/loudnorm/:id/:hash",
-  "GET /api/media/calculate/waveform/:id/:hash",
-  "GET /api/media/calculate/waveform/stream_notify/:id/:hash",
   "GET /api/media/check-lrc/:id/:index",
   "GET /api/media/download/:id/:index",
   "GET /api/media/fetch-lrc/:id/:hash/:ai",

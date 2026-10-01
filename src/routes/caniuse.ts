@@ -25,10 +25,11 @@ import { isValidRequest } from './utils/validate';
  */
 const SUPPORTED_CAPABILITIES = new Set([
   /**
-   * waveform —— 方案 B 波形接口（KWAV v4 紧凑二进制 + SSE 进度）。
+   * waveform —— 方案 B 波形接口（KWAV v4 紧凑二进制 + SSE 进度），已并入统一任务路由。
    * 相关实现：
-   *   - src/routes/media.ts：`GET /calculate/waveform/:id/:hash`（有缓存 200 / 未就绪 202 not_ready /
-   *     track 不存在 404）与 `GET /calculate/waveform/stream_notify/:id/:hash`（text/event-stream 进度）
+   *   - src/routes/media-process.ts：`POST /task/waveform/start/:id/:seq`（发起，立即返回、幂等）、
+   *     `GET /task/waveform/status/:id/:seq`（查状态）、`GET /task/waveform/stream_notify/:id/:seq`（SSE，只订阅不发起）、
+   *     `GET /task/waveform/result/:id/:seq`（就绪 200 KWAV / 进行中 202 not_ready / 未就绪 404，支持 resolution 合并）
    *   - src/filesystem/audioWaveform.ts：ffmpeg 流式 PCM 聚合（可选 onProgress）
    *   - src/filesystem/waveformCodec.ts：KWAV 编解码
    * 客户端说明：.ai/knownledge/waveform接口与KWAV二进制格式.md
@@ -44,21 +45,24 @@ const SUPPORTED_CAPABILITIES = new Set([
   'total_duration_order',
 
   /**
-   * loudnorm_version_2 —— loudnorm 新接口：状态查询 / 发起 / SSE 进度（对标 transcode）。
+   * loudnorm_version_2 —— loudnorm 新接口：状态查询 / 发起 / SSE 进度 / 结果（对标 transcode）。
    * 相关实现：
-   *   - src/routes/media-process.ts：`GET /calculate/loudnorm/status/:id/:hash`（查状态）、
-   *     `POST /calculate/loudnorm/start/:id/:hash`（发起，立即返回、幂等）、
-   *     `GET /calculate/loudnorm/stream_notify/:id/:hash`（SSE，只订阅不发起）；startLoudnormTask
+   *   - src/routes/media-process.ts 统一任务路由：`GET /task/loudnorm/status/:id/:seq`（查状态）、
+   *     `POST /task/loudnorm/start/:id/:seq`（发起，立即返回、幂等）、
+   *     `GET /task/loudnorm/stream_notify/:id/:seq`（SSE，只订阅不发起）、
+   *     `GET /task/loudnorm/result/:id/:seq`（返回 loudnorm JSON）；startLoudnormTask
    *   - src/filesystem/audioProcessor.ts：calculateLUFSReadOnly（ebur128 只读统计，可选 onProgress）
    * 注意：旧的 `GET /calculate/loudnorm/:id/:hash` 保持原阻塞行为（无 version 参数），与新接口共用同一 loudnormRegistry 去重。
    */
   'loudnorm_version_2',
 
   /**
-   * transcode_version_2 —— transcode 新接口：状态查询 / 发起 / SSE 进度。
+   * transcode_version_2 —— transcode 新接口：状态查询 / 发起 / SSE 进度 / 结果。
    * 相关实现：
-   *   - src/routes/media-process.ts：`GET /transcode/status/:id/:index`、`POST /transcode/start/:id/:index`
-   *     （立即返回、幂等）、`GET /transcode/stream_notify/:id/:index`（SSE）；startTranscodeTask
+   *   - src/routes/media-process.ts 统一任务路由：`GET /task/transcode/status/:id/:seq`、
+   *     `POST /task/transcode/start/:id/:seq`（立即返回、幂等）、
+   *     `GET /task/transcode/stream_notify/:id/:seq`（SSE）、
+   *     `GET /task/transcode/result/:id/:seq`（下载 m4a 产物）；startTranscodeTask
    *   - 底层 doTranscodeOrReadFromCache、通用 TaskRegistry 与任务状态都在 src/routes/media-process.ts；旧的 `/transcode`、`/pre-transcode` 改用同一 registry，行为不变
    */
   'transcode_version_2',

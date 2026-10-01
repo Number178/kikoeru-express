@@ -65,13 +65,14 @@ describe('media-process 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不�
     }
   });
 
-  it('loudnorm start：resolveWork 返回 null 时 500', async () => {
+  it('loudnorm / waveform start：resolveWork 返回 null 时 500', async () => {
     const fx = createSineWav(1);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'LnNoLoc', duration: 1 });
     const original = registry.resolveWork;
     (registry as unknown as { resolveWork: unknown }).resolveWork = (): null => null;
     try {
-      assert.equal((await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await postJson(media() + '/task/loudnorm/start/' + seeded.workId + '/0')).status, 500);
+      assert.equal((await postJson(media() + '/task/waveform/start/' + seeded.workId + '/0')).status, 500);
     } finally {
       (registry as unknown as { resolveWork: unknown }).resolveWork = original;
     }
@@ -125,50 +126,58 @@ describe('media-process 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不�
   });
 
   it('transcode start：未知 track 404；已有产物 ready', async () => {
-    assert.equal((await postJson(media() + '/transcode/start/999999/0')).status, 404);
+    assert.equal((await postJson(media() + '/task/transcode/start/999999/0')).status, 404);
 
     const fx = createSineWav(2);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'TcReady', duration: 2 });
     const out = genTranscodeOutputPath(config.audioCacheFolderDir, seeded.workId, 0, 128);
     fs.mkdirSync(path.dirname(out), { recursive: true });
     fs.writeFileSync(out, 'x');
-    const res = await postJson(media() + '/transcode/start/' + seeded.workId + '/0?bitRate=128');
+    const res = await postJson(media() + '/task/transcode/start/' + seeded.workId + '/0?bitRate=128');
     assert.equal((res.body as { status?: string }).status, 'ready');
   });
 
   it('stream_notify 未知 track 404', async () => {
-    assert.equal((await getJson(media() + '/transcode/stream_notify/999999/0')).status, 404);
-    assert.equal((await getJson(media() + '/calculate/loudnorm/stream_notify/999999/0')).status, 404);
+    assert.equal((await getJson(media() + '/task/transcode/stream_notify/999999/0')).status, 404);
+    assert.equal((await getJson(media() + '/task/loudnorm/stream_notify/999999/0')).status, 404);
+    assert.equal((await getJson(media() + '/task/waveform/stream_notify/999999/0')).status, 404);
   });
 
-  it('transcode / loudnorm stream_notify 无任务时回 idle', async () => {
+  it('transcode / loudnorm / waveform stream_notify 无任务时回 idle', async () => {
     const fx = createSineWav(2);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'IdleSse', duration: 2 });
 
-    const tc = await collectSse(media() + '/transcode/stream_notify/' + seeded.workId + '/0', {
+    const tc = await collectSse(media() + '/task/transcode/stream_notify/' + seeded.workId + '/0', {
       timeoutMs: 10000,
       until: (evs) => eventStates(evs).length > 0,
     });
     assert.ok(eventStates(tc).includes('idle'), '无产物无任务应为 idle');
 
-    const ln = await collectSse(media() + '/calculate/loudnorm/stream_notify/' + seeded.workId + '/0', {
+    const ln = await collectSse(media() + '/task/loudnorm/stream_notify/' + seeded.workId + '/0', {
       timeoutMs: 10000,
       until: (evs) => eventStates(evs).length > 0,
     });
     assert.ok(eventStates(ln).includes('idle'), '无 lufs 无任务应为 idle');
+
+    const wf = await collectSse(media() + '/task/waveform/stream_notify/' + seeded.workId + '/0', {
+      timeoutMs: 10000,
+      until: (evs) => eventStates(evs).length > 0,
+    });
+    assert.ok(eventStates(wf).includes('idle'), '无缓存无任务应为 idle');
   });
 
   it('loudnorm status/start：404 与 ready 分支', async () => {
-    assert.equal((await getJson(media() + '/calculate/loudnorm/status/999999/0')).status, 404);
+    assert.equal((await getJson(media() + '/task/loudnorm/status/999999/0')).status, 404);
 
     const fx = createSineWav(2);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'LnBranches', duration: 2 });
-    assert.equal((await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/99')).status, 404);
+    assert.equal((await postJson(media() + '/task/loudnorm/start/' + seeded.workId + '/99')).status, 404);
 
     await knex('t_track').where({ work_id: seeded.workId, seq: 0 }).update({ lufs: -18.5 });
-    const res = await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/0');
+    const res = await postJson(media() + '/task/loudnorm/start/' + seeded.workId + '/0');
     assert.equal((res.body as { status?: string }).status, 'ready');
 
-    assert.equal((await postJson(media() + '/calculate/loudnorm/start/999999/0')).status, 500);
+    // 统一入口先按 track 校验：未知 work 与未知 track 一样返回 404（resolveWork 为空的 500 分支由上一用例覆盖）
+    assert.equal((await postJson(media() + '/task/loudnorm/start/999999/0')).status, 404);
   });
 });

@@ -9,27 +9,27 @@ import { seedWorkWithTrack, getTrackLufs, resetTrackDerived } from '../helpers/d
 
 const ffmpegAvailable = hasFfmpeg();
 
-describe('loudnorm 新接口与老接口回归', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }, () => {
+describe('loudnorm 统一任务接口与老接口回归', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }, () => {
   let app: TestApp;
   before(async () => { app = await startTestApp(); });
   after(async () => { await app.close(); });
 
-  it('status absent -> start(幂等) -> SSE done -> status ready -> 老接口一致', async () => {
+  it('status absent -> start(幂等) -> SSE done -> result/老接口一致', async () => {
     const fx = createSineWav(2);
     const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
     const media = app.baseUrl + '/api/media';
-    const suffix = '/calculate/loudnorm';
+    const task = media + '/task/loudnorm';
 
-    const initial = await getJson(media + suffix + '/status/' + workId + '/' + seq);
+    const initial = await getJson(task + '/status/' + workId + '/' + seq);
     assert.equal((initial.body as { state?: string }).state, 'absent');
 
-    const started = await postJson(media + suffix + '/start/' + workId + '/' + seq);
+    const started = await postJson(task + '/start/' + workId + '/' + seq);
     assert.equal((started.body as { status?: string }).status, 'started');
 
-    const again = await postJson(media + suffix + '/start/' + workId + '/' + seq);
+    const again = await postJson(task + '/start/' + workId + '/' + seq);
     assert.equal((again.body as { alreadyRunning?: boolean }).alreadyRunning, true);
 
-    const events = await collectSse(media + suffix + '/stream_notify/' + workId + '/' + seq, {
+    const events = await collectSse(task + '/stream_notify/' + workId + '/' + seq, {
       until: (evs) => eventStates(evs).some((s) => s === 'done' || s === 'failed'),
       timeoutMs: 60000,
     });
@@ -39,14 +39,29 @@ describe('loudnorm 新接口与老接口回归', { skip: ffmpegAvailable ? false
     assert.equal(typeof lufs, 'number');
     assert.ok(Number.isFinite(Number(lufs)) && Number(lufs) < 0, 'lufs 应为有限负值');
 
-    const doneStatus = await getJson(media + suffix + '/status/' + workId + '/' + seq);
+    const doneStatus = await getJson(task + '/status/' + workId + '/' + seq);
     assert.equal((doneStatus.body as { ready?: boolean }).ready, true);
 
-    const legacy = await getJson(media + suffix + '/' + workId + '/' + seq);
+    // 统一 result：返回 loudnorm JSON（与旧接口同形）
+    const result = await getJson(task + '/result/' + workId + '/' + seq);
+    assert.equal(result.status, 200);
+    const resultBody = result.body as { loudnorm?: { input_i?: string }; peakLevels?: unknown[] };
+    assert.ok(typeof resultBody.loudnorm?.input_i === 'string');
+    assert.deepEqual(resultBody.peakLevels, []);
+
+    // 旧阻塞接口保持不变
+    const legacy = await getJson(media + '/calculate/loudnorm/' + workId + '/' + seq);
     assert.equal(legacy.status, 200);
     const legacyBody = legacy.body as { loudnorm?: { input_i?: string }; peakLevels?: unknown[] };
     assert.ok(typeof legacyBody.loudnorm?.input_i === 'string');
     assert.deepEqual(legacyBody.peakLevels, []);
+  });
+
+  it('result 未就绪返回 404', async () => {
+    const fx = createSineWav(2);
+    const { workId, seq } = await seedWorkWithTrack({ workDir: fx.workDir, relPath: fx.relPath, ext: fx.ext, duration: 2 });
+    const res = await getJson(app.baseUrl + '/api/media/task/loudnorm/result/' + workId + '/' + seq);
+    assert.equal(res.status, 404);
   });
 
   it('老接口冷计算（清掉 lufs）阻塞返回并落库', async () => {

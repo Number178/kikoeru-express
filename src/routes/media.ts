@@ -14,12 +14,7 @@ import iconv from 'iconv-lite';
 import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
 import { genTranscodeTaskIdentifier } from '../filesystem/audioProcessor';
-import { heavyTaskQueue } from '../utils/TaskQueue';
-import { getTrackRow, updateTrackWaveform } from '../database/trackStore';
-import { genWaveformPath, relativeWaveformPath } from '../filesystem/audioCache';
-import { getAudioWaveform, mergeAudioWaveform, DEFAULT_WAVEFORM_BUCKET_SEC } from '../filesystem/audioWaveform';
-import type { AudioWaveform } from '../filesystem/audioWaveform';
-import { encodeAudioWaveform, decodeAudioWaveform, WAVEFORM_VERSION } from '../filesystem/waveformCodec';
+import { getTrackRow } from '../database/trackStore';
 import {
   createMediaProcessRouter,
   doTranscodeOrReadFromCache,
@@ -29,10 +24,7 @@ import {
   transcodeRegistry,
   loudnormRegistry,
   startLoudnormTask,
-  waveformRegistry,
-  taskKey,
 } from './media-process';
-import type { TaskState, TaskInfo, TaskHandle } from './media-process';
 
 const supportedLyricExtensions = [".lrc", ".srt", ".vtt"];
 
@@ -713,208 +705,8 @@ router.get('/calculate/loudnorm/:id/:hash',
   }
 );
 
-// ─────────────────────────────────────────────────────────────
-// 方案 B：如实返回该 track 的属性 + 波形（紧凑二进制），与旧的 /calculate/loudnorm 平行存在。
-//   - 以原文件为准：ffprobe 读出源采样率/声道数/编码，按原始采样率、原始声道数解码聚合，
-//     不做客户端指定的重采样/上混下混；客户端如何再处理是客户端的事；
-//   - 计算/存储永远是基准分辨率 DEFAULT_WAVEFORM_BUCKET_SEC=0.05s（将来持久化也按此存）；
-//     客户端可传 resolution（秒/桶，>=0.05s）请求更粗的数据，服务端在 0.05s 数据上合并返回，不重新解码；
-//   - KWAV 二进制头部如实携带源 sampleRate / channels / duration；
-//   - 远程库同样支持：会完整解码一次，结果落盘到 audio_cache/<番号>/waveform/<seq>.kwav，
-//     之后每次请求直接读该文件（无进程内内存缓存）。
-// 查询参数: resolution（别名 bucketDurationSec，秒/桶，<=0.05 时按 0.05 返回）
-//
-// 异步契约（与旧的同步返回不同）:
-//   - 有缓存 → 200 直接返回 KWAV 二进制；
-//   - 未就绪 → 202 { status: "not_ready", notifyUrl }，并在后台启动计算（并发同 track 去重）；
-//   - 客户端随后连 GET /calculate/waveform/stream_notify/:id/:hash（SSE）拿进度，
-//     收到 { state: "done" } 后重新请求本接口取数据。stream_notify 不发起计算。
-// ─────────────────────────────────────────────────────────────
-/** 只返回 KWAV 紧凑二进制；解码所需元信息都在其 40 字节头里。 */
-function sendWaveform(res: express.Response, buffer: Buffer): void {
-  res.setHeader('Content-Type', 'application/octet-stream');
-  res.send(buffer);
-}
-
-/** 只读缓存：命中返回解码结果，未命中/读盘失败返回 null（不发起计算） */
-async function readCachedWaveform(workId: number, seq: number, wantFormat: string): Promise<{ buffer: Buffer; waveform: AudioWaveform } | null> {
-  const row = await getTrackRow(workId, seq);
-  if (!row || !row.waveform_path || row.waveform_format !== wantFormat) return null;
-  const abs = path.join(config.audioCacheFolderDir, row.waveform_path);
-  try {
-    const buffer = fs.readFileSync(abs);
-    return { buffer, waveform: decodeAudioWaveform(buffer) };
-  } catch (e) {
-    console.error('read persisted waveform failed: ', abs, e);
-    return null;
-  }
-}
-
-/** 解码聚合 → 编码 → 原子落盘 → 登记 t_track */
-async function computeAndPersistWaveform(workId: number, seq: number, source: string, wantFormat: string, onState: (patch: { state?: TaskState; percent?: number }) => void): Promise<{ buffer: Buffer; waveform: AudioWaveform }> {
-  const waveform = await heavyTaskQueue.add(() => {
-    onState({ state: 'running', percent: 0 });
-    return getAudioWaveform(source, { onProgress: (percent) => onState({ state: 'running', percent }) });
-  });
-  const buffer = encodeAudioWaveform(waveform);
-  try {
-    const abs = genWaveformPath(config.audioCacheFolderDir, workId, seq);
-    fs.mkdirSync(path.dirname(abs), { recursive: true });
-    const tmp = abs + '.tmp';
-    fs.writeFileSync(tmp, buffer);
-    fs.renameSync(tmp, abs);
-    await updateTrackWaveform(workId, seq, relativeWaveformPath(workId, seq), wantFormat, waveform.bucketDurationSec);
-  } catch (e) {
-    console.error('persist waveform failed: ', e);
-  }
-  return { buffer, waveform };
-}
-
-/**
- * 启动（或复用）该 track 的后台波形计算。并发同 track 只算一次；只维护状态，不阻塞请求。
- * 进度由 /calculate/waveform/stream_notify 订阅。
- */
-function startWaveformTask(workId: number, seq: number, source: string, wantFormat: string): TaskHandle {
-  const key = taskKey(workId, seq);
-  const existing = waveformRegistry.getActive(key);
-  if (existing) return existing;
-
-  const handle = waveformRegistry.create(key, { retained: true });
-  void computeAndPersistWaveform(workId, seq, source, wantFormat, (patch) => waveformRegistry.update(handle, patch)).then(
-    () => waveformRegistry.finish(handle, { state: 'done', percent: 100 }),
-    (err: Error) => waveformRegistry.finish(handle, { state: 'failed', percent: 0, error: err && err.message ? err.message : String(err) }),
-  );
-  return handle;
-}
-
-/**
- * waveform 计算进度通知（SSE）。本身不发起计算，只订阅 startWaveformTask 维护的进度：
- *   客户端 /calculate/waveform 拿到 202 not_ready 后连到这里，收到 done 后重新请求数据接口。
- * 事件: data: {"state":"queued|running|done|failed","percent":0-100,"error"?}
- */
-router.get('/calculate/waveform/stream_notify/:id/:hash',
-  param('id').isInt(),
-  param('hash').isInt(),
-  async (req, res) => {
-    if (!isValidRequest(req, res)) return;
-    const work_id = Number(req.params.id);
-    const seq = Number(req.params.hash);
-
-    const trackRow = await getTrackRow(work_id, seq);
-    if (!trackRow) {
-      res.status(404).send({ error: '找不到 track: ' + work_id + '/' + seq });
-      return;
-    }
-
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders();
-
-    const sendEvent = (data: unknown) => { res.write('data: ' + JSON.stringify(data) + '\n\n'); };
-
-    const found = waveformRegistry.get(taskKey(work_id, seq));
-    // 没有进行中的任务：已完成（缓存可读）就告知 done，否则告知 idle（本接口不启动计算）
-    if (!found) {
-      const cached = await readCachedWaveform(work_id, seq, 'KWAV/' + WAVEFORM_VERSION);
-      sendEvent(cached ? { state: 'done', percent: 100 } : { state: 'idle', percent: 0 });
-      res.end();
-      return;
-    }
-    const task: TaskHandle = found;
-
-    let closed = false;
-    const heartbeat = setInterval(() => { if (!closed) res.write(': keep-alive\n\n'); }, 15000);
-    function cleanup(): void {
-      if (closed) return;
-      closed = true;
-      clearInterval(heartbeat);
-      task.emitter.removeListener('progress', onProgress);
-      req.removeListener('close', cleanup);
-    }
-    function onProgress(info: TaskInfo): void {
-      if (closed) return;
-      sendEvent(info);
-      if (info.state === 'done' || info.state === 'failed') {
-        cleanup();
-        res.end();
-      }
-    }
-
-    req.on('close', cleanup);
-    task.emitter.on('progress', onProgress);
-    // 先推一次当前状态（可能已经 running/done）
-    onProgress(task.info);
-  }
-);
-
-router.get('/calculate/waveform/:id/:hash',
-  param('id').isInt(),
-  param('hash').isInt(),
-  async (req, res, next) => {
-    if (!isValidRequest(req, res)) return;
-    const work_id = Number(req.params.id);
-    const seq = Number(req.params.hash);
-
-    try {
-      const trackRow = await getTrackRow(work_id, seq);
-      if (!trackRow) {
-        res.status(404).send({ error: '找不到 track: ' + work_id + '/' + seq });
-        return;
-      }
-
-      const wantFormat = 'KWAV/' + WAVEFORM_VERSION;
-
-      // 客户端可选分辨率：计算/存储永远按基准 0.05s，更粗的请求在基准数据上合并
-      let resolution = Number(req.query.resolution !== undefined ? req.query.resolution : req.query.bucketDurationSec);
-      if (!Number.isFinite(resolution) || resolution <= 0) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
-      if (resolution < DEFAULT_WAVEFORM_BUCKET_SEC) resolution = DEFAULT_WAVEFORM_BUCKET_SEC;
-      if (resolution > 60) resolution = 60;
-
-      // 1) 有缓存：直接返回（不解析源路径，远程库也不会为此再取直链）
-      const cached = await readCachedWaveform(work_id, seq, wantFormat);
-      if (cached) {
-        if (resolution > cached.waveform.bucketDurationSec) {
-          sendWaveform(res, encodeAudioWaveform(mergeAudioWaveform(cached.waveform, resolution)));
-        } else {
-          sendWaveform(res, cached.buffer);
-        }
-        return;
-      }
-
-      // 2) 未就绪：解析源路径并在后台启动计算（并发同 track 去重），返回 202 not_ready。
-      //    进度由 /calculate/waveform/stream_notify 通知；完成后客户端重新请求本接口。
-      const work = await knex('t_work')
-        .select('root_folder', 'dir')
-        .where('id', '=', work_id)
-        .first();
-      const loc = resolveWork(work);
-      if (!loc) {
-        res.status(500).send({ error: '找不到文件夹: "' + work.root_folder + '"，请尝试重启服务器或重新扫描.' });
-        return;
-      }
-      // t_track.rel_path 相对作品目录；provider 需要相对媒体库根的路径
-      const rootRelPath = toRootFolderRelPath(loc, trackRow.rel_path);
-      // 本地库给绝对路径；远程库给签名直链（ffmpeg/ffprobe 原生支持 http 输入）
-      const localPath = loc.provider.getLocalPath(rootRelPath);
-      const source = localPath || await loc.provider.resolveSource(rootRelPath);
-
-      startWaveformTask(work_id, seq, source, wantFormat);
-      res.setHeader('Retry-After', '1');
-      res.status(202).send({
-        status: 'not_ready',
-        workId: work_id,
-        seq,
-        notifyUrl: '/api/media/calculate/waveform/stream_notify/' + work_id + '/' + seq,
-      });
-    } catch (e) {
-      next(e);
-    }
-  }
-);
-
-// 非阻塞处理接口（transcode / loudnorm 的 status / start / stream_notify）在独立模块中实现并挂载
+// 统一长任务接口（transcode / loudnorm / waveform 的 status / start / stream_notify / result）
+// 在独立模块 media-process.ts 中实现并挂载于 /api/media/task/:task/...
 router.use('/', createMediaProcessRouter());
 
 export default router;
