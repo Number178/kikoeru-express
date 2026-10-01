@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
+import { createSineWav } from '../helpers/media';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 import { knex } from '../../src/database/db';
 import { config } from '../../src/config';
@@ -17,8 +18,16 @@ import {
   getFolderList,
   isWorkFolderName,
   matchWorkCode,
+  toTree,
+  naturalSortTree,
+  assignImportantPathFlag,
+  audioLyricMatchLevel,
+  getTrackList,
+  scanWorkDurations,
 } from '../../src/filesystem/utils';
 import type { ScanFolder } from '../../src/filesystem/utils';
+import { resolveWork } from '../../src/filesystem/backend/registry';
+import * as trackStore from '../../src/database/trackStore';
 
 type TreeNodeArg = Parameters<typeof getMaxAudioFileFolderForExtensions>[0];
 
@@ -123,5 +132,62 @@ describe('filesystem/utils', () => {
     assert.equal(await migrateDurationsFromMemo(seeded.workId, { duration: { 'a.mp3': 7 }, mtime: { 'a.mp3': 999 } }), 0);
     // 没有可迁移的 memo 时长
     assert.equal(await migrateDurationsFromMemo(seeded.workId, {}), 0);
+  });
+
+  it('toTree / naturalSortTree 生成 folder/text/image/other/audio 节点', () => {
+    type TreeTrack = { title: string; subtitle: string | null; hash: string; seq: number; relPath: string; ext: string; duration?: number };
+    const tracks: TreeTrack[] = [
+      { title: 'a.mp3', subtitle: null, hash: '1/0', seq: 0, relPath: 'a.mp3', ext: '.mp3', duration: 1 },
+      { title: 'l.lrc', subtitle: null, hash: '1/1', seq: 1, relPath: 'l.lrc', ext: '.lrc' },
+      { title: 'p.jpg', subtitle: null, hash: '1/2', seq: 2, relPath: 'p.jpg', ext: '.jpg' },
+      { title: 'd.pdf', subtitle: null, hash: '1/3', seq: 3, relPath: 'd.pdf', ext: '.pdf' },
+      { title: 'b.mp3', subtitle: 'sub', hash: '1/4', seq: 4, relPath: 'sub/b.mp3', ext: '.mp3', duration: 2 },
+    ];
+    const tree = toTree(tracks as Parameters<typeof toTree>[0], 'WorkTitle', 'dir', 'test');
+    const serialized = JSON.stringify(tree);
+    for (const type of ['folder', 'text', 'image', 'other', 'audio']) {
+      assert.ok(serialized.includes('"' + type + '"'), type + ' 节点应存在');
+    }
+    naturalSortTree(tree);
+    assert.ok(Array.isArray(tree));
+  });
+
+  it('assignImportantPathFlag 标记重要文件夹，空路径直接返回', () => {
+    const tree = [{ type: 'folder', title: 'sub', children: [{ type: 'audio', title: 'a.mp3' }] }];
+    assignImportantPathFlag(tree as Parameters<typeof assignImportantPathFlag>[0], ['sub']);
+    assert.equal((tree[0] as { important?: boolean }).important, true);
+    assignImportantPathFlag(tree as Parameters<typeof assignImportantPathFlag>[0], []);
+  });
+
+  it('audioLyricMatchLevel 各匹配分支', () => {
+    assert.equal(audioLyricMatchLevel('a', 'a'), 0);
+    assert.equal(audioLyricMatchLevel('a_se', 'a'), 1);
+    assert.equal(audioLyricMatchLevel('aあり', 'aなし'), 1);
+    assert.equal(audioLyricMatchLevel('a1', 'a2'), -1);
+    assert.equal(audioLyricMatchLevel('track', 'trackx'), 2);
+  });
+
+  it('scanWorkDurations 探测失败登记为 failed', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'ProbeFail', duration: 2 });
+    fs.rmSync(fx.absPath, { force: true });
+    await knex('t_track').where({ work_id: seeded.workId, seq: 0 }).update({ duration: null, duration_probe_mtime: -1 });
+
+    const loc = resolveWork({ root_folder: 'test', dir: fx.workDir }) as unknown as Parameters<typeof scanWorkDurations>[0];
+    const rows = await trackStore.getTrackRows(seeded.workId);
+    const res = await scanWorkDurations(loc, rows, 1);
+    assert.equal(res.scanned, 1);
+    assert.equal(res.failed, 1);
+  });
+
+  it('getTrackList 在无 t_track 行时从磁盘补种', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'SeedTracks', duration: 2 });
+    await knex('t_track').where({ work_id: seeded.workId }).del();
+
+    const loc = resolveWork({ root_folder: 'test', dir: fx.workDir }) as unknown as Parameters<typeof getTrackList>[1];
+    const tracks = await getTrackList(seeded.workId, loc);
+    assert.ok(tracks.length >= 1, '应从磁盘补种出 track');
+    assert.equal(tracks[0].title, fx.relPath);
   });
 });
