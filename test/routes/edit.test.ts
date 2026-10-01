@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { getJson, jsonRequest } from '../helpers/http';
+import { getJson, jsonRequest, request } from '../helpers/http';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack } from '../helpers/db';
 
@@ -26,6 +26,15 @@ describe('edit 作品编辑', { skip: ffmpegAvailable ? false : 'ffmpeg 不可�
   it('POST /edit/work/:id 非整数 id 返回 400', async () => {
     const res = await jsonRequest(app.baseUrl + '/api/edit/work/abc', 'POST', { title: 'x' });
     assert.equal(res.status, 400);
+  });
+
+  it('POST /edit/img/:id 非 jpeg 返回 500', async () => {
+    const seeded = await seedWorkWithTrack({ ...createSineWav(2), title: 'ImgWork', duration: 2 });
+    const form = new FormData();
+    form.append('file', new Blob([Buffer.from('not an image')], { type: 'text/plain' }), 'a.txt');
+    const res = await request(app.baseUrl + '/api/edit/img/' + seeded.workId, { method: 'POST', body: form });
+    assert.equal(res.status, 500);
+    assert.match(res.text, /jpeg/);
   });
 
   it('POST /edit/recover/img/:id 无原始封面时返回 success:false', async () => {

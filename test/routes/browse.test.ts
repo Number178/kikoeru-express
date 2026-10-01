@@ -38,6 +38,11 @@ describe('browse 目录浏览', () => {
     assert.equal((empty.body as { ok?: boolean }).ok, false);
   });
 
+  it('POST /browse/check openlist 缺 url 返回 ok:false', async () => {
+    const res = await jsonRequest(app.baseUrl + '/api/browse/check', 'POST', { mode: 'openlist', path: '/' });
+    assert.equal((res.body as { ok?: boolean }).ok, false);
+  });
+
   it('POST /browse/openlist 缺 url 返回 400', async () => {
     const res = await jsonRequest(app.baseUrl + '/api/browse/openlist', 'POST', {});
     assert.equal(res.status, 400);

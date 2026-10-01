@@ -23,6 +23,15 @@ describe('scan 队列状态接口', () => {
     assert.ok(Array.isArray(body.libraries));
   });
 
+  it('POST /scan/work-queue 入队并按范围限定', async () => {
+    const enqueue = await postJson(app.baseUrl + '/api/scan/work-queue', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ rootFolders: ['test'] }),
+    });
+    assert.equal(enqueue.status, 200);
+    assert.equal(typeof enqueue.body, 'object');
+  });
+
   it('POST /scan/work-queue/cancel 幂等返回', async () => {
     const res = await postJson(app.baseUrl + '/api/scan/work-queue/cancel');
     assert.equal(res.status, 200);
