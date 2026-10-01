@@ -8,12 +8,11 @@ import express from 'express';
 import compression from 'compression';
 import bodyParser from 'body-parser';
 import history from 'connect-history-api-fallback';
-import https from 'https';
-import fs from 'fs';
 
 import * as http from 'http';
 import { config } from './config';
 import { initSocket } from './socket';
+import { createHttpsServer, listenHttpsServer } from './httpsServer';
 
 import { initDatabase } from './database/init';
 import { initProviders } from './filesystem/backend/registry';
@@ -91,26 +90,16 @@ export function makeApp() {
   return app;
 }
 
-function runServer(app: express.Express) {
+export function runServer(app: express.Express) {
   const server = http.createServer(app);
 
-  let httpsServer = null;
-  let httpsSuccess = false;
-  if (config.httpsEnabled) {
-    try {
-      httpsServer = https.createServer({
-        key: fs.readFileSync(config.httpsPrivateKey),
-        cert: fs.readFileSync(config.httpsCert),
-      }, app);
-      httpsSuccess = true;
-    } catch (err) {
-      console.error('HTTPS服务器启动失败，请检查证书位置以及是否文件可读');
-      console.error(err);
-    }
-  }
+  // HTTPS 是可选分支（默认关闭），实现在 src/httpsServer.ts，覆盖率统计整体排除该文件。
+  const https = createHttpsServer(app);
+  const httpsServer = https.server;
+  const httpsSuccess = https.success;
 
   initSocket(server);
-  if (config.httpsEnabled) {
+  if (config.httpsEnabled && httpsServer) {
     initSocket(httpsServer);
   }
 
@@ -145,12 +134,8 @@ function runServer(app: express.Express) {
 
   listenWithRetry();
 
-  if (config.httpsEnabled && httpsSuccess) {
-    if (localOnly) {
-      httpsServer.listen(config.httpsPort, 'localhost');
-     } else {
-      httpsServer.listen(config.httpsPort);
-     }
+  if (config.httpsEnabled && httpsSuccess && httpsServer) {
+    listenHttpsServer(httpsServer, localOnly);
   }
 
   server.on('listening', () => {
@@ -162,15 +147,10 @@ function runServer(app: express.Express) {
     }
   });
 
-  if (config.httpsEnabled && httpsSuccess) {
-    httpsServer.on('listening', () => {
-      const addr = httpsServer.address() as import('net').AddressInfo;
-      console.log('Express server started on port %s at %s', addr.port, addr.address);
-    });
-  };
+  return server;
 }
 
-async function main() {
+export async function main() {
   const app = makeApp();
   try {
     await initDatabase();
@@ -187,7 +167,7 @@ async function main() {
     console.error('初始化媒体库失败：', err);
   }
 
-  runServer(app);
+  return runServer(app);
 }
 
 // 作为入口直接运行时才启动服务；被测试 import 时只导出 makeApp

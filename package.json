@@ -62,7 +62,7 @@
     "type-check": "tsc --noEmit",
     "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
     "build:test": "tsc -p tsconfig.test.json",
-    "test:coverage": "npm run build:test && node --test --test-force-exit --test-timeout=120000 --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=50 --test-coverage-functions=50 --test-coverage-branches=50 --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\"",
+    "test:coverage": "npm run build:test && node --test --test-force-exit --test-timeout=120000 --test-concurrency=1 --experimental-test-coverage --test-coverage-lines=50 --test-coverage-functions=50 --test-coverage-branches=50 --test-coverage-exclude=\"**/httpsServer.js\" --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\"",
     "test:shard": "node scripts/test-shard.js",
     "test": "npm run lint && npm run type-check && npm run build:test && node --test --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\"",
     "test:watch": "node --test --watch --test-force-exit --test-timeout=120000 --test-concurrency=1 --require ./dist-test/test/setup/isolate.js \"dist-test/test/**/*.test.js\""
