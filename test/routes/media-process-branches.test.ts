@@ -14,6 +14,7 @@ import { config } from '../../src/config';
 import { genTranscodeOutputPath } from '../../src/filesystem/audioCache';
 import { genTranscodeTaskIdentifier } from '../../src/filesystem/audioProcessor';
 import { doTranscodeOrReadFromCache, getRecentTranscodeFailure } from '../../src/routes/media-process';
+import * as registry from '../../src/filesystem/backend/registry';
 
 const ffmpegAvailable = hasFfmpeg();
 
@@ -50,6 +51,52 @@ describe('media-process 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不�
     const second = await getJson(media() + '/transcode/' + ghost.workId + '/0');
     assert.equal(second.status, 502);
     assert.match((second.body as { error?: string }).error ?? '', /转码失败/);
+  });
+
+  it('doTranscodeOrReadFromCache：resolveWork 返回 null 时抛「找不到文件夹」', async () => {
+    const fx = createSineWav(1);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'DTCNoLoc', duration: 1 });
+    const original = registry.resolveWork;
+    (registry as unknown as { resolveWork: unknown }).resolveWork = (): null => null;
+    try {
+      await assert.rejects(() => doTranscodeOrReadFromCache(seeded.workId, 0, 128), /找不到文件夹/);
+    } finally {
+      (registry as unknown as { resolveWork: unknown }).resolveWork = original;
+    }
+  });
+
+  it('loudnorm start：resolveWork 返回 null 时 500', async () => {
+    const fx = createSineWav(1);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnNoLoc', duration: 1 });
+    const original = registry.resolveWork;
+    (registry as unknown as { resolveWork: unknown }).resolveWork = (): null => null;
+    try {
+      assert.equal((await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/0')).status, 500);
+    } finally {
+      (registry as unknown as { resolveWork: unknown }).resolveWork = original;
+    }
+  });
+
+  it('转码失败记录会按 TTL 过期清理', async () => {
+    const ghost1 = await seedWorkWithTrack({ workDir: 'ghost-tc1-' + Date.now().toString(36), relPath: 'a.mp3', ext: '.mp3', duration: 1, title: 'GhostTc1' });
+    const id1 = genTranscodeTaskIdentifier(ghost1.workId, 0, 128);
+    await getJson(media() + '/transcode/' + ghost1.workId + '/0');
+    assert.ok(getRecentTranscodeFailure(id1), '第一笔失败应被记录');
+
+    const realNow = Date.now();
+    const originalNow = Date.now;
+    try {
+      Date.now = () => realNow + 31_000;
+      const ghost2 = await seedWorkWithTrack({ workDir: 'ghost-tc2-' + Date.now().toString(36), relPath: 'b.mp3', ext: '.mp3', duration: 1, title: 'GhostTc2' });
+      const id2 = genTranscodeTaskIdentifier(ghost2.workId, 0, 128);
+      await getJson(media() + '/transcode/' + ghost2.workId + '/0');
+      assert.equal(getRecentTranscodeFailure(id1), null, '过期条目应被清理');
+
+      Date.now = () => realNow + 62_000;
+      assert.equal(getRecentTranscodeFailure(id2), null, '过期条目返回 null 并删除');
+    } finally {
+      Date.now = originalNow;
+    }
   });
 
   it('transcode start：未知 track 404；已有产物 ready', async () => {
