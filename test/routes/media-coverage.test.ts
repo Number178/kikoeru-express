@@ -9,6 +9,9 @@ import fs from 'fs';
 import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
+import { startMockServer } from '../helpers/mockServer';
+import type { MockServer } from '../helpers/mockServer';
+import { openlistMock } from '../helpers/openlistMock';
 import { getBinary, getJson, request, jsonRequest } from '../helpers/http';
 import { collectSse, eventStates } from '../helpers/sse';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
@@ -16,6 +19,8 @@ import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 import { knex } from '../../src/database/db';
 import { WAVEFORM_VERSION } from '../../src/filesystem/waveformCodec';
 import * as registry from '../../src/filesystem/backend/registry';
+import { initProviders } from '../../src/filesystem/backend/registry';
+import { config } from '../../src/config';
 import * as mediaProcess from '../../src/routes/media-process';
 import * as utils from '../../src/filesystem/utils';
 import * as trackStoreModule from '../../src/database/trackStore';
@@ -35,8 +40,9 @@ const mp = mediaProcess as unknown as MutableMediaProcess;
 
 describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' }, () => {
   let app: TestApp;
-  before(async () => { app = await startTestApp(); });
-  after(async () => { await app.close(); });
+  let mock: MockServer;
+  before(async () => { app = await startTestApp(); mock = await startMockServer(openlistMock); });
+  after(async () => { await mock.close(); await app.close(); });
 
   it('resolveWork 返回空时各接口走 else/500 分支', async () => {
     const fx = createSineWav(2);
@@ -229,6 +235,38 @@ describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' 
       assert.ok(eventStates(events).includes('done'));
     } finally {
       ts.updateTrackWaveform = original;
+    }
+  });
+
+  it('openlist：stream 文本走字符集分支、媒体与 download 302 直链', async () => {
+    const olFolder = {
+      name: 'ol-media-' + Date.now().toString(36),
+      type: 'openlist' as const,
+      url: mock.url,
+      basePath: '/',
+      username: 'u',
+      password: 'p',
+    };
+    config.rootFolders.push(olFolder);
+    await initProviders();
+    try {
+      // 媒体：resolveMedia → redirect（stream / download 各一次）
+      const mediaWork = await seedWorkWithTrack({ workDir: 'RJ400001', relPath: 'a.mp3', ext: '.mp3', duration: 1, rootFolder: olFolder.name, title: 'OlStream' });
+      const stream = await request(app.baseUrl + '/api/media/stream/' + mediaWork.workId + '/0', { redirect: 'manual' });
+      assert.equal(stream.status, 302);
+      assert.match(String(stream.headers.get('location')), /\/d\/a\.mp3$/);
+      const download = await request(app.baseUrl + '/api/media/download/' + mediaWork.workId + '/0', { redirect: 'manual' });
+      assert.equal(download.status, 302);
+      assert.match(String(download.headers.get('location')), /\/d\/a\.mp3$/);
+
+      // 文本：readFile + 字符集探测
+      const textWork = await seedWorkWithTrack({ workDir: 'RJ400002', relPath: 'a.lrc', ext: '.lrc', duration: 1, rootFolder: olFolder.name, title: 'OlText' });
+      const text = await request(app.baseUrl + '/api/media/stream/' + textWork.workId + '/0');
+      assert.equal(text.status, 200);
+      assert.match(text.text, /BINARY:a\.lrc/);
+    } finally {
+      config.rootFolders = config.rootFolders.filter((rf) => rf.name !== olFolder.name);
+      await initProviders();
     }
   });
 

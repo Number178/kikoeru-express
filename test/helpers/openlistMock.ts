@@ -64,7 +64,7 @@ export function openlistMock(req: http.IncomingMessage, res: http.ServerResponse
         sendJson(res, { code: 200, message: 'ok', data: { name: 'weird.mp3', is_dir: false, size: 1, modified: '2020-01-01T00:00:00Z', raw_url: 'not-a-url' } });
         return;
       }
-      if (p.endsWith('.mp3') || p.endsWith('.tmp')) {
+      if (p.endsWith('.mp3') || p.endsWith('.tmp') || p.endsWith('.txt') || p.endsWith('.lrc')) {
         const name = p.split('/').pop();
         sendJson(res, { code: 200, message: 'ok', data: { name, is_dir: false, size: 123, modified: '2020-01-01T00:00:00Z', raw_url: `http://${host}/d/${name}` } });
         return;
