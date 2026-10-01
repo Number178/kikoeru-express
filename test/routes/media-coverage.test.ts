@@ -9,7 +9,7 @@ import fs from 'fs';
 import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { getJson, request, jsonRequest } from '../helpers/http';
+import { getBinary, getJson, request, jsonRequest } from '../helpers/http';
 import { collectSse, eventStates } from '../helpers/sse';
 import { createSineWav, hasFfmpeg } from '../helpers/media';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
@@ -17,13 +17,16 @@ import { knex } from '../../src/database/db';
 import { WAVEFORM_VERSION } from '../../src/filesystem/waveformCodec';
 import * as registry from '../../src/filesystem/backend/registry';
 import * as mediaProcess from '../../src/routes/media-process';
+import * as utils from '../../src/filesystem/utils';
+import * as trackStoreModule from '../../src/database/trackStore';
 
 interface MutableRegistry { resolveWork: () => null }
 interface MutableMediaProcess {
+  TRANSCODE_MAX_WAIT_MS: number;
   doTranscodeOrReadFromCache: (...a: unknown[]) => Promise<unknown>;
   runTranscodeTask: (...a: unknown[]) => Promise<unknown>;
   startLoudnormTask: (...a: unknown[]) => unknown;
-  transcodeRegistry: { getActive: (...a: unknown[]) => unknown };
+  transcodeRegistry: { getActive: (...a: unknown[]) => unknown; isActive: (...a: unknown[]) => boolean };
   loudnormRegistry: { getActive: (...a: unknown[]) => unknown };
 }
 
@@ -155,4 +158,90 @@ describe('media 补充覆盖', { skip: hasFfmpeg() ? false : 'ffmpeg 不可用' 
     });
     assert.ok(eventStates(evs).includes('idle'));
   });
+
+  it('transcode：等待中的转码任务超时返回 503', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'TcTimeout', duration: 2 });
+    const origMax = mp.TRANSCODE_MAX_WAIT_MS;
+    const origIsActive = mp.transcodeRegistry.isActive;
+    const utilsModule = utils as unknown as { asleep: (ms: number) => Promise<void> };
+    const origAsleep = utilsModule.asleep;
+    try {
+      mp.TRANSCODE_MAX_WAIT_MS = 1; // 第一次 0>=1 false，睡一次后 1000>=1 true → 503
+      mp.transcodeRegistry.isActive = () => true;
+      utilsModule.asleep = async () => {};
+      const res = await getJson(app.baseUrl + '/api/media/transcode/' + seeded.workId + '/0?bitRate=96');
+      assert.equal(res.status, 503);
+    } finally {
+      mp.TRANSCODE_MAX_WAIT_MS = origMax;
+      mp.transcodeRegistry.isActive = origIsActive;
+      utilsModule.asleep = origAsleep;
+    }
+  });
+
+  it('loudnorm：等待中的任务完成后命中缓存', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnFresh', duration: 2 });
+    const origGetActive = mp.loudnormRegistry.getActive;
+    try {
+      mp.loudnormRegistry.getActive = () => ({
+        promise: (async () => { await knex('t_track').where({ work_id: seeded.workId, seq: 0 }).update({ lufs: -20 }); })(),
+        info: { percent: 50, extra: null },
+      });
+      const res = await getJson(app.baseUrl + '/api/media/calculate/loudnorm/' + seeded.workId + '/0');
+      assert.equal(res.status, 200);
+      assert.equal((res.body as { loudnorm?: { input_i?: string } }).loudnorm?.input_i, '-20.00');
+    } finally {
+      mp.loudnormRegistry.getActive = origGetActive;
+    }
+  });
+
+  it('loudnorm：计算启动抛错走 next(e) 返回 500', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnErr', duration: 2 });
+    const origGetActive = mp.loudnormRegistry.getActive;
+    const origStart = mp.startLoudnormTask;
+    try {
+      mp.loudnormRegistry.getActive = () => undefined;
+      mp.startLoudnormTask = () => { throw new Error('ln boom'); };
+      const res = await getJson(app.baseUrl + '/api/media/calculate/loudnorm/' + seeded.workId + '/0');
+      assert.equal(res.status, 500);
+    } finally {
+      mp.loudnormRegistry.getActive = origGetActive;
+      mp.startLoudnormTask = origStart;
+    }
+  });
+
+  it('waveform：持久化失败被吞掉，任务仍以 done 结束', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'WfPersistFail', duration: 2 });
+    const ts = trackStoreModule as unknown as { updateTrackWaveform: (...a: unknown[]) => Promise<void> };
+    const original = ts.updateTrackWaveform;
+    ts.updateTrackWaveform = async () => { throw new Error('persist boom'); };
+    try {
+      const media = app.baseUrl + '/api/media';
+      const cold = await getBinary(media + '/calculate/waveform/' + seeded.workId + '/0');
+      assert.equal(cold.status, 202);
+      const events = await collectSse(media + '/calculate/waveform/stream_notify/' + seeded.workId + '/0', {
+        until: (e) => eventStates(e).some((s) => s === 'done' || s === 'failed'),
+        timeoutMs: 60000,
+      });
+      assert.ok(eventStates(events).includes('done'));
+    } finally {
+      ts.updateTrackWaveform = original;
+    }
+  });
+
+  it('fetch-lrc：非 lrc/srt/vtt 扩展名走默认分支', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'FetchTxt', duration: 2 });
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'note.txt'), 'hello');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'note.txt', ext: '.txt', fileType: 'text' });
+
+    const res = await getJson(app.baseUrl + '/api/media/fetch-lrc/' + seeded.workId + '/1/0');
+    assert.equal(res.status, 200);
+    assert.equal((res.body as { lyricExtension?: string }).lyricExtension, '.txt');
+    assert.deepEqual((res.body as { lrc?: unknown[] }).lrc, []);
+  });
 });
+
