@@ -122,10 +122,6 @@ async function fetchWithMultiUrlRetry<T>(
   requestConfig?: Record<string, unknown>,
   skipEmptyCheck?: boolean,
 ): Promise<T> {
-  if (urlTemplates.length === 0) {
-    throw new Error(`[${code}] 未提供任何 URL 模板`);
-  }
-
   const errors: Array<{ template: string; message: string }> = [];
 
   for (const template of urlTemplates) {
