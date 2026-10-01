@@ -454,29 +454,18 @@ export async function newScrapeWorkMetadataFromDLsite(
   // 1. 获取 dynamic 元数据
   const rawDynamic = await newDLSiteDynamicExtended(id);
   const translationInfo = await getTranslationInfo(id);
-  const dynamicMeta: DLSiteDynamicWorkMetadata = rawDynamic
-    ? {
-      dl_count: rawDynamic.dl_count ? String(rawDynamic.dl_count) : '0',
-      rate_average_2dp: rawDynamic.rate_average_2dp ?? 0.0,
-      rate_count: rawDynamic.rate_count ?? 0,
-      rate_count_detail: rawDynamic.rate_count_detail ?? [],
-      review_count: rawDynamic.review_count ?? 0,
-      price: rawDynamic.price ?? 0,
-      rank: rawDynamic.rank?.length ? rawDynamic.rank : undefined,
-      translation_lang: translationInfo.translation_lang,
-      original_work_id: translationInfo.original_work_id,
-    }
-    : {
-      dl_count: '0',
-      rate_average_2dp: 0.0,
-      rate_count: 0,
-      rate_count_detail: [],
-      review_count: 0,
-      price: 0,
-      rank: undefined,
-      translation_lang: null,
-      original_work_id: id,
-    };
+  // newDLSiteDynamicExtended 无数据时返回 {}（不会是 falsy），所以这里不需要默认分支
+  const dynamicMeta: DLSiteDynamicWorkMetadata = {
+    dl_count: rawDynamic.dl_count ? String(rawDynamic.dl_count) : '0',
+    rate_average_2dp: rawDynamic.rate_average_2dp ?? 0.0,
+    rate_count: rawDynamic.rate_count ?? 0,
+    rate_count_detail: rawDynamic.rate_count_detail ?? [],
+    review_count: rawDynamic.review_count ?? 0,
+    price: rawDynamic.price ?? 0,
+    rank: rawDynamic.rank?.length ? rawDynamic.rank : undefined,
+    translation_lang: translationInfo.translation_lang,
+    original_work_id: translationInfo.original_work_id,
+  };
 
   // 2. 获取 static 元数据
   const staticData = await newDLSiteStaticExtended(id);

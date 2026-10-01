@@ -61,7 +61,7 @@
     "lint:fix": "eslint src test --ext .js,.ts --fix",
     "type-check": "tsc --noEmit",
     "type-check:watch": "tsc --noEmit --watch --preserveWatchOutput",
-    "build:test": "tsc -p tsconfig.test.json",
+    "build:test": "shx rm -rf dist-test && tsc -p tsconfig.test.json",
     "test:coverage": "npm run build:test && node scripts/test.js --coverage",
     "test:shard": "node scripts/test.js --shard",
     "test": "npm run lint && npm run type-check && npm run build:test && node scripts/test.js",
