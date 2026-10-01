@@ -139,6 +139,15 @@ describe('scanner 真实网络抓取（DLsite）', () => {
     assert.ok(fs.readdirSync(config.coverFolderDir).some((f) => f.startsWith(PRIMARY_CODE + '_img_')), '应下载封面文件');
   });
 
+  for (const code of KNOWN_EMPTY_CODES) {
+    it('DLsite 无数据时由 ASMR ONE 兜底入库 ' + code, { timeout: 90000 }, async (t) => {
+      if (!networkOk) { t.skip('DLsite 不可达，跳过'); return; }
+      // 实测这几个番号 DLsite static 无数据，但 ASMR ONE 有 → 应兜底入库
+      const result = await processOne(code);
+      assert.equal(result, 'added', code + ' 应经 ASMR ONE 兜底入库，实际 ' + result);
+    });
+  }
+
   for (const code of PIPELINE_CODES) {
     it('完整 processFolder 全链路 ' + code, { timeout: 60000 }, async (t) => {
       if (!networkOk) { t.skip('DLsite 不可达，跳过'); return; }
