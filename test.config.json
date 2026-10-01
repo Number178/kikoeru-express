@@ -1,0 +1,20 @@
+{
+  "timeoutMs": 120000,
+  "concurrency": 1,
+  "forceExit": true,
+  "require": [
+    "./dist-test/test/setup/isolate.js"
+  ],
+  "testGlob": "dist-test/test/**/*.test.js",
+  "shards": 3,
+  "coverage": {
+    "thresholds": {
+      "lines": 50,
+      "functions": 50,
+      "branches": 50
+    },
+    "exclude": [
+      "**/httpsServer.js"
+    ]
+  }
+}

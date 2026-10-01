@@ -35,4 +35,4 @@ jobs:
       - run: npm ci
       - run: npm run build:test
       # ubuntu-latest runner 自带 ffmpeg/ffprobe
-      - run: npm run test:shard -- ${{ matrix.shard }} 3
+      - run: npm run test:shard -- --shard=${{ matrix.shard }}/3
