@@ -1,0 +1,102 @@
+/** media-process 的失败/边界分支：缺失 track、readOnly、不支持类型、SSE idle、ready 等。 */
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import { startTestApp } from '../helpers/app';
+import type { TestApp } from '../helpers/app';
+import { getJson, postJson } from '../helpers/http';
+import { collectSse, eventStates } from '../helpers/sse';
+import { createSineWav, hasFfmpeg } from '../helpers/media';
+import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
+import { knex } from '../../src/database/db';
+import { config } from '../../src/config';
+import { genTranscodeOutputPath } from '../../src/filesystem/audioCache';
+import { genTranscodeTaskIdentifier } from '../../src/filesystem/audioProcessor';
+import { doTranscodeOrReadFromCache, getRecentTranscodeFailure } from '../../src/routes/media-process';
+
+const ffmpegAvailable = hasFfmpeg();
+
+describe('media-process 分支', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }, () => {
+  let app: TestApp;
+  before(async () => { app = await startTestApp(); });
+  after(async () => { await app.close(); });
+  const media = () => app.baseUrl + '/api/media';
+
+  it('doTranscodeOrReadFromCache：缺 track / readOnly / 不支持类型', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'DTC', duration: 2 });
+
+    await assert.rejects(() => doTranscodeOrReadFromCache(seeded.workId, 99, 128), /找不到 track/);
+    assert.equal(await doTranscodeOrReadFromCache(seeded.workId, 0, 999, true), null);
+
+    fs.writeFileSync(path.join(path.dirname(fx.absPath), 'note.txt'), 'x');
+    await seedTrackRow({ workId: seeded.workId, seq: 1, relPath: 'note.txt', ext: '.txt', fileType: 'text', duration: null });
+    await assert.rejects(() => doTranscodeOrReadFromCache(seeded.workId, 1, 128), /Unsupported media type/);
+  });
+
+  it('老接口转码失败会记录原因，重复请求 502', async () => {
+    const ghost = await seedWorkWithTrack({
+      workDir: 'ghost-tc-' + Date.now().toString(36),
+      relPath: 'a.mp3',
+      ext: '.mp3',
+      duration: 1,
+      title: 'GhostTranscode',
+    });
+    const first = await getJson(media() + '/transcode/' + ghost.workId + '/0');
+    assert.equal(first.status, 500);
+    assert.ok(getRecentTranscodeFailure(genTranscodeTaskIdentifier(ghost.workId, 0, 128)), '应记录失败原因');
+
+    const second = await getJson(media() + '/transcode/' + ghost.workId + '/0');
+    assert.equal(second.status, 502);
+    assert.match((second.body as { error?: string }).error ?? '', /转码失败/);
+  });
+
+  it('transcode start：未知 track 404；已有产物 ready', async () => {
+    assert.equal((await postJson(media() + '/transcode/start/999999/0')).status, 404);
+
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'TcReady', duration: 2 });
+    const out = genTranscodeOutputPath(config.audioCacheFolderDir, seeded.workId, 0, 128);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, 'x');
+    const res = await postJson(media() + '/transcode/start/' + seeded.workId + '/0?bitRate=128');
+    assert.equal((res.body as { status?: string }).status, 'ready');
+  });
+
+  it('stream_notify 未知 track 404', async () => {
+    assert.equal((await getJson(media() + '/transcode/stream_notify/999999/0')).status, 404);
+    assert.equal((await getJson(media() + '/calculate/loudnorm/stream_notify/999999/0')).status, 404);
+  });
+
+  it('transcode / loudnorm stream_notify 无任务时回 idle', async () => {
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'IdleSse', duration: 2 });
+
+    const tc = await collectSse(media() + '/transcode/stream_notify/' + seeded.workId + '/0', {
+      timeoutMs: 10000,
+      until: (evs) => eventStates(evs).length > 0,
+    });
+    assert.ok(eventStates(tc).includes('idle'), '无产物无任务应为 idle');
+
+    const ln = await collectSse(media() + '/calculate/loudnorm/stream_notify/' + seeded.workId + '/0', {
+      timeoutMs: 10000,
+      until: (evs) => eventStates(evs).length > 0,
+    });
+    assert.ok(eventStates(ln).includes('idle'), '无 lufs 无任务应为 idle');
+  });
+
+  it('loudnorm status/start：404 与 ready 分支', async () => {
+    assert.equal((await getJson(media() + '/calculate/loudnorm/status/999999/0')).status, 404);
+
+    const fx = createSineWav(2);
+    const seeded = await seedWorkWithTrack({ ...fx, title: 'LnBranches', duration: 2 });
+    assert.equal((await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/99')).status, 404);
+
+    await knex('t_track').where({ work_id: seeded.workId, seq: 0 }).update({ lufs: -18.5 });
+    const res = await postJson(media() + '/calculate/loudnorm/start/' + seeded.workId + '/0');
+    assert.equal((res.body as { status?: string }).status, 'ready');
+
+    assert.equal((await postJson(media() + '/calculate/loudnorm/start/999999/0')).status, 500);
+  });
+});

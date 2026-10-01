@@ -30,6 +30,12 @@ describe('数据库故障时的错误分支', () => {
     });
     assert.equal(login.status, 500);
 
+    // media-process：新转码/响度接口的 next(err)
+    assert.equal((await getJson(app.baseUrl + '/api/media/transcode/status/1/0')).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/media/transcode/start/1/0')).status, 500);
+    assert.equal((await getJson(app.baseUrl + '/api/media/calculate/loudnorm/status/1/0')).status, 500);
+    assert.equal((await postJson(app.baseUrl + '/api/media/calculate/loudnorm/start/1/0')).status, 500);
+
     // metadata：作品相关路由的 catch
     assert.equal((await getJson(app.baseUrl + '/api/work/1/fileinfo')).status, 500);
     assert.equal((await getJson(app.baseUrl + '/api/work/1/trackinfo')).status, 500);
