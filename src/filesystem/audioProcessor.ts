@@ -7,7 +7,7 @@ import { noop } from 'lodash';
  * 网盘直链（如百度网盘）会校验 User-Agent，UA 不对时 ffmpeg/ffprobe 直接 403。
  * 返回需要附加到**输入**上的参数；本地路径或无需鉴权的地址返回空数组。
  */
-function sourceInputOptions(source: string): string[] {
+export function sourceInputOptions(source: string): string[] {
   const options: string[] = [];
 
   // http(s) 直链：网盘/CDN 冷缓存或并发时偶发连不上（实测约 12% 的请求直接 ETIMEDOUT，
@@ -44,7 +44,7 @@ export function genTranscodeTaskIdentifier(workId: number, hashIndex: number, ta
 type ProgressCallbackParam = {"frames": number; "currentFps": number; "currentKbps": number; "targetSize": number; "timemark": string; "percent"?: number; };
 
 /** 把 ffmpeg 的 timemark（形如 "00:12:34.56"）解析为秒 */
-function timemarkToSeconds(timemark: string): number {
+export function timemarkToSeconds(timemark: string): number {
   const parts = String(timemark).split(':');
   if (parts.length !== 3) return NaN;
   const [h, m, s] = parts.map(Number);
@@ -182,7 +182,7 @@ interface LoudnormLikeResult {
 }
 
 // 从 ebur128 filter 结束时的 stderr 汇总里解析 I / Threshold / LRA / True peak
-function parseEbur128Summary(stderr: string): LoudnormLikeResult {
+export function parseEbur128Summary(stderr: string): LoudnormLikeResult {
   const numFmt = (raw: string | undefined): string => {
     if (raw === undefined) return '';
     const v = parseFloat(raw);
@@ -280,7 +280,7 @@ export async function calculateLUFSReadOnly(
 }
 
 // 从数组中均匀采样m个元素
-function uniformSample<T>(arr: Array<T>, m: number): Array<T> {
+export function uniformSample<T>(arr: Array<T>, m: number): Array<T> {
   if (m >= arr.length) return [...arr]; // 如果m≥n直接返回副本
   const step = (arr.length - 1) / (m - 1); // 计算理论间隔
   return Array.from({ length: m }, (_, i) => {
