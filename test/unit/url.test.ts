@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'path';
 import { joinFragments, sanitizeFileNameForWindows } from '../../src/routes/utils/url';
 
 describe('joinFragments', () => {
@@ -32,5 +33,17 @@ describe('sanitizeFileNameForWindows', () => {
   it('非 Windows 平台原样返回', () => {
     if (process.platform === 'win32') return;
     assert.equal(sanitizeFileNameForWindows('/a/b?c.mp3'), '/a/b?c.mp3');
+  });
+
+  it('Windows 平台替换非法字符', () => {
+    const original = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      const result = sanitizeFileNameForWindows(path.join('dir', 'a?b"c<d>e|f#x.mp3'));
+      assert.equal(path.basename(result), 'a？b“c＜d＞e｜fx.mp3');
+      assert.equal(path.dirname(result), 'dir');
+    } finally {
+      Object.defineProperty(process, 'platform', { value: original, configurable: true });
+    }
   });
 });
