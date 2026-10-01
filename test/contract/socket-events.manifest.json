@@ -1,0 +1,18 @@
+{
+  "clientToServer": [
+    "KILL_SCAN_PROCESS",
+    "ON_SCANNER_PAGE",
+    "PERFORM_CLEANUP",
+    "PERFORM_COVER_SCAN",
+    "PERFORM_LYRIC_SCAN",
+    "PERFORM_SCAN",
+    "PERFORM_UPDATE"
+  ],
+  "serverToClient": [
+    "SCAN_ERROR",
+    "SCAN_FINISHED",
+    "SCAN_INIT_STATE",
+    "SCAN_MAIN_LOGS",
+    "success"
+  ]
+}
