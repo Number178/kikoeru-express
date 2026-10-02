@@ -240,7 +240,10 @@ function runEbur128(
 ): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     const command = ffmpegRead(inputPath)
-      .audioFilters('ebur128=framelog=quiet:peak=' + peakMode)
+      // 不能用 framelog=quiet：ffmpeg 4.4（Ubuntu 22.04）会因此触发 ebur128 输出 pad
+      // 重配失败（Error reinitializing filters! Failed to inject frame...），去掉后
+      // 4.4 与 8.x 都正常。代价是每 ~100ms 多一行进度日志，下面的 stderr 只留尾部即可。
+      .audioFilters('ebur128=peak=' + peakMode)
       .format("null")
       .output('-');
 
@@ -258,10 +261,13 @@ function runEbur128(
       });
     }
 
-    // 捕获FFmpeg输出(quiet 模式没有逐帧日志, 只有结束时的汇总, 无需 console.log 转发)
+    // 捕获 FFmpeg 输出（不转发到 console）。去掉 framelog=quiet 后 ebur128 会周期性
+    // 输出进度行；只保留尾部，够 parseEbur128Summary 读结尾的汇总即可，避免长音频占内存。
+    const STDERR_KEEP_BYTES = 512 * 1024;
     let stderr = '';
     command.on('stderr', (line: string) => {
       stderr += line + '\n';
+      if (stderr.length > STDERR_KEEP_BYTES * 2) stderr = stderr.slice(-STDERR_KEEP_BYTES);
     });
 
     command.on('end', () => {
