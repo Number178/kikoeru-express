@@ -27,6 +27,23 @@ export function hasFfmpeg(): boolean {
   }
 }
 
+/**
+ * 执行 ffmpeg 生成 fixture。
+ * 失败时把 ffmpeg 的 stderr 一并带进异常：execFileSync 默认只抛 "Command failed"，
+ * 不带上 stderr 的话 filter/编码问题（如旧版 ffmpeg 的 amerge 布局问题）完全没法排查。
+ */
+function runFfmpeg(args: string[]): void {
+  try {
+    execFileSync('ffmpeg', args);
+  } catch (err) {
+    // 保留原始异常对象（栈/属性），只把 stderr 拼进 message 后原样抛出。
+    const e = err as Error & { stderr?: Buffer };
+    const detail = e.stderr && e.stderr.length ? e.stderr.toString().trim() : e.message;
+    e.message = 'ffmpeg fixture 生成失败: ' + detail;
+    throw e;
+  }
+}
+
 /** 生成单声道正弦波 wav */
 export function createSineWav(durationSec = 2, freq = 440): MediaFixture {
   const workDir = newWorkDir();
@@ -34,14 +51,14 @@ export function createSineWav(durationSec = 2, freq = 440): MediaFixture {
   const absDir = path.join(TEST_MEDIA_ROOT, workDir);
   fs.mkdirSync(absDir, { recursive: true });
   const absPath = path.join(absDir, relPath);
-  execFileSync('ffmpeg', [
+  runFfmpeg([
     '-y',
     '-f', 'lavfi',
     '-i', 'sine=frequency=' + freq + ':duration=' + durationSec,
     '-ac', '1',
     '-ar', '44100',
     absPath,
-  ], { stdio: 'ignore' });
+  ]);
   return { workDir, relPath, absPath, ext: '.wav' };
 }
 
@@ -52,7 +69,7 @@ export function createFlac(durationSec = 2, freq = 440): MediaFixture {
   const absDir = path.join(TEST_MEDIA_ROOT, workDir);
   fs.mkdirSync(absDir, { recursive: true });
   const absPath = path.join(absDir, relPath);
-  execFileSync('ffmpeg', [
+  runFfmpeg([
     '-y',
     '-f', 'lavfi',
     '-i', 'sine=frequency=' + freq + ':duration=' + durationSec,
@@ -60,7 +77,7 @@ export function createFlac(durationSec = 2, freq = 440): MediaFixture {
     '-ar', '44100',
     '-f', 'flac',
     absPath,
-  ], { stdio: 'ignore' });
+  ]);
   return { workDir, relPath, absPath, ext: '.flac' };
 }
 
@@ -71,15 +88,17 @@ export function createStereoWav(durationSec = 2, leftFreq = 440, rightFreq = 880
   const absDir = path.join(TEST_MEDIA_ROOT, workDir);
   fs.mkdirSync(absDir, { recursive: true });
   const absPath = path.join(absDir, relPath);
-  execFileSync('ffmpeg', [
+  // 每个 amerge 输入显式声明 mono 布局：ffmpeg 4.4（Ubuntu 22.04）下 volume 的输出
+  // channel layout 可能为空，amerge 会因拿不到布局直接失败。
+  runFfmpeg([
     '-y',
     '-f', 'lavfi', '-i', 'sine=frequency=' + leftFreq + ':duration=' + durationSec,
     '-f', 'lavfi', '-i', 'sine=frequency=' + rightFreq + ':duration=' + durationSec,
-    '-filter_complex', '[0:a]volume=1.0[l];[1:a]volume=0.25[r];[l][r]amerge=inputs=2[a]',
+    '-filter_complex', '[0:a]volume=1.0,aformat=channel_layouts=mono[l];[1:a]volume=0.25,aformat=channel_layouts=mono[r];[l][r]amerge=inputs=2[a]',
     '-map', '[a]',
     '-ac', '2',
     '-ar', '44100',
     absPath,
-  ], { stdio: 'ignore' });
+  ]);
   return { workDir, relPath, absPath, ext: '.wav' };
 }

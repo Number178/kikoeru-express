@@ -226,22 +226,21 @@ export function parseEbur128Summary(stderr: string): LoudnormLikeResult {
   };
 }
 
-// 只读版整段测量: ebur128 filter, 不输出归一化音频
-// options.onProgress：可选进度回调（0-99）。百分比用「自己 probe 的时长 + ffmpeg timemark」算，
-// 与 convertAudioToM4a 同思路（fluent-ffmpeg 自带的 percent 依赖它内部 probe，远程直链缺 UA 会拿不到）。
-export async function calculateLUFSReadOnly(
+/**
+ * 单次 ebur128 只读测量。
+ * peakMode: 'sample+true'（同时统计 sample / true peak）或 'sample'（仅 sample peak）。
+ * onProgress 百分比用「自己 probe 的时长 + ffmpeg timemark」算，与 convertAudioToM4a 同思路
+ * （fluent-ffmpeg 自带的 percent 依赖它内部 probe，远程直链缺 UA 会拿不到）。
+ */
+function runEbur128(
   inputPath: string,
-  options: { onProgress?: (percent: number) => void; durationSec?: number } = {},
+  peakMode: string,
+  durationSec: number | undefined,
+  onProgress: ((percent: number) => void) | undefined,
 ): Promise<number> {
-  const { onProgress } = options;
-  let durationSec = options.durationSec;
-  if (onProgress && !(typeof durationSec === 'number' && durationSec > 0)) {
-    const probed = await getAudioFileDuration(inputPath);
-    durationSec = Number.isFinite(probed) && probed > 0 ? probed : undefined;
-  }
   return new Promise<number>((resolve, reject) => {
     const command = ffmpegRead(inputPath)
-      .audioFilters('ebur128=framelog=quiet:peak=sample+true')
+      .audioFilters('ebur128=framelog=quiet:peak=' + peakMode)
       .format("null")
       .output('-');
 
@@ -277,6 +276,35 @@ export async function calculateLUFSReadOnly(
     command.on('error', reject);
     command.run();
   });
+}
+
+/**
+ * ffmpeg 4.4（Ubuntu 22.04 默认）等旧版本开启 true peak 后，ebur128 输出 pad 的
+ * channel layout 无法配置，报 "Error reinitializing filters! Failed to inject frame..."，
+ * 即 ffmpeg ticket #9723。命中该特征时回退到只统计 sample peak。
+ */
+const EBUR128_TRUE_PEAK_UNSUPPORTED = /reinitializing filters|inject frame into filter network|Failed to configure output pad/i;
+
+// 只读版整段测量: ebur128 filter, 不输出归一化音频。
+// 默认同时统计 sample + true peak（input_tp 取 true peak）；旧版 ffmpeg 不可用时自动回退 peak=sample。
+export async function calculateLUFSReadOnly(
+  inputPath: string,
+  options: { onProgress?: (percent: number) => void; durationSec?: number } = {},
+): Promise<number> {
+  const { onProgress } = options;
+  let durationSec = options.durationSec;
+  if (onProgress && !(typeof durationSec === 'number' && durationSec > 0)) {
+    const probed = await getAudioFileDuration(inputPath);
+    durationSec = Number.isFinite(probed) && probed > 0 ? probed : undefined;
+  }
+  try {
+    return await runEbur128(inputPath, 'sample+true', durationSec, onProgress);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!EBUR128_TRUE_PEAK_UNSUPPORTED.test(msg)) throw e;
+    console.warn('ebur128 true peak 不可用，回退 peak=sample：' + msg.split('\n')[0]);
+    return await runEbur128(inputPath, 'sample', durationSec, onProgress);
+  }
 }
 
 // 从数组中均匀采样m个元素

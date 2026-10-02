@@ -216,6 +216,29 @@ describe('audioProcessor ffmpeg 分支', () => {
     await assert.rejects(p4, /ebur128 boom/);
   });
 
+  it('calculateLUFSReadOnly：true peak 失败时回退 peak=sample', async () => {
+    const p = ap.calculateLUFSReadOnly('/tmp/a.mp3', { durationSec: 4 });
+    await tick();
+    assert.equal(commands.length, 1);
+    assert.match(commands[0].audioFiltersValue ?? '', /peak=sample\+true/);
+
+    commands[0].emit('error', new Error(
+      'ffmpeg exited with code 1: Error reinitializing filters!\n' +
+      'Failed to inject frame into filter network: Invalid argument\n' +
+      'Conversion failed!',
+    ));
+    await tick();
+
+    // 自动回退到 peak=sample 再跑一次
+    assert.equal(commands.length, 2);
+    assert.match(commands[1].audioFiltersValue ?? '', /peak=sample$/);
+    commands[1].emit('stderr', 'Sample peak:\nPeak: -20.50 dBFS\nI: -9.90 LUFS');
+    commands[1].emit('end');
+    const r = (await p) as unknown as { input_i: string; input_tp: string };
+    assert.equal(r.input_i, '-9.90');
+    assert.equal(r.input_tp, '-20.50');
+  });
+
   it('getAudioPeaks：解析点、忽略非 Parsed 行、inf 丢弃、>200 采样、error', async () => {
     const p = ap.getAudioPeaks('/tmp/a.mp3', 20);
     const cmd = commands[0];
