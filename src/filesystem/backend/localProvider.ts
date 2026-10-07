@@ -6,6 +6,7 @@ import minimatch from 'minimatch';
 import { config } from '../../config';
 import { FileSystemProvider, FsEntry, FsStat, MediaTarget } from './types';
 import { RootFolderNotFoundError } from './errors';
+import { createFsError, normalizePathErrorCode } from './fsPathErrors';
 
 /** 平台路径 → POSIX 相对路径 */
 export function toPosixPath(p: string): string {
@@ -61,11 +62,15 @@ export class LocalProvider implements FileSystemProvider {
   }
 
   async stat(relPath: string): Promise<FsStat | null> {
+    const absPath = this.abs(relPath);
     try {
-      const st = await fsPromises.stat(this.abs(relPath));
+      const st = await fsPromises.stat(absPath);
       return { isDir: st.isDirectory(), size: st.size, mtimeMs: st.mtimeMs };
     } catch (err) {
-      if (err.code === 'ENOENT') return null;
+      // Windows 上「路径里有一段是文件」报 ENOENT，归一成 POSIX 的 ENOTDIR 保持跨平台语义一致
+      const code = await normalizePathErrorCode((err as { code?: string }).code, absPath);
+      if (code === 'ENOENT') return null;
+      if (code === 'ENOTDIR') throw createFsError('ENOTDIR', absPath);
       throw err;
     }
   }

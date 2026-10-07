@@ -4,6 +4,7 @@ import path from 'path';
 import os from 'os';
 import { config, CREDENTIAL_PLACEHOLDER } from '../config';
 import { OpenListProvider } from '../filesystem/backend/openlistProvider';
+import { normalizePathErrorCode } from '../filesystem/backend/fsPathErrors';
 
 const router = express.Router();
 
@@ -67,6 +68,14 @@ function localParent(dirPath: string): string | null {
   return parent === dirPath ? null : parent;
 }
 
+/** 本地路径不可用的 errno → 给用户看的文案 */
+function localErrorReason(code: string | undefined, err: unknown): string {
+  if (code === 'ENOENT') return '路径不存在';
+  if (code === 'ENOTDIR') return '不是文件夹';
+  if (code === 'EACCES' || code === 'EPERM') return '没有访问权限';
+  return (err as Error).message;
+}
+
 // POST /api/browse/local  body: { path }
 router.post('/local', async (req: express.Request & { user?: { name: string, group: string } }, res) => {
   if (denyNonAdmin(req, res)) return;
@@ -88,14 +97,13 @@ router.post('/local', async (req: express.Request & { user?: { name: string, gro
     });
     return;
   } catch (err) {
-    const code = (err as { code?: string }).code;
+    // Windows 上「路径中间某一段是文件」报 ENOENT，先归一成 ENOTDIR，提示才不会退化成「路径不存在」
+    const code = await normalizePathErrorCode((err as { code?: string }).code, target);
+    const reason = localErrorReason(code, err);
 
     // 用户填的路径不存在/没权限时不要只报错：回退到主目录，让选择器依然可用
     const fallback = os.homedir();
     if (target !== fallback && (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM')) {
-      const reason = code === 'ENOENT' ? '路径不存在'
-        : code === 'ENOTDIR' ? '不是文件夹'
-        : '没有访问权限';
       try {
         const entries = await listLocalDirs(fallback);
         res.send({
@@ -111,10 +119,6 @@ router.post('/local', async (req: express.Request & { user?: { name: string, gro
       }
     }
 
-    const reason = code === 'ENOENT' ? '路径不存在'
-      : code === 'ENOTDIR' ? '不是文件夹'
-      : code === 'EACCES' || code === 'EPERM' ? '没有访问权限'
-      : err.message;
     res.status(400).send({ error: `无法读取文件夹 ${target}：${reason}` });
   }
 });
@@ -183,12 +187,9 @@ router.post('/check', async (req: express.Request & { user?: { name: string, gro
       }
       res.send({ ok: true, path: target });
     } catch (err) {
-      const code = (err as { code?: string }).code;
-      const reason = code === 'ENOENT' ? '路径不存在'
-        : code === 'EACCES' || code === 'EPERM' ? '没有访问权限'
-        : code === 'ENOTDIR' ? '不是文件夹'
-        : err.message;
-      res.send({ ok: false, path: target, error: `文件夹不可用：${target}（${reason}）` });
+      // 同上：`file/child` 在 Windows 上是 ENOENT，归一后仍提示「不是文件夹」
+      const code = await normalizePathErrorCode((err as { code?: string }).code, target);
+      res.send({ ok: false, path: target, error: `文件夹不可用：${target}（${localErrorReason(code, err)}）` });
     }
     return;
   }

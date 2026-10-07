@@ -110,7 +110,9 @@ export function runServer(app: express.Express) {
   const listenWithRetry = (retries = 3) => {
     const doListen = () => {
       if (localOnly) {
-        server.listen(listenPort, 'localhost');
+        // 只监听回环地址。这里必须写明确的地址而不是 'localhost'：Windows 上 localhost
+        // 优先解析到 ::1，只绑 'localhost' 会让 127.0.0.1 的客户端（含 IPv4-only 环境）连不上。
+        server.listen(listenPort, config.enableIPV6 ? '::1' : '127.0.0.1');
       } else {
         server.listen(listenPort, config.enableIPV6 ? "::" : "0.0.0.0");
       }

@@ -6,11 +6,13 @@ import path from 'path';
 import { TEST_MEDIA_ROOT } from '../setup/isolate';
 import { LocalProvider, toPosixPath, normalizeName } from '../../src/filesystem/backend/localProvider';
 import { RootFolderNotFoundError } from '../../src/filesystem/backend/errors';
+import { trySymlink } from '../helpers/symlink';
 import { config } from '../../src/config';
 
 describe('LocalProvider', () => {
   let root: string;
   let provider: LocalProvider;
+  let brokenLinkCreated = false;
   const originalGlobs = config.excludeFolderGlobs;
 
   before(() => {
@@ -19,7 +21,8 @@ describe('LocalProvider', () => {
     fs.writeFileSync(path.join(root, 'a.txt'), 'hello');
     fs.writeFileSync(path.join(root, 'sub', 'b.txt'), 'world');
     fs.writeFileSync(path.join(root, 'sub', 'skip.tmp'), 'x');
-    fs.symlinkSync(path.join(root, 'missing'), path.join(root, 'broken'));
+    // 断链符号链接在无权限的 Windows 上创建不了（EPERM），此时跳过相关断言
+    brokenLinkCreated = trySymlink(path.join(root, 'missing'), path.join(root, 'broken'));
     provider = new LocalProvider('test', root);
   });
   after(() => {
@@ -62,11 +65,12 @@ describe('LocalProvider', () => {
     const top = await provider.list('');
     const names = top.map((e) => e.name).sort();
     assert.deepEqual(names, ['a.txt', 'sub']);
+    if (brokenLinkCreated) assert.ok(!names.includes('broken'), '断链符号链接应跳过');
     const sub = top.find((e) => e.name === 'sub')!;
     assert.equal(sub.isDir, true);
     assert.equal(sub.relPath, 'sub');
     assert.equal((await provider.list('sub')).map((e) => e.relPath).sort().join(','), 'sub/b.txt,sub/skip.tmp');
-    fs.unlinkSync(path.join(root, 'broken'));
+    if (brokenLinkCreated) fs.unlinkSync(path.join(root, 'broken'));
   });
 
   it('listRecursive：按相对路径排除，回收文件条目', async () => {

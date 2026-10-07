@@ -12,6 +12,7 @@ import { config, CREDENTIAL_PLACEHOLDER } from '../../src/config';
 import { startMockServer } from '../helpers/mockServer';
 import type { MockServer } from '../helpers/mockServer';
 import { openlistMock } from '../helpers/openlistMock';
+import { trySymlink } from '../helpers/symlink';
 
 describe('browse 覆盖补充', () => {
   let app: TestApp;
@@ -35,19 +36,16 @@ describe('browse 覆盖补充', () => {
     const base = path.join(TEST_MEDIA_ROOT, 'browse-links');
     fs.rmSync(base, { recursive: true, force: true });
     fs.mkdirSync(path.join(base, 'real-dir'), { recursive: true });
-    let linkCreated = false;
-    try {
-      fs.symlinkSync(path.join(base, 'real-dir'), path.join(base, 'link-dir'));
-      linkCreated = true;
-    } catch { /* 平台不支持符号链接则仅验证断链 */ }
-    fs.symlinkSync(path.join(base, 'missing'), path.join(base, 'broken-link'));
+    // Windows 无权限时创建不了符号链接：目录链接退化成 junction，断链链接只能跳过断言
+    const linkCreated = trySymlink(path.join(base, 'real-dir'), path.join(base, 'link-dir'), 'junction');
+    const brokenLinkCreated = trySymlink(path.join(base, 'missing'), path.join(base, 'broken-link'));
 
     const res = await jsonRequest(app.baseUrl + '/api/browse/local', 'POST', { path: base });
     assert.equal(res.status, 200);
     const names = (res.body as { entries: Array<{ name: string }> }).entries.map((e) => e.name).sort();
     assert.ok(names.includes('real-dir'));
     if (linkCreated) assert.ok(names.includes('link-dir'), '指向目录的符号链接应跟随');
-    assert.ok(!names.includes('broken-link'), '断链符号链接应跳过');
+    if (brokenLinkCreated) assert.ok(!names.includes('broken-link'), '断链符号链接应跳过');
 
     fs.rmSync(base, { recursive: true, force: true });
   });

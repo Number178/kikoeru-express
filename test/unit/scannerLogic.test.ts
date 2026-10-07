@@ -177,7 +177,8 @@ describe('scannerLogic buildCleanupQuery', () => {
 
 describe('scannerLogic getLostCoverTypes', () => {
   it('注入 exists 判定缺失类型（保持 main/sam/240x240 顺序）', () => {
-    const present = new Set(['/covers/RJ000001_img_main.jpg']);
+    // 实现用 path.join 拼路径，期望值同样用 path.join 拼，避免 Windows 上的分隔符差异
+    const present = new Set([path.join('/covers', 'RJ000001_img_main.jpg')]);
     const lost = getLostCoverTypes('RJ000001', '/covers', (p) => present.has(p));
     assert.deepEqual(lost, ['sam', '240x240']);
   });
