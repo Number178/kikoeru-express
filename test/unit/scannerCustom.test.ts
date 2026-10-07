@@ -22,18 +22,19 @@ describe('scanner 自定义作品入库', () => {
 
   it('CC 文件夹被改名入库并带字幕状态；再次扫描走 skipped', async () => {
     const code = 'CC12345678';
-    const dir = path.join(TEST_MEDIA_ROOT, code);
+    // 目录名故意与分配到的番号不同，才会真的走「改名为番号」这条路
+    const dir = path.join(TEST_MEDIA_ROOT, 'CC000000');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'audio.mp3'), 'x');
     fs.writeFileSync(path.join(dir, 'sub.lrc'), '[00:00.00]a');
 
     const provider = getProvider('test');
-    const folder: ScanFolder = { provider, rootFolderName: 'test', relativePath: code, code };
+    const folder: ScanFolder = { provider, rootFolderName: 'test', relativePath: 'CC000000', code };
     assert.equal(await processFolder(folder), 'added');
 
     const row = await knex('t_work').where('root_folder', '=', 'test').first();
     assert.ok(row, '应写入 t_work');
-    assert.match(String(row.dir), /^CC\d+$/, '文件夹应被改名为自定义番号');
+    assert.equal(row.dir, code, '文件夹应被改名为自定义番号');
     assert.equal(row.lyric_status, 'local');
     assert.equal(fs.existsSync(path.join(TEST_MEDIA_ROOT, String(row.dir))), true, '改名后的文件夹应存在');
 
@@ -47,7 +48,9 @@ describe('scanner 自定义作品入库', () => {
 
   it('改名失败时放弃入库返回 failed', async () => {
     const code = 'CC87654321';
-    const dir = path.join(TEST_MEDIA_ROOT, code);
+    // 同样要求目录名与番号不同：同名时不会调用 rename，也就不会失败
+    const relativePath = 'CC000001';
+    const dir = path.join(TEST_MEDIA_ROOT, relativePath);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'audio.mp3'), 'x');
 
@@ -55,7 +58,7 @@ describe('scanner 自定义作品入库', () => {
     const failing = Object.create(base) as ScanFolder['provider'];
     (failing as unknown as { rename: () => Promise<void> }).rename = async () => { throw new Error('rename boom'); };
 
-    const folder: ScanFolder = { provider: failing, rootFolderName: 'test', relativePath: code, code };
+    const folder: ScanFolder = { provider: failing, rootFolderName: 'test', relativePath, code };
     assert.equal(await processFolder(folder), 'failed');
   });
 });

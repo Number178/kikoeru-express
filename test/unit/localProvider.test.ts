@@ -113,6 +113,42 @@ describe('LocalProvider', () => {
     assert.equal(fs.readFileSync(path.join(root, 'r2.txt'), 'utf8'), 'r');
   });
 
+  it('rename：源与目标相同是空操作（Windows 上 rename(a,a) 会因占用报 EPERM）', async () => {
+    fs.writeFileSync(path.join(root, 'same.txt'), 's');
+    let called = false;
+    const originalRename = fs.promises.rename;
+    (fs.promises as unknown as { rename: unknown }).rename = async () => { called = true; };
+    try {
+      await provider.rename('same.txt', 'same.txt');
+    } finally {
+      (fs.promises as unknown as { rename: unknown }).rename = originalRename;
+    }
+    assert.equal(called, false, '同路径不应调用底层 rename');
+    assert.equal(fs.readFileSync(path.join(root, 'same.txt'), 'utf8'), 's');
+  });
+
+  it('rename：被占用（EPERM）时重试，恢复后成功', async () => {
+    fs.writeFileSync(path.join(root, 'busy.txt'), 'b');
+    const originalRename = fs.promises.rename;
+    let attempts = 0;
+    (fs.promises as unknown as { rename: unknown }).rename = async (from: unknown, to: unknown) => {
+      attempts += 1;
+      if (attempts < 3) {
+        const err = new Error('busy') as Error & { code?: string };
+        err.code = 'EPERM';
+        throw err;
+      }
+      return originalRename.call(fs.promises, from, to);
+    };
+    try {
+      await provider.rename('busy.txt', 'busy2.txt');
+    } finally {
+      (fs.promises as unknown as { rename: unknown }).rename = originalRename;
+    }
+    assert.equal(attempts, 3);
+    assert.equal(fs.readFileSync(path.join(root, 'busy2.txt'), 'utf8'), 'b');
+  });
+
   it('list：EPERM 项跳过（System Volume Information 不告警），其他错误抛出', async () => {
     const dir = path.join(root, 'eperm');
     fs.mkdirSync(dir, { recursive: true });

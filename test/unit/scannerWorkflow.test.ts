@@ -678,6 +678,24 @@ describe('scannerWorkflow insertCustomMetadataCore', () => {
     assert.ok(calls.taskInfo.some(([, m]) => m.includes('修改原文件夹名称')));
   });
 
+  it('文件夹名已是分配到的番号：跳过改名直接入库', async () => {
+    const { hooks, calls } = recordingHooks();
+    let renameCalled = false;
+    const inserted: Record<string, unknown>[] = [];
+    // 目录名与 code 一致（用户直接按番号建目录），此时没有可改的东西
+    const result = await insertCustomMetadataCore('CC12345678', customLocation('CC12345678', async () => { renameCalled = true; }), false, {
+      fillNewCustomMetaInfo: async () => {},
+      insertWorkMetadata: async (m) => { inserted.push(m); },
+      defaultVA: {},
+      hooks,
+    });
+    assert.ok(result);
+    assert.equal(result?.dir, 'CC12345678');
+    assert.equal(renameCalled, false, '同名时不应调用 rename（Windows 上 rename(a,a) 会因占用报 EPERM）');
+    assert.equal(inserted.length, 1);
+    assert.ok(calls.taskInfo.some(([, m]) => m.includes('无需修改')));
+  });
+
   it('改名失败放弃入库返回 null，不写 t_work', async () => {
     const { hooks, calls } = recordingHooks();
     let inserted = false;

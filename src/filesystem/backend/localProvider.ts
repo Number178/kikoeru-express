@@ -18,6 +18,31 @@ export function normalizeName(name: string): string {
   return name.normalize('NFC');
 }
 
+/** Windows 上 rename 失败后的重试次数与间隔（杀软/索引器占用通常几十毫秒内就放开了） */
+const RENAME_RETRY_TIMES = 3;
+const RENAME_RETRY_DELAY_MS = 100;
+
+/**
+ * 改名/移动，遇到「被占用」类错误时短暂重试。
+ *
+ * Windows 上只要目录里有文件被杀软实时扫描、资源管理器预览、播放器或我们自己的
+ * ffmpeg/ffprobe 打开（句柄没给 FILE_SHARE_DELETE），rename 就会报 EPERM/EACCES/EBUSY。
+ * 这类占用基本是瞬时的，直接重试几次比让整个作品入库失败更划算。
+ */
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await fsPromises.rename(from, to);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      if (!transient || attempt >= RENAME_RETRY_TIMES) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_DELAY_MS));
+    }
+  }
+}
+
 /**
  * 本地文件夹媒体库。可读可写，行为与改造前的直接 fs 调用保持一致。
  */
@@ -168,7 +193,12 @@ export class LocalProvider implements FileSystemProvider {
   }
 
   async rename(oldRel: string, newRel: string): Promise<void> {
-    await fsPromises.rename(this.abs(oldRel), this.abs(newRel));
+    const from = this.abs(oldRel);
+    const to = this.abs(newRel);
+    // 源和目标相同时什么都不做：POSIX 的 rename(a, a) 本就成功且无副作用，
+    // 但 Windows 上只要目录（或目录里的文件）被占用就会报 EPERM。
+    if (from === to) return;
+    await renameWithRetry(from, to);
   }
 
   getLocalPath(relPath: string): string {

@@ -79,11 +79,24 @@ describe('filesystem/utils 分支补充', () => {
     fs.writeFileSync(path.join(dir, '\u4e2d.txt'), 'x');
     fs.writeFileSync(path.join(dir, 'sub', 'b.txt'), 'x');
 
-    await fixGBKShiftJISEncodingBug(dir);
+    // 名字没变的项不应触发 rename：Windows 上 rename(a, a) 在文件被占用时会报 EPERM
+    const originalRename = fs.promises.rename;
+    const renamed: string[] = [];
+    (fs.promises as unknown as { rename: unknown }).rename = async (from: unknown, to: unknown) => {
+      renamed.push(String(from));
+      return originalRename.call(fs.promises, from, to);
+    };
+    try {
+      await fixGBKShiftJISEncodingBug(dir);
+    } finally {
+      (fs.promises as unknown as { rename: unknown }).rename = originalRename;
+    }
 
     assert.equal(fs.existsSync(path.join(dir, 'ascii.txt')), true);
     assert.equal(fs.existsSync(path.join(dir, '\u4e2d.txt')), false, '被改名');
     assert.ok(fs.readdirSync(dir).some((n) => n.endsWith('.txt')));
+    // 只有乱码名需要改：ascii.txt / sub / b.txt 名字没变，必须被跳过
+    assert.deepEqual(renamed.map((p) => path.basename(p)), ['\u4e2d.txt']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 

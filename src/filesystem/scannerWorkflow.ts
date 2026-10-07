@@ -251,15 +251,21 @@ export async function insertCustomMetadataCore(
   const { basename, newBasename, newWorkRelPath } = computeRenamedCustomPath(loc.workRelPath, rjcode);
 
   // 改名是 CC 作品的**强制前置步骤**：不改名的话所有 CC 作品都叫 CC000000 会互相冲突。
-  try {
-    await loc.provider.rename(loc.workRelPath, newWorkRelPath);
-  } catch (err) {
-    deps.hooks?.taskError?.(rjcode, `重命名作品文件夹失败，放弃该作品入库：${err.message}`);
-    return null;
+  // 但文件夹名已经等于分配到的番号时（用户直接按番号建好了目录）没有可改的东西：跳过调用，
+  // 否则 Windows 上 rename(a, a) 在目录被占用时会报 EPERM，把一个本来能入库的作品判成失败。
+  if (newWorkRelPath !== loc.workRelPath) {
+    try {
+      await loc.provider.rename(loc.workRelPath, newWorkRelPath);
+    } catch (err) {
+      deps.hooks?.taskError?.(rjcode, `重命名作品文件夹失败，放弃该作品入库：${err.message}`);
+      return null;
+    }
+    deps.hooks?.taskInfo?.(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
+  } else {
+    deps.hooks?.taskInfo?.(rjcode, `文件夹名已是 ${newBasename}，无需修改`);
   }
 
   initMeta.dir = newWorkRelPath;
-  deps.hooks?.taskInfo?.(rjcode, `修改原文件夹名称，从'${basename}'变成'${newBasename}'`);
 
   try {
     await deps.insertWorkMetadata(initMeta);

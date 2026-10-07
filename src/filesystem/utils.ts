@@ -816,6 +816,10 @@ async function fixGBKShiftJISEncodingBug(workDir: string) {
     // fix name
     const buf = iconv.encode(item, 'gbk');
     const newName = iconv.decode(buf, 'shift-jis');
+    // 名字没变就跳过：Windows 上 rename(a, a) 在被占用时会报 EPERM，白跑还可能中断整次修复
+    if (newName === item) {
+      continue;
+    }
     await fsPromises.rename(absItem, path.join(workDir, newName));
   }
 }
