@@ -256,6 +256,8 @@ describe('scannerLogic 自定义作品元数据', () => {
     assert.equal(meta.id, 12345678);
     assert.equal(meta.code, '');
     assert.equal(meta.nsfw, true);
+    // 没有原始作品时 original_work_id 指向自身，否则所有 CC 作品会落进同一关联分组
+    assert.equal(meta.original_work_id, 12345678);
   });
 
   it('buildCustomInitMeta 保留番号之外的文件名 / 无字幕', () => {

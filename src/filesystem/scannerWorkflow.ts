@@ -241,6 +241,10 @@ export async function insertCustomMetadataCore(
     defaultVA: deps.defaultVA,
   });
   await deps.fillNewCustomMetaInfo(initMeta);
+  // fillNewCustomMetaInfo 可能重新分配 id，必须在这之后把「原始作品」指向自身。
+  // 省略这一步（或沿用旧值 0）会让所有 CC 作品共享 original_work_id = 0：
+  // staticMetadata 的多语言关联会把它们互相列出，advanceSearch 也会把它们一起返回。
+  initMeta.original_work_id = initMeta.id;
   deps.hooks?.consoleLog?.(`insert custom metadata: ${JSON.stringify(initMeta)}`);
 
   const rjcode = idNumberToCode(initMeta.id as number);

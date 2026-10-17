@@ -231,7 +231,9 @@ export function buildCustomInitMeta(input: CustomInitMetaInput): Record<string, 
     "rate_count_detail": [] as unknown[],
     "review_count": 0,
     "price": 100,
-    "original_work_id": 0,
+    // 自定义作品没有「原始作品」，按 schema 约定 original_work_id 指向自身。
+    // 写 0 会让所有 CC 作品落进同一个关联分组（多语言关联 + 聚合搜索会串味）。
+    "original_work_id": id,
     "translation_lang": null,
     "rank": [] as unknown[],
     code: "",

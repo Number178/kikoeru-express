@@ -672,6 +672,10 @@ describe('scannerWorkflow insertCustomMetadataCore', () => {
     assert.ok(result);
     assert.equal(result?.code, 'CC12345678');
     assert.equal(result?.dir, 'sub/CC12345678');
+    // 自定义作品没有原始作品，original_work_id 必须指向自身，避免与所有 CC 作品同组
+    // CC12345678 换算成作品 id 是 3000012345678（CC 类型高位 + 数字部分）
+    assert.equal(result?.original_work_id, 3000012345678);
+    assert.equal(inserted[0].original_work_id, 3000012345678);
     assert.deepEqual(renamed, [['sub/CC000000', 'sub/CC12345678']]);
     assert.equal(inserted.length, 1);
     assert.ok(calls.taskAdd.includes('CC12345678'));
@@ -694,6 +698,21 @@ describe('scannerWorkflow insertCustomMetadataCore', () => {
     assert.equal(renameCalled, false, '同名时不应调用 rename（Windows 上 rename(a,a) 会因占用报 EPERM）');
     assert.equal(inserted.length, 1);
     assert.ok(calls.taskInfo.some(([, m]) => m.includes('无需修改')));
+  });
+
+  it('fillNewCustomMetaInfo 重新分配 id 后 original_work_id 仍指向自身', async () => {
+    const { hooks } = recordingHooks();
+    const inserted: Record<string, unknown>[] = [];
+    const reassignedId = 3000000000001;
+    const result = await insertCustomMetadataCore('CC000000', customLocation('CC000000'), false, {
+      fillNewCustomMetaInfo: async (meta) => { meta.id = reassignedId; },
+      insertWorkMetadata: async (m) => { inserted.push(m); },
+      defaultVA: {},
+      hooks,
+    });
+    assert.equal(result?.id, reassignedId);
+    assert.equal(result?.original_work_id, reassignedId);
+    assert.equal(inserted[0].original_work_id, reassignedId);
   });
 
   it('改名失败放弃入库返回 null，不写 t_work', async () => {
