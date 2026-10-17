@@ -36,9 +36,9 @@ sudo docker buildx build \
 
 npm run build
 sudo docker buildx build \
-    --platform linux/arm64,linux/amd64,linux/arm/v7 \
+    --platform linux/arm64,linux/amd64 \
     -t number17/kikoeru \
-    -t number17/kikoeru:v0.6.14-20260502 \
+    -t number17/kikoeru:v0.6.18-20261017 \
     . \
     --push
 
