@@ -42,6 +42,8 @@ describe('迁移：从最旧 schema 回滚 down', () => {
 
     // 后续迁移新建的表应被回滚掉
     assert.equal(await knex.schema.hasTable('t_track'), false);
+    assert.equal(await knex.schema.hasTable('t_playlist'), false);
+    assert.equal(await knex.schema.hasTable('r_playlist_work'), false);
     assert.equal(await knex.schema.hasTable('t_play_histroy'), false);
     assert.equal(await knex.schema.hasTable('t_translate_task'), false);
     // 基础表 t_work 仍在

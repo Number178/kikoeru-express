@@ -1,6 +1,6 @@
 /**
  * 真实执行迁移链：先用 test/fixtures/legacySchema.ts 建出最旧的基础结构，
- * 再完整跑一遍 knexMigrate('up')，验证 27 个增量迁移都能应用并到达预期结构。
+ * 再完整跑一遍 knexMigrate('up')，验证 29 个增量迁移都能应用并到达预期结构。
  *
  * 迁移生产上用 KNEX_ENV=upgrade（关闭外键）执行，这里保持一致。
  */
@@ -13,7 +13,7 @@ import { createLegacySchema } from '../fixtures/legacySchema';
 describe('迁移：从最旧 schema 完整应用 up', () => {
   after(async () => { await knex.destroy(); });
 
-  it('27 个增量迁移全部应用并建出预期结构', async () => {
+  it('29 个增量迁移全部应用并建出预期结构', async () => {
     await createLegacySchema(knex);
 
     const prevEnv = process.env.KNEX_ENV;
@@ -29,6 +29,8 @@ describe('迁移：从最旧 schema 完整应用 up', () => {
     assert.equal(await knex.schema.hasTable('t_play_histroy'), true);
     assert.equal(await knex.schema.hasTable('t_translate_task'), true);
     assert.equal(await knex.schema.hasTable('t_track'), true);
+    assert.equal(await knex.schema.hasTable('t_playlist'), true);
+    assert.equal(await knex.schema.hasTable('r_playlist_work'), true);
     // 后续迁移删除的表
     assert.equal(await knex.schema.hasTable('t_favorite'), false);
 

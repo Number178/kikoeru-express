@@ -105,6 +105,29 @@ const createSchema = () => knex.schema
     table.string('group').notNullable(); // USER ADMIN guest
     table.primary(['name']); // PRIMARY KEYprimary 主键
   })
+  .createTable('t_playlist', (table) => {
+    table.increments(); // 播放列表 id
+    table.string('user_name').notNullable(); // 所属用户
+    table.string('name', 64).notNullable(); // 展示名，保留用户输入大小写
+    table.string('name_key', 128).notNullable(); // trim + NFC + 小写，用于重名判断
+    table.text('description'); // 列表说明
+    table.string('cover_file'); // 自定义封面相对路径（covers/playlists/...），null 表示用首个作品封面
+    table.timestamps(true, true);
+    table.foreign('user_name').references('name').inTable('t_user').onDelete('CASCADE');
+    table.unique(['user_name', 'name_key'], 't_playlist_user_name_key');
+    table.index(['user_name', 'updated_at'], 't_playlist_user_updated');
+  })
+  .createTable('r_playlist_work', (table) => {
+    table.integer('playlist_id').unsigned().notNullable();
+    table.bigInteger('work_id').unsigned().notNullable();
+    table.integer('position').notNullable().defaultTo(0); // 列表内顺序，允许空洞
+    table.timestamp('added_at').notNullable().defaultTo(knex.fn.now());
+    table.primary(['playlist_id', 'work_id']); // 同一作品在同一列表只出现一次
+    table.foreign('playlist_id').references('id').inTable('t_playlist').onDelete('CASCADE');
+    table.foreign('work_id').references('id').inTable('t_work').onDelete('CASCADE');
+    table.index(['playlist_id', 'position'], 'r_playlist_work_pos');
+    table.index(['work_id'], 'r_playlist_work_work');
+  })
   .createTable('t_review', (table) => {
     table.string('user_name').notNullable();
     table.bigInteger('work_id').unsigned().notNullable();

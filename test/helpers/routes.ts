@@ -7,6 +7,7 @@ import configRouter from '../../src/routes/config';
 import mediaRouter from '../../src/routes/media';
 import reviewRouter from '../../src/routes/review';
 import playHistroyRouter from '../../src/routes/play_histroy';
+import playlistsRouter from '../../src/routes/playlists';
 import translateRouter from '../../src/routes/translate';
 import editRouter from '../../src/routes/edit';
 import syncerRouter from '../../src/routes/syncer';
@@ -35,6 +36,7 @@ const MOUNTS: Array<[string, Router]> = [
   ['/api/media', mediaRouter],
   ['/api/review', reviewRouter],
   ['/api/histroy', playHistroyRouter],
+  ['/api/playlists', playlistsRouter],
   ['/api/lyric', translateRouter],
   ['/api/edit', editRouter],
   ['/api/syncer', syncerRouter],

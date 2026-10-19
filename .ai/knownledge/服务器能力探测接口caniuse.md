@@ -47,6 +47,16 @@ GET /api/caniuse?apiName=waveform,loudnorm_version_2             # 逗号分隔
 
 客户端探测到 `supported === true` 时按 `append` / `removed` 追加/删除；为 `false` 时按旧行为把 `SCAN_*` 数组当成全量快照替换。服务端实现见 `src/filesystem/scannerLogger.ts` 与 `src/filesystem/workScanQueue.ts`，前端参考 kikoeru-quasar 的 `Scanner.vue`（同时兼容两种语义）。
 
+### 示例：播放列表 (`playlists`)
+
+`playlists` 表示服务器提供作品级私有播放列表：
+
+- `GET/POST /api/playlists`、`GET/PUT/DELETE /api/playlists/:id`；
+- 成员：`POST /api/playlists/:id/works`、`DELETE /api/playlists/:id/works/:workId`、`PUT /api/playlists/:id/works/order`；
+- 自定义封面：`GET/POST/DELETE /api/playlists/:id/cover`（4:3、JPEG/PNG/WebP、≤5MB）。
+
+列表只保存作品引用，不保存 track，也不提供列表级播放/自动连播。客户端探测到 `true` 时显示「我的收藏 → 播放列表」tab 与作品页入口；`false` 时隐藏这些入口。实现见 `src/routes/playlists.ts`、`src/database/playlistStore.ts`、`src/filesystem/playlistCover.ts`。
+
 ## 客户端用法建议
 
 - 在真正调用某能力对应的接口前探测一次，可一次批量传多个能力名。

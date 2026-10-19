@@ -10,10 +10,10 @@ describe('GET /api/caniuse', () => {
   after(async () => { await app.close(); });
 
   it('批量查询已支持的能力均为 true', async () => {
-    const res = await getJson(app.baseUrl + '/api/caniuse?apiName=waveform,loudnorm_version_2,transcode_version_2,scan_log_delta');
+    const res = await getJson(app.baseUrl + '/api/caniuse?apiName=waveform,loudnorm_version_2,transcode_version_2,scan_log_delta,playlists');
     assert.equal(res.status, 200);
     const results = (res.body as { results?: Array<{ apiName: string; supported: boolean }> }).results || [];
-    assert.equal(results.length, 4);
+    assert.equal(results.length, 5);
     for (const r of results) {
       assert.equal(r.supported, true, r.apiName + ' 应为 true');
     }

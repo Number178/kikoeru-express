@@ -81,6 +81,18 @@ const SUPPORTED_CAPABILITIES = new Set([
    * 发送全量快照，客户端应按整包替换（旧行为）。kikoeru-quasar Scanner.vue 同时兼容两种。
    */
   'scan_log_delta',
+
+  /**
+   * playlists —— 作品级私有播放列表（多对多、手动排序、自定义 4:3 封面）。
+   * 相关实现：
+   *   - src/routes/playlists.ts：`/api/playlists` CRUD、成员增删/排序、
+   *     `GET/POST/DELETE /api/playlists/:id/cover`；
+   *   - src/database/playlistStore.ts：t_playlist / r_playlist_work 数据访问；
+   *   - src/filesystem/playlistCover.ts：封面 4:3 校验与文件存储。
+   * 客户端用法：supported=true 时显示「我的收藏 → 播放列表」tab 和作品入口；
+   * false 时隐藏入口。列表只存作品引用，不提供列表级播放。
+   */
+  'playlists',
 ]);
 
 router.get('/',
