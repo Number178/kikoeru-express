@@ -23,6 +23,22 @@ const RENAME_RETRY_TIMES = 3;
 const RENAME_RETRY_DELAY_MS = 100;
 
 /**
+ * 目录名映射缓存最多保留多少个目录。
+ *
+ * 映射只存「NFC 名 ≠ 磁盘原始名」的条目（纯 NFC 目录是空 Map），所以正常媒体库几乎不占内存。
+ * 超过上限按插入顺序淘汰最老的目录；miss 时再用 readdirSync 同步重建，保证 NFD 路径仍能还原。
+ */
+const DIR_NAME_CACHE_MAX = 1024;
+
+/** 目录不可读 / 不存在时使用的空映射（不写入缓存，下次访问会重试） */
+const EMPTY_DIR_NAME_MAP: ReadonlyMap<string, string> = new Map();
+
+export interface LocalProviderOptions {
+  /** 目录名映射缓存的目录数上限（主要供测试注入小值；默认 DIR_NAME_CACHE_MAX） */
+  dirNameCacheMax?: number;
+}
+
+/**
  * 改名/移动，遇到「被占用」类错误时短暂重试。
  *
  * Windows 上只要目录里有文件被杀软实时扫描、资源管理器预览、播放器或我们自己的
@@ -50,40 +66,135 @@ export class LocalProvider implements FileSystemProvider {
   readonly kind = 'local' as const;
   readonly writable = true;
 
-  constructor(readonly name: string, readonly rootPath: string) {}
+  constructor(
+    readonly name: string,
+    readonly rootPath: string,
+    options: LocalProviderOptions = {},
+  ) {
+    this.dirNameCacheMax = options.dirNameCacheMax && options.dirNameCacheMax > 0
+      ? Math.floor(options.dirNameCacheMax)
+      : DIR_NAME_CACHE_MAX;
+  }
 
   async init(): Promise<void> {
     if (!fs.existsSync(this.rootPath) || !fs.statSync(this.rootPath).isDirectory()) {
       throw new RootFolderNotFoundError(this.name);
     }
+    this.dirNameCache.clear();
   }
 
   async dispose(): Promise<void> {
-    // 本地库无需释放资源
+    // 释放目录名映射，避免长时间运行后旧 provider 仍持有名字
+    this.dirNameCache.clear();
   }
 
   /**
-   * NFC 绝对路径 → 磁盘上的原始绝对路径。
+   * 目录名映射缓存：rawDir → { NFC 名 → 磁盘原始名 }。
    *
    * 对外暴露的名字统一 NFC，但磁盘上的名字可能是 NFD 分解形式（例如 Linux 上从 macOS
-   * 共享/工具写入的 \u0060ぎ\u0060 = U+304D + U+3099）。若直接用 NFC 名拼路径会 ENOENT，
-   * 因此这里记录「枚举时见过的原始路径」，abs() 优先还原成磁盘真实名。
+   * 共享/工具写入的「ぎ」= U+304D + U+3099）。若直接用 NFC 名拼路径会 ENOENT。
+   *
+   * 这里按**目录**缓存，只记录 NFC 与原始字节不同的名字；空 Map 表示该目录下的名字
+   * 全部是 NFC。缓存有上限，miss 时用 readdirSync 同步重建，因此不需要把全库路径
+   * 永久驻留在内存里（原先的 rawPathIndex 正是这样随作品数无限增长的）。
    */
-  private readonly rawPathIndex = new Map<string, string>();
+  private readonly dirNameCache = new Map<string, ReadonlyMap<string, string>>();
+  private readonly dirNameCacheMax: number;
 
-  private nfcKey(absPath: string): string {
-    return absPath.split(path.sep).map((seg) => seg.normalize('NFC')).join(path.sep);
+  /** 把一批磁盘原始名转成「NFC 名 → 原始名」映射，只保留需要还原的条目 */
+  private buildDirNameMap(rawNames: string[]): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const rawName of rawNames) {
+      const nfcName = rawName.normalize('NFC');
+      if (nfcName !== rawName) map.set(nfcName, rawName);
+    }
+    return map;
   }
 
-  private indexRawPath(absPath: string): void {
-    this.rawPathIndex.set(this.nfcKey(absPath), absPath);
+  /** 写入缓存并淘汰最老的目录（Map 的插入顺序即近似 LRU 顺序） */
+  private setDirNameMap(rawDir: string, map: ReadonlyMap<string, string>): void {
+    this.dirNameCache.delete(rawDir);
+    this.dirNameCache.set(rawDir, map);
+    while (this.dirNameCache.size > this.dirNameCacheMax) {
+      const oldest = this.dirNameCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.dirNameCache.delete(oldest);
+    }
   }
 
-  /** 媒体库内相对路径 → 本机绝对路径（必要时还原为磁盘原始名） */
+  /**
+   * 取目录名映射；miss 时同步 readdir 重建。
+   * 目录不可读/不存在时返回空映射且不缓存（后续操作会照常报 ENOENT/EPERM）。
+   */
+  private getDirNameMap(rawDir: string): ReadonlyMap<string, string> {
+    const cached = this.dirNameCache.get(rawDir);
+    if (cached) return cached;
+    try {
+      const names = fs.readdirSync(rawDir);
+      const map = this.buildDirNameMap(names);
+      this.setDirNameMap(rawDir, map);
+      return map;
+    } catch {
+      return EMPTY_DIR_NAME_MAP;
+    }
+  }
+
+  /** 目录内容已知时（如 list）直接刷新缓存，省一次 readdir */
+  private refreshDirNameMap(rawDir: string, rawNames: string[]): void {
+    this.setDirNameMap(rawDir, this.buildDirNameMap(rawNames));
+  }
+
+  /** rename 后父目录的名字映射失效，下一次访问时同步重建 */
+  private invalidateDirNameMap(rawDir: string): void {
+    this.dirNameCache.delete(rawDir);
+  }
+
+  /**
+   * 枚举某个目录前，把它自己及其子树的名字映射全部失效。
+   *
+   * 目录映射是懒填充的；如果上次缓存之后目录里新增了 NFD 名字，旧映射不会知道。
+   * 每次 listRecursive 都从磁盘重新枚举，正好借此把子树的缓存刷新到最新状态。
+   */
+  private invalidateDirNameMapsUnder(rawRoot: string): void {
+    this.dirNameCache.delete(rawRoot);
+    const prefix = rawRoot.endsWith(path.sep) ? rawRoot : rawRoot + path.sep;
+    for (const rawDir of this.dirNameCache.keys()) {
+      if (rawDir.startsWith(prefix)) this.dirNameCache.delete(rawDir);
+    }
+  }
+
+  /**
+   * 媒体库内相对路径 → 本机绝对路径（必要时还原为磁盘原始名）。
+   *
+   * 逐段解析：每段的 NFC 名在父目录的映射里查原始名；miss 时同步 readdir 重建。
+   * 调用方直接传 NFD 名时无需查表，按原样拼接。
+   */
   abs(relPath: string): string {
     if (!relPath) return this.rootPath;
-    const joined = path.join(this.rootPath, relPath);
-    return this.rawPathIndex.get(this.nfcKey(joined)) || joined;
+
+    // provider 对外约定 POSIX 相对路径（/）。Windows 上容错一下反斜杠，
+    // POSIX 上不能把反斜杠当分隔符（它可以是文件名的一部分）。
+    const normalizedRel = path.sep === '\\' ? relPath.replace(/\\/g, '/') : relPath;
+    let rawPath = this.rootPath;
+    for (const segment of normalizedRel.split('/')) {
+      if (!segment) continue;
+      if (segment === '.') continue;
+      if (segment === '..') {
+        rawPath = path.join(rawPath, segment);
+        continue;
+      }
+
+      const nfcSegment = segment.normalize('NFC');
+      if (nfcSegment !== segment) {
+        // 已经是 NFD（磁盘原始名），不需要再翻译
+        rawPath = path.join(rawPath, segment);
+        continue;
+      }
+
+      const rawName = this.getDirNameMap(rawPath).get(nfcSegment) || nfcSegment;
+      rawPath = path.join(rawPath, rawName);
+    }
+    return rawPath;
   }
 
   async stat(relPath: string): Promise<FsStat | null> {
@@ -112,6 +223,8 @@ export class LocalProvider implements FileSystemProvider {
   async list(relPath: string): Promise<FsEntry[]> {
     const absDir = this.abs(relPath);
     const names = await fsPromises.readdir(absDir);
+    // 目录内容已经拿到，顺手刷新「NFC 名 → 原始名」缓存，后续 abs() 不必再 readdir
+    this.refreshDirNameMap(absDir, names);
     const entries: FsEntry[] = [];
 
     for (const name of names) {
@@ -129,8 +242,6 @@ export class LocalProvider implements FileSystemProvider {
         if (err.code === 'ENOENT') continue;
         throw err;
       }
-
-      this.indexRawPath(absChild);
 
       const rel = relPath ? `${relPath}/${name}` : name;
       entries.push({
@@ -150,10 +261,12 @@ export class LocalProvider implements FileSystemProvider {
    * 过滤规则 config.excludeFolderGlobs 按 **相对路径** 匹配。
    */
   async *listRecursive(relPath = ''): AsyncIterable<FsEntry> {
-    const files = await recursiveReaddir(this.abs(relPath));
+    const rawRoot = this.abs(relPath);
+    // 重新枚举前先让子树的目录名映射失效，避免「上次缓存后新增的 NFD 名字」解析不到
+    this.invalidateDirNameMapsUnder(rawRoot);
+    const files = await recursiveReaddir(rawRoot);
 
     for (const file of files) {
-      this.indexRawPath(file);
       const rel = toPosixPath(path.relative(this.rootPath, file));
       if (this.isExcluded(rel)) continue;
       yield {
@@ -199,6 +312,9 @@ export class LocalProvider implements FileSystemProvider {
     // 但 Windows 上只要目录（或目录里的文件）被占用就会报 EPERM。
     if (from === to) return;
     await renameWithRetry(from, to);
+    // 父目录里的名字变了，缓存必须失效；下一次 abs() 会同步重建
+    this.invalidateDirNameMap(path.dirname(from));
+    this.invalidateDirNameMap(path.dirname(to));
   }
 
   getLocalPath(relPath: string): string {

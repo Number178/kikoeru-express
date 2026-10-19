@@ -36,6 +36,15 @@ describe('socket 扫描', { skip: ffmpegAvailable ? false : 'ffmpeg 不可用' }
     socket.emit('PERFORM_LYRIC_SCAN', { rootFolders: ['test'] });
     const payload = await finished;
     assert.ok(payload !== undefined, 'SCAN_FINISHED 应携带 payload');
+
+    // 进程内扫描队列也必须走增量协议：每条 SCAN_MAIN_LOGS 只带一条日志
+    assert.ok(logs.length > 0, '应收到扫描日志');
+    for (const item of logs) {
+      const logPayload = item as { mainLogs?: unknown[]; append?: boolean };
+      assert.equal(logPayload.append, true);
+      assert.equal(Array.isArray(logPayload.mainLogs), true);
+      assert.equal(logPayload.mainLogs!.length, 1);
+    }
   });
 
   it('PERFORM_SCAN 通过 fork 子进程完成扫描', async () => {

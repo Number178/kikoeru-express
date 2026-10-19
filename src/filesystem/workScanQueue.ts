@@ -150,7 +150,8 @@ export interface WorkScanQueueStatus {
 
 /** 管理后台事件监听器（由 socket.ts 注入，把日志/结束事件广播给前端） */
 export interface WorkScanListener {
-  onLogs?: (logs: WorkScanLog[]) => void;
+  /** 新增一条日志（增量；前端按 append 追加） */
+  onLog?: (log: WorkScanLog) => void;
   onFinish?: (message: string) => void;
   onError?: (message: string) => void;
 }
@@ -212,11 +213,13 @@ function isScannerChildProcess(): boolean {
 
 function log(level: WorkScanLogLevel, message: string): void {
   console[level === 'debug' ? 'log' : level](`[WorkScan] ${message}`);
-  logs.push({ level, message });
+  const entry: WorkScanLog = { level, message };
+  logs.push(entry);
   if (logs.length > MAX_LOGS) {
     logs = logs.slice(-MAX_LOGS);
   }
-  listener?.onLogs?.(getWorkScanLogs());
+  // 只发新增的一条：整包快照在长时间扫描 / 慢客户端下会累积大量重复的 socket 数据
+  listener?.onLog?.({ ...entry });
 }
 
 function pushRecent(record: WorkScanRecentItem): void {

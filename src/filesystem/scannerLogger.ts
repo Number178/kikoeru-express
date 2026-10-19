@@ -26,6 +26,51 @@ export interface ScanLogState {
 
 export type ScanSend = (message: unknown) => void;
 
+/**
+ * 增量日志协议。
+ *
+ * 子进程经 IPC 发给主进程、再经 Socket.IO 广播给前端的事件都是一个**增量**：
+ *   - SCAN_MAIN_LOGS    { mainLogs: [entry], append: true }
+ *   - SCAN_RESULTS      { results: [entry], append: true }
+ *   - SCAN_FAILED_TASKS { failedTasks: [task], append: true }
+ *   - SCAN_TASKS        { tasks: [task], append: true }           // 新增 / 更新某个任务
+ *   - SCAN_TASKS        { tasks: [], removed: ['RJ123456'] }      // 删除某个任务
+ *
+ * 旧实现每次都把整个累积数组发一遍：1 万个作品时 SCAN_RESULTS 的累计 IPC/WebSocket
+ * 流量约 2.5 GB，mainLogs/failedTasks 甚至到几十 GB，慢客户端会让 socket.io 的
+ * writeBuffer 涨到 OOM。现在单条消息大小与已处理作品数无关。
+ *
+ * 前端（kikoeru-quasar Scanner.vue）按 append/removed 追加或删除；页面中途打开时
+ * 仍由 SCAN_INIT_STATE 回放一份有上限的快照。
+ */
+/** 回放状态/单任务日志的保留上限（前端 Scanner.vue 使用同一组值做兜底） */
+export const SCAN_LOG_LIMITS = {
+  mainLogs: 1000,
+  results: 1000,
+  failedTasks: 200,
+  taskLogs: 100,
+} as const;
+
+const MAX_STATE_MAIN_LOGS = SCAN_LOG_LIMITS.mainLogs;
+const MAX_STATE_RESULTS = SCAN_LOG_LIMITS.results;
+const MAX_STATE_FAILED_TASKS = SCAN_LOG_LIMITS.failedTasks;
+const MAX_TASK_LOGS = SCAN_LOG_LIMITS.taskLogs;
+
+/** 追加并丢弃最老的条目，保证子进程内保存的回放状态有上限 */
+function pushCapped<T>(list: T[], item: T, max: number): void {
+  list.push(item);
+  if (list.length > max) list.splice(0, list.length - max);
+}
+
+/** 发送给前端的任务快照：与内部状态解耦，避免测试/后续修改把已发送对象改掉 */
+function snapshotTask(task: ScanTaskState): ScanTaskState {
+  return {
+    rjcode: task.rjcode,
+    result: task.result,
+    logs: task.logs.map((entry) => ({ level: entry.level, message: entry.message })),
+  };
+}
+
 export interface ScannerLogger {
   LOG: {
     finish(message: string): void;
@@ -71,8 +116,9 @@ export function createScannerLogger(send?: ScanSend): ScannerLogger {
     main: {
       __internal__(level: LogLevel, message: string) {
         console[level]('main log', message);
-        mainLogs.push({ level, message });
-        send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs } });
+        const entry = { level, message };
+        pushCapped(mainLogs, entry, MAX_STATE_MAIN_LOGS);
+        send?.({ event: 'SCAN_MAIN_LOGS', payload: { mainLogs: [entry], append: true } });
       },
       log(msg: string) { // default log at level info
         this.__internal__('info', msg);
@@ -92,10 +138,11 @@ export function createScannerLogger(send?: ScanSend): ScannerLogger {
     },
     result: {
       add(rjcode: string, result: string | null, count: number) {
-        results.push({ rjcode, result, count });
+        const entry = { rjcode, result, count };
+        pushCapped(results, entry, MAX_STATE_RESULTS);
         send?.({
           event: 'SCAN_RESULTS',
-          payload: { results },
+          payload: { results: [entry], append: true },
         });
       },
     },
@@ -104,7 +151,9 @@ export function createScannerLogger(send?: ScanSend): ScannerLogger {
       add(taskId: string) { // taskId == rjcode, e.g. "443322" or "01134321"
         console.log(`LOG.task.add '${taskId}'`);
         console.assert(typeof (taskId) === 'string' && (taskId.length === 8 || taskId.length === 10));
-        tasks.push({ rjcode: taskId, result: null, logs: [] });
+        const task: ScanTaskState = { rjcode: taskId, result: null, logs: [] };
+        tasks.push(task);
+        send?.({ event: 'SCAN_TASKS', payload: { tasks: [snapshotTask(task)], append: true } });
       },
 
       // 移除作品的专属log，如果该作品的对应任务失败，则发送相应的失败消息
@@ -119,11 +168,12 @@ export function createScannerLogger(send?: ScanSend): ScannerLogger {
         const removedTask = tasks[index];
         removedTask.result = result;
         tasks.splice(index, 1);
-        send?.({ event: 'SCAN_TASKS', payload: { tasks } });
+        send?.({ event: 'SCAN_TASKS', payload: { tasks: [], removed: [taskId] } });
 
         if (removedTask.result === 'failed') {
-          failedTasks.push(removedTask);
-          send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks } });
+          const snapshot = snapshotTask(removedTask);
+          pushCapped(failedTasks, snapshot, MAX_STATE_FAILED_TASKS);
+          send?.({ event: 'SCAN_FAILED_TASKS', payload: { failedTasks: [snapshot], append: true } });
         }
       },
 
@@ -133,8 +183,8 @@ export function createScannerLogger(send?: ScanSend): ScannerLogger {
 
         const task = tasks.find((task) => task.rjcode === taskId);
         if (task) {
-          task.logs.push({ level, message: msg });
-          send?.({ event: 'SCAN_TASKS', payload: { tasks } });
+          pushCapped(task.logs, { level, message: msg }, MAX_TASK_LOGS);
+          send?.({ event: 'SCAN_TASKS', payload: { tasks: [snapshotTask(task)], append: true } });
         }
       },
       log(taskId: string, msg: string) { // default log at level info

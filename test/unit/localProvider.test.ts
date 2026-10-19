@@ -55,10 +55,95 @@ describe('LocalProvider', () => {
     await assert.rejects(provider.stat('a.txt/x'), (e: Error) => (e as { code?: string }).code === 'ENOTDIR');
   });
 
-  it('abs：NFC 归一化路径能还原磁盘原始名（NFD）', () => {
-    const nfdAbs = path.join(root, 'cafe\u0301.mp3');
-    (provider as unknown as { indexRawPath: (p: string) => void }).indexRawPath(nfdAbs);
-    assert.equal(provider.abs('caf\u00e9.mp3'), nfdAbs);
+  it('abs：NFC 路径在 miss 时同步 readdir 还原磁盘原始名（NFD 文件与目录）', () => {
+    const nfdRoot = fs.mkdtempSync(path.join(TEST_MEDIA_ROOT || '/tmp', 'lp-nfd-'));
+    try {
+      // 文件：café 的 NFD 形式 = cafe + U+0301；目录：ぐ 的 NFD 形式 = く + U+3099
+      const nfdFile = path.join(nfdRoot, 'cafe\u0301.mp3');
+      const nfdDir = path.join(nfdRoot, '\u304f\u3099');
+      fs.writeFileSync(nfdFile, 'x');
+      fs.mkdirSync(nfdDir);
+      fs.writeFileSync(path.join(nfdDir, 'a.txt'), 'y');
+
+      const nfdProvider = new LocalProvider('nfd', nfdRoot, { dirNameCacheMax: 8 });
+      // 事先没有任何枚举/index 调用，完全依赖 abs() 的同步重建
+      assert.equal(nfdProvider.abs('caf\u00e9.mp3'), nfdFile);
+      assert.equal(nfdProvider.abs('\u3050/a.txt'), path.join(nfdDir, 'a.txt'));
+      assert.equal(nfdProvider.getLocalPath('caf\u00e9.mp3'), nfdFile);
+
+      // 缓存只保存「需要还原」的条目：NFC-only 的名字不该进 map
+      const cache = (nfdProvider as unknown as { dirNameCache: Map<string, Map<string, string>> }).dirNameCache;
+      assert.equal(cache.get(nfdRoot)?.get('\u3050'), '\u304f\u3099');
+      assert.equal(cache.get(nfdRoot)?.has('a.txt'), false);
+    } finally {
+      fs.rmSync(nfdRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('abs：目录映射缓存有上限，淘汰后再次访问会同步重建', () => {
+    const cacheRoot = fs.mkdtempSync(path.join(TEST_MEDIA_ROOT || '/tmp', 'lp-lru-'));
+    try {
+      const dirs: string[] = [];
+      for (let i = 0; i < 3; i += 1) {
+        const dir = path.join(cacheRoot, `dir${i}`);
+        fs.mkdirSync(dir);
+        // 每层都放一个 NFD 文件名，确保必须查目录映射
+        fs.writeFileSync(path.join(dir, 'cafe\u0301.mp3'), 'x');
+        dirs.push(dir);
+      }
+      const tiny = new LocalProvider('tiny', cacheRoot, { dirNameCacheMax: 1 });
+      for (let i = 0; i < dirs.length; i += 1) {
+        assert.equal(tiny.abs(`dir${i}/caf\u00e9.mp3`), path.join(dirs[i], 'cafe\u0301.mp3'));
+        const cache = (tiny as unknown as { dirNameCache: Map<string, unknown> }).dirNameCache;
+        assert.ok(cache.size <= 1, '缓存不能超过配置的目录数上限');
+      }
+      // 第一项早已被淘汰，重新访问仍应能还原
+      assert.equal(tiny.abs('dir0/caf\u00e9.mp3'), path.join(dirs[0], 'cafe\u0301.mp3'));
+    } finally {
+      fs.rmSync(cacheRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('abs：rename 后父目录映射失效，不会把旧 NFD 名字还原到已不存在的路径', async () => {
+    const renameRoot = fs.mkdtempSync(path.join(TEST_MEDIA_ROOT || '/tmp', 'lp-rename-'));
+    try {
+      const nfdFile = path.join(renameRoot, 'cafe\u0301.mp3');
+      fs.writeFileSync(nfdFile, 'x');
+      const renameProvider = new LocalProvider('rename', renameRoot);
+      assert.equal(renameProvider.abs('caf\u00e9.mp3'), nfdFile);
+
+      await renameProvider.rename('caf\u00e9.mp3', 'plain.mp3');
+      assert.equal(renameProvider.abs('caf\u00e9.mp3'), path.join(renameRoot, 'caf\u00e9.mp3'));
+      assert.equal(await renameProvider.exists('caf\u00e9.mp3'), false);
+      assert.equal(renameProvider.abs('plain.mp3'), path.join(renameRoot, 'plain.mp3'));
+    } finally {
+      fs.rmSync(renameRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('abs：目录里新增 NFD 文件后，listRecursive 会让旧映射失效并重新发现', async () => {
+    const growRoot = fs.mkdtempSync(path.join(TEST_MEDIA_ROOT || '/tmp', 'lp-grow-'));
+    try {
+      const dir = path.join(growRoot, 'work');
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'a.txt'), 'a');
+
+      const growProvider = new LocalProvider('grow', growRoot);
+      // 先访问一次，把 work 目录缓存成「没有 NFD 名字」的空映射
+      assert.equal(await growProvider.exists('work/a.txt'), true);
+
+      // 外部新增一个 NFD 文件：缓存里还不知道它的原始名
+      const nfdFile = path.join(dir, 'cafe\u0301.mp3');
+      fs.writeFileSync(nfdFile, 'x');
+
+      // 重新枚举会让 work 子树的映射失效，随后 abs 用 readdirSync 找到新名字
+      const files: string[] = [];
+      for await (const entry of growProvider.listRecursive('work')) files.push(entry.relPath);
+      assert.deepEqual(files.sort(), ['work/a.txt', 'work/caf\u00e9.mp3']);
+      assert.equal(growProvider.abs('work/caf\u00e9.mp3'), nfdFile);
+    } finally {
+      fs.rmSync(growRoot, { recursive: true, force: true });
+    }
   });
 
   it('list：单层枚举、relPath 拼接、跳过断链符号链接', async () => {

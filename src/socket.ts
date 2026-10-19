@@ -42,7 +42,7 @@ export function initSocket(server: Server) {
   // 作品文件扫描队列跑在主进程（见 filesystem/workScanQueue），
   // 这里把它的日志/结束事件接到管理后台原有的 SCAN_* 事件上，扫描页无需区分进程
   setWorkScanListener({
-    onLogs: (logs) => io.emit('SCAN_MAIN_LOGS', { mainLogs: logs }),
+    onLog: (log) => io.emit('SCAN_MAIN_LOGS', { mainLogs: [log], append: true }),
     onFinish: (message) => io.emit('SCAN_FINISHED', { message }),
     onError: (message) => io.emit('SCAN_ERROR', { message }),
   });

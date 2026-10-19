@@ -93,7 +93,7 @@ process.on('message', onScanMessage);
 
 /**
  * 等待 IPC 消息 flush 后再退出进程。
- * process.send 是异步的，海量 SCAN_TASKS/SCAN_MAIN_LOGS 消息积压时，
+ * process.send 是异步的，即使日志已改成单条增量，海量 SCAN_* 消息仍可能积压；
  * SCAN_FINISHED 可能排在 IPC 队列尾部未写入管道就被 process.exit 截断，
  * 导致前端永远停留在"扫描中"。这里发送一条哨兵消息，等其 send 回调
  * （回调触发即已写入管道，FIFO 保证 SCAN_FINISHED 在其之前）后再退出。

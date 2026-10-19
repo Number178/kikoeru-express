@@ -1,7 +1,7 @@
 /** scannerLogger：LOG 各方法、状态累积与 IPC 消息。 */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createScannerLogger } from '../../src/filesystem/scannerLogger';
+import { createScannerLogger, SCAN_LOG_LIMITS } from '../../src/filesystem/scannerLogger';
 
 type Sent = { event?: string; payload?: unknown };
 
@@ -46,7 +46,7 @@ describe('scannerLogger finish / main', () => {
     assert.deepEqual(sent, [{ event: 'SCAN_FINISHED', payload: { message: 'done' } }]);
   });
 
-  it('main 各级别累积 mainLogs 并逐条发送', () => {
+  it('main 各级别累积 mainLogs 并逐条发送增量', () => {
     const { LOG, state, sent } = logger();
     silenceConsole(() => {
       LOG.main.log('l');
@@ -62,7 +62,10 @@ describe('scannerLogger finish / main', () => {
       { level: 'warn', message: 'w' },
       { level: 'error', message: 'e' },
     ]);
-    assert.equal(sent.filter((m) => m.event === 'SCAN_MAIN_LOGS').length, 5);
+    const events = sent.filter((m) => m.event === 'SCAN_MAIN_LOGS');
+    assert.equal(events.length, 5);
+    assert.deepEqual((events[0].payload as { mainLogs: unknown[] }).mainLogs, [{ level: 'info', message: 'l' }]);
+    assert.deepEqual(events.map((e) => (e.payload as { append?: boolean }).append), [true, true, true, true, true]);
   });
 
   it('main.__internal__ 可直接指定级别', () => {
@@ -73,15 +76,18 @@ describe('scannerLogger finish / main', () => {
 });
 
 describe('scannerLogger result / task', () => {
-  it('result.add 累积并发送 SCAN_RESULTS', () => {
+  it('result.add 累积并发送 SCAN_RESULTS 增量', () => {
     const { LOG, state, sent } = logger();
     silenceConsole(() => LOG.result.add('RJ123456', 'added', 1));
     assert.deepEqual(state.results, [{ rjcode: 'RJ123456', result: 'added', count: 1 }]);
-    assert.deepEqual(sent, [{ event: 'SCAN_RESULTS', payload: { results: state.results } }]);
+    assert.deepEqual(sent, [{
+      event: 'SCAN_RESULTS',
+      payload: { results: [{ rjcode: 'RJ123456', result: 'added', count: 1 }], append: true },
+    }]);
   });
 
-  it('task.info/warn/error/debug/log 累积日志', () => {
-    const { LOG, state } = logger();
+  it('task.info/warn/error/debug/log 累积日志并增量更新任务', () => {
+    const { LOG, state, sent } = logger();
     silenceConsole(() => {
       LOG.task.add('RJ123456');
       LOG.task.info('RJ123456', 'a');
@@ -94,16 +100,29 @@ describe('scannerLogger result / task', () => {
     assert.equal(state.tasks.length, 1);
     assert.deepEqual(state.tasks[0].logs.map((l) => l.level), ['info', 'warn', 'error', 'debug', 'info']);
     assert.equal(state.tasks[0].logs[1].message, 'b');
+
+    const taskEvents = sent.filter((m) => m.event === 'SCAN_TASKS');
+    // add 1 条 + 5 条日志；unknown 任务不发送
+    assert.equal(taskEvents.length, 6);
+    taskEvents.forEach((event) => {
+      const payload = event.payload as { tasks: unknown[]; append?: boolean };
+      assert.equal(payload.append, true);
+      assert.equal(payload.tasks.length, 1, '每次只发送变化的那一个任务');
+    });
+    const last = taskEvents[taskEvents.length - 1].payload as { tasks: Array<{ logs: unknown[] }> };
+    assert.equal(last.tasks[0].logs.length, 5);
   });
 
-  it('task.remove 移除任务并发送 SCAN_TASKS', () => {
+  it('task.remove 只发送被删除的任务 id', () => {
     const { LOG, state, sent } = logger();
     silenceConsole(() => {
       LOG.task.add('RJ123456');
       LOG.task.remove('RJ123456', 'added');
     });
     assert.deepEqual(state.tasks, []);
-    assert.ok(sent.some((m) => m.event === 'SCAN_TASKS'));
+    const removed = sent.filter((m) => m.event === 'SCAN_TASKS' && (m.payload as { removed?: string[] }).removed);
+    assert.equal(removed.length, 1);
+    assert.deepEqual(removed[0].payload, { tasks: [], removed: ['RJ123456'] });
   });
 
   it('task.remove 未添加的任务直接返回', () => {
@@ -113,14 +132,57 @@ describe('scannerLogger result / task', () => {
     assert.deepEqual(sent, []);
   });
 
-  it('失败任务进入 failedTasks 并发送 SCAN_FAILED_TASKS', () => {
+  it('失败任务进入 failedTasks 并发送单条 SCAN_FAILED_TASKS', () => {
     const { LOG, state, sent } = logger();
     silenceConsole(() => {
       LOG.task.add('RJ123456');
+      LOG.task.error('RJ123456', 'boom');
       LOG.task.remove('RJ123456', 'failed');
     });
     assert.equal(state.failedTasks.length, 1);
-    assert.ok(sent.some((m) => m.event === 'SCAN_FAILED_TASKS'));
+    const failed = sent.filter((m) => m.event === 'SCAN_FAILED_TASKS');
+    assert.equal(failed.length, 1);
+    const payload = failed[0].payload as { failedTasks: Array<{ rjcode: string; logs: unknown[] }>; append?: boolean };
+    assert.equal(payload.append, true);
+    assert.equal(payload.failedTasks.length, 1);
+    assert.equal(payload.failedTasks[0].rjcode, 'RJ123456');
+    assert.equal(payload.failedTasks[0].logs.length, 1);
+  });
+
+  it('回放状态与任务日志有上限，且每条 IPC 消息仍是单条增量', () => {
+    const { LOG, state, sent } = logger();
+    silenceConsole(() => {
+      for (let i = 0; i < SCAN_LOG_LIMITS.mainLogs + 5; i += 1) LOG.main.info(`m${i}`);
+      for (let i = 0; i < SCAN_LOG_LIMITS.results + 5; i += 1) LOG.result.add('RJ123456', 'added', i);
+
+      LOG.task.add('RJ123456');
+      for (let i = 0; i < SCAN_LOG_LIMITS.taskLogs + 5; i += 1) LOG.task.info('RJ123456', `t${i}`);
+    });
+
+    assert.equal(state.mainLogs.length, SCAN_LOG_LIMITS.mainLogs);
+    assert.equal((state.mainLogs[0] as { message: string }).message, 'm5');
+    assert.equal(state.results.length, SCAN_LOG_LIMITS.results);
+    assert.equal((state.results[0] as { count: number }).count, 5);
+    assert.equal(state.tasks[0].logs.length, SCAN_LOG_LIMITS.taskLogs);
+    assert.equal(state.tasks[0].logs[0].message, 't5');
+
+    const mainEvents = sent.filter((m) => m.event === 'SCAN_MAIN_LOGS');
+    assert.equal((mainEvents[mainEvents.length - 1].payload as { mainLogs: unknown[] }).mainLogs.length, 1);
+    const resultEvents = sent.filter((m) => m.event === 'SCAN_RESULTS');
+    assert.equal((resultEvents[resultEvents.length - 1].payload as { results: unknown[] }).results.length, 1);
+  });
+
+  it('failedTasks 回放状态有上限', () => {
+    const { LOG, state } = logger();
+    silenceConsole(() => {
+      for (let i = 0; i < SCAN_LOG_LIMITS.failedTasks + 5; i += 1) {
+        const id = `RJ${String(i).padStart(6, '0')}`;
+        LOG.task.add(id);
+        LOG.task.remove(id, 'failed');
+      }
+    });
+    assert.equal(state.failedTasks.length, SCAN_LOG_LIMITS.failedTasks);
+    assert.equal((state.failedTasks[0] as { rjcode: string }).rjcode, `RJ${String(5).padStart(6, '0')}`);
   });
 
   it('未提供 send 时所有方法不抛异常', () => {

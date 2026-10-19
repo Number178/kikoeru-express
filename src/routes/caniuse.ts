@@ -66,6 +66,21 @@ const SUPPORTED_CAPABILITIES = new Set([
    *   - 底层 doTranscodeOrReadFromCache、通用 TaskRegistry 与任务状态都在 src/routes/media-process.ts；旧的 `/transcode`、`/pre-transcode` 改用同一 registry，行为不变
    */
   'transcode_version_2',
+
+  /**
+   * scan_log_delta —— 扫描日志/结果改为**增量**推送，不再每次发全量累积数组。
+   * 相关实现：
+   *   - src/filesystem/scannerLogger.ts：SCAN_MAIN_LOGS / SCAN_RESULTS / SCAN_FAILED_TASKS
+   *     携带单条 `[entry]` 且 `append: true`；SCAN_TASKS 新增/更新为
+   *     `{ tasks: [task], append: true }`，删除为 `{ tasks: [], removed: [rjcode] }`；
+   *     SCAN_INIT_STATE 仍回放一份有上限的快照（SCAN_LOG_LIMITS，mainLogs/results 各 1000、
+   *     failedTasks 200、单任务日志 100）。
+   *   - src/socket.ts：把子进程的增量事件原样转发；src/filesystem/workScanQueue.ts 的
+   *     主进程作品文件扫描日志也按同一协议（单条 SCAN_MAIN_LOGS）下发。
+   * 客户端用法：supported=true 时按 append/removed 追加/删除；false 时说明服务器仍会
+   * 发送全量快照，客户端应按整包替换（旧行为）。kikoeru-quasar Scanner.vue 同时兼容两种。
+   */
+  'scan_log_delta',
 ]);
 
 router.get('/',

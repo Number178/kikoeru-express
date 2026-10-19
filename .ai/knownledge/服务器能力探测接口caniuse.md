@@ -10,8 +10,8 @@
 
 ```
 GET /api/caniuse?apiName=waveform
-GET /api/caniuse?apiName=waveform&apiName=lufs     # 重复传参
-GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
+GET /api/caniuse?apiName=waveform&apiName=loudnorm_version_2     # 重复传参
+GET /api/caniuse?apiName=waveform,loudnorm_version_2             # 逗号分隔
 ```
 
 | 参数 | 必填 | 说明 |
@@ -36,6 +36,16 @@ GET /api/caniuse?apiName=waveform,lufs             # 逗号分隔
 **能力清单与含义以代码为准**：见 `src/routes/caniuse.ts` 的 `SUPPORTED_CAPABILITIES`。每个能力在该文件中都带有注释，写明它的含义、相关接口/实现位置（若有专门文档也会点名）。
 
 新增能力时，在 `SUPPORTED_CAPABILITIES` 里加名字，并在同文件用注释写清含义与对应实现，确保接口确实可用。本文档只描述框架与用法，不再逐条罗列能力，避免和代码注释重复、过期。
+
+### 示例：扫描日志增量 (`scan_log_delta`)
+
+`scan_log_delta` 表示服务器通过 Socket.IO 下发的扫描事件是**增量**而不是全量快照：
+
+- `SCAN_MAIN_LOGS` / `SCAN_RESULTS` / `SCAN_FAILED_TASKS` 携带单条 `[entry]` 且带 `append: true`；
+- `SCAN_TASKS` 新增/更新为 `{ tasks: [task], append: true }`，删除为 `{ tasks: [], removed: [rjcode] }`；
+- `SCAN_INIT_STATE` 仍会回放一份有上限的快照（mainLogs/results 各 1000、failedTasks 200、单任务日志 100）。
+
+客户端探测到 `supported === true` 时按 `append` / `removed` 追加/删除；为 `false` 时按旧行为把 `SCAN_*` 数组当成全量快照替换。服务端实现见 `src/filesystem/scannerLogger.ts` 与 `src/filesystem/workScanQueue.ts`，前端参考 kikoeru-quasar 的 `Scanner.vue`（同时兼容两种语义）。
 
 ## 客户端用法建议
 
