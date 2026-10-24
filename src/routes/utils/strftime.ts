@@ -6,8 +6,23 @@
  * Week number (%V) code based on Taco van den Broek's prototype:
  * http://techblog.procurios.nl/k/news/view/33796/14863/calculate-iso-8601-week-and-year-in-javascript.html
  */
-export default function strftime(sFormat: string, date?: Date) {
-  if (!(date instanceof Date)) date = new Date();
+export default function strftime(sFormat: string, value?: Date | string | number) {
+  // SQLite 的 CURRENT_TIMESTAMP 是 UTC 字符串（"YYYY-MM-DD HH:MM:SS"）。
+  // 旧实现遇到非 Date 会直接使用当前时间，导致「我的进度」里的时间显示为请求时刻。
+  let date: Date;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === 'string') {
+    const text = value.trim();
+    const sqliteUtc = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(text);
+    date = new Date(sqliteUtc ? text.replace(' ', 'T') + 'Z' : text);
+  } else if (typeof value === 'number') {
+    date = new Date(value);
+  } else {
+    date = new Date();
+  }
+  if (isNaN(date.getTime())) date = new Date();
+
   var nDay = date.getDay(),
     nDate = date.getDate(),
     nMonth = date.getMonth(),
@@ -37,7 +52,7 @@ export default function strftime(sFormat: string, date?: Date) {
       '%C': Math.floor(nYear/100),
       '%d': zeroPad(nDate, 2),
       '%e': nDate,
-      '%F': date.toISOString().slice(0,10),
+      '%F': `${nYear}-${zeroPad(nMonth+1, 2)}-${zeroPad(nDate, 2)}`,
       '%G': getThursday().getFullYear(),
       '%g': (getThursday().getFullYear() + '').slice(2),
       '%H': zeroPad(nHour, 2),
