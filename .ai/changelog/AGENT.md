@@ -1,4 +1,6 @@
-# .ai/changelog 说明(Changelog 约定)
+# .ai/changelog AGENT 说明（Changelog 约定）
+
+> 本文件原名 `README.md`，现更名为 `AGENT.md`，供 agent 直接读取并执行。
 
 ## 用途
 
@@ -44,7 +46,7 @@
 
 ## 续写流程(agent 指引)
 
-1. 读本 README;用 `date '+%Y-%m-%d'` 取当天日期,检查 `.ai/changelog/` 下是否存在今天的 `YYYY-MM-DD.md`。
+1. 读本 AGENT;用 `date '+%Y-%m-%d'` 取当天日期,检查 `.ai/changelog/` 下是否存在今天的 `YYYY-MM-DD.md`。
 2. 用 `git log --since="<今天 00:00>" --pretty=format:'%h %ad %s' --date=format:'%Y-%m-%d %H:%M'` 拉取当天提交,结合会话上下文提炼改动点。
 3. 已有当天文件 → 在对应分类小节顶部追加新条目;不存在 → 按模板新建当天文件。
 4. **跨午夜提醒**:一次连续会话可能跨过 00:00。**每次落盘前都要重新 `date`**;不要因为「上一次写的是昨天的文件」就继续追加到昨天——按当前日期新建/追加当天的文件(日期以 `date` 的输出和 `git log` 的提交时间为准)。
