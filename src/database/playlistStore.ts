@@ -151,13 +151,25 @@ export async function getPlaylistWorks(username: string, playlistId: number): Pr
   const playlist = await knex('t_playlist').where({ id: playlistId }).andWhere('user_name', username).first('id');
   if (!playlist) throw new PlaylistError(404, '播放列表不存在');
 
+  // 播放列表作品同样带上当前用户的最近播放历史，客户端才能显示上次播放进度。
+  const histroySubQuery = knex('t_play_histroy')
+    .select([
+      't_play_histroy.work_id',
+      't_play_histroy.state AS state',
+      't_play_histroy.updated_at AS play_updated_at',
+    ])
+    .where('t_play_histroy.user_name', username).as('histroy');
+
   return knex('staticMetadata')
     .select([
       'staticMetadata.*',
       'pw.position AS playlistPosition',
       'pw.added_at AS addedAt',
+      'histroy.state',
+      'histroy.play_updated_at',
     ])
     .join('r_playlist_work as pw', 'pw.work_id', 'staticMetadata.id')
+    .leftJoin(histroySubQuery, 'histroy.work_id', 'staticMetadata.id')
     .where('pw.playlist_id', playlistId)
     .orderBy([
       { column: 'pw.position', order: 'asc' },

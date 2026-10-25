@@ -43,7 +43,11 @@ export default function normalize(works: object[], options: { dateOnly?: boolean
 
     if (record.hasOwnProperty("state")) {
       record.state = ensureIsJsonObject(record.state);
-      record.play_updated_at = strftime('%F', record.play_updated_at as unknown as Date);
+      // 播放列表 / 进度列表用 left join 历史，没有历史时 play_updated_at 为 null，
+      // 不要用当前时间兜底，否则会伪造一个「最近播放时间」。
+      if (record.play_updated_at) {
+        record.play_updated_at = strftime('%F', record.play_updated_at as unknown as Date);
+      }
     }
     if (record.hasOwnProperty("review_updated_at")) {
       record.review_updated_at = strftime('%F %H:%M:%S', record.review_updated_at as unknown as Date);

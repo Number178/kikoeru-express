@@ -991,13 +991,32 @@ const getWorksWithReviews = async ({username = '', limit = 1000, offset = 0, ord
   .join('t_work', 't_work.id', 't_review.work_id')
   .where('t_review.user_name', username).as('userrate');
 
+  // 进度列表也带上最近播放历史：前端可显示「已播放 / 队列总时长」。
+  const histroySubQuery = knex('t_play_histroy')
+    .select([
+      't_play_histroy.work_id',
+      't_play_histroy.state AS state',
+      't_play_histroy.updated_at AS play_updated_at',
+    ])
+    .where('t_play_histroy.user_name', username).as('histroy');
+
   if (orderBy == "updated_at") {
     // 这里排序应该是按照review updated_at时间，注意t_work/staticMetadata中也有updated_at
     orderBy = "review_updated_at";
   }
   let query = () => knex('staticMetadata')
-    .select(['staticMetadata.*', 'userrate.userRating', 'userrate.review_text', 'userrate.progress', 'review_updated_at', 'userrate.user_name'])
+    .select([
+      'staticMetadata.*',
+      'userrate.userRating',
+      'userrate.review_text',
+      'userrate.progress',
+      'review_updated_at',
+      'userrate.user_name',
+      'histroy.state',
+      'histroy.play_updated_at',
+    ])
     .join(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id')
+    .leftJoin(histroySubQuery, 'histroy.work_id', 'staticMetadata.id')
     .orderBy(orderBy, sortOption).orderBy([{ column: 'release', order: 'desc'}, { column: 'id', order: 'desc' }]);
 
   if (filter) {
