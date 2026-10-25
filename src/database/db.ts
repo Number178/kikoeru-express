@@ -128,6 +128,13 @@ async function fixDatabase(){
     console.error('修复数据库失败', error);
   }
 
+  // 旧库 t_review.work_id 是 varchar：修复 number 绑定产生的 "1144225.0" 重复行。
+  try {
+    await repairReviewWorkIds();
+  } catch (error) {
+    console.error('修复 t_review.work_id 失败', error);
+  }
+
   // D4：确保 staticMetadata 视图带 total_duration（t_track.duration 汇总）。
   // 老库没有新增 migration，靠这里每次启动幂等补齐；建库路径由 schema.ts 直接包含。
   try {
@@ -870,25 +877,100 @@ const deleteUser = (users: UserRecord[]) => knex.transaction(trx => trx('t_user'
   .del());
 
 
+/**
+ * 旧版本 t_review.work_id 是 varchar；把 JS number 绑定到 TEXT 列会存成 "1144225.0"。
+ * 统一成不带小数的字符串，既能让 UPDATE 命中老行，也能兼容新库的 bigint 列。
+ */
+function canonicalReviewWorkId(workid: number | string): string {
+  const numeric = Number(workid);
+  return Number.isFinite(numeric) ? String(Math.trunc(numeric)) : String(workid);
+}
+
+function timestampMs(value: unknown): number {
+  if (value instanceof Date) return value.getTime();
+  if (value === null || value === undefined) return 0;
+  const text = String(value);
+  const parsed = new Date(text.includes('T') ? text : text.replace(' ', 'T') + 'Z');
+  return isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
+
+/**
+ * 修复旧库 t_review 的 "1144225.0" 重复行：合并到无小数的 canonical work_id。
+ * 旧库的 work_id 是 varchar，number 绑定进来会存成带 .0 的文本，导致同一作品
+ * 在新旧两个主键值下各有一行，进度筛选会同时命中。
+ */
+async function repairReviewWorkIds(): Promise<void> {
+  let rows: Array<Record<string, unknown>>;
+  try {
+    rows = await knex('t_review')
+      .select('user_name', 'work_id', 'rating', 'review_text', 'progress', 'created_at', 'updated_at')
+      .whereRaw("work_id LIKE '%.0'");
+  } catch (err) {
+    console.error('检查 t_review.work_id 失败', err);
+    return;
+  }
+  let fixed = 0;
+  for (const row of rows) {
+    const rawWorkId = String(row.work_id);
+    const canonical = canonicalReviewWorkId(rawWorkId);
+    if (canonical === rawWorkId) continue;
+    try {
+      const existing = await knex('t_review')
+        .where({ user_name: row.user_name, work_id: canonical })
+        .first();
+      await knex.transaction(async (trx) => {
+        if (!existing) {
+          await trx('t_review')
+            .where({ user_name: row.user_name, work_id: rawWorkId })
+            .update({ work_id: canonical });
+          return;
+        }
+        const rowNewer = timestampMs(row.updated_at) >= timestampMs(existing.updated_at);
+        const newer = rowNewer ? row : existing;
+        const older = rowNewer ? existing : row;
+        const merged = {
+          user_name: row.user_name,
+          work_id: canonical,
+          rating: (newer.rating === null || newer.rating === undefined) ? older.rating : newer.rating,
+          review_text: (newer.review_text === null || newer.review_text === undefined) ? older.review_text : newer.review_text,
+          progress: (newer.progress === null || newer.progress === undefined) ? older.progress : newer.progress,
+          created_at: older.created_at || newer.created_at,
+          updated_at: newer.updated_at || older.updated_at,
+        };
+        await trx('t_review')
+          .where({ user_name: row.user_name })
+          .whereIn('work_id', [rawWorkId, canonical])
+          .del();
+        await trx('t_review').insert(merged);
+      });
+      fixed++;
+    } catch (err) {
+      console.error(`修复 t_review.work_id=${rawWorkId} 失败`, err);
+    }
+  }
+  if (fixed > 0) console.log(`修复 t_review 旧版 work_id 重复行: ${fixed} 条`);
+}
+
 // 添加星标或评语或进度
-const updateUserReview = async (username: string, workid: number, rating: number, review_text = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
+const updateUserReview = async (username: string, workid: number | string, rating: number, review_text = '', progress = '', starOnly = true, progressOnly= false) => knex.transaction(async(trx) => {
+    const workId = canonicalReviewWorkId(workid);
     //UPSERT
     if (starOnly) {
-      await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workid]);
-      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);`, [username, workid, rating]);
+      await trx.raw('UPDATE t_review SET rating = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, username, workId]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating) VALUES (?, ?, ?);`, [username, workId, rating]);
     } else if (progressOnly) {
-      await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workid]);
-      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);`, [username, workid, progress]);
+      await trx.raw('UPDATE t_review SET progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [progress, username, workId]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, progress) VALUES (?, ?, ?);`, [username, workId, progress]);
     } else {
-      await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, review_text, progress, username, workid]);
-      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);`, [username, workid, rating, review_text, progress]);
+      await trx.raw('UPDATE t_review SET rating = ?, review_text = ?, progress = ?, updated_at = CURRENT_TIMESTAMP WHERE user_name = ? AND work_id = ?;', [rating, review_text, progress, username, workId]);
+      await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_review (user_name, work_id, rating, review_text, progress) VALUES (?, ?, ?, ?, ?);`, [username, workId, rating, review_text, progress]);
     }
 });
 
 // 删除星标、评语及进度
-const deleteUserReview = (username: string, workid: number) => knex.transaction(trx => trx('t_review')
+const deleteUserReview = (username: string, workid: number | string) => knex.transaction(trx => trx('t_review')
   .where('user_name', '=', username)
-  .andWhere('work_id', '=', workid)
+  .andWhere('work_id', '=', canonicalReviewWorkId(workid))
   .del());
 
 interface GetWorksWithReviewsParams {
