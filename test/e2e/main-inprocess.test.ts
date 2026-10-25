@@ -1,21 +1,9 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import net from 'net';
-import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { main } from '../../src/app';
 import { config } from '../../src/config';
-
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as AddressInfo;
-      srv.close(() => resolve(port));
-    });
-  });
-}
+import { getFreeFetchSafePort } from '../helpers/ports';
 
 describe('main（进程内，覆盖 initDatabase + initProviders + runServer）', () => {
   let server: Server | null = null;
@@ -24,7 +12,7 @@ describe('main（进程内，覆盖 initDatabase + initProviders + runServer）'
   });
 
   it('main() 启动后可响应 /api/health', async () => {
-    const port = await getFreePort();
+    const port = await getFreeFetchSafePort();
     const prevPort = config.listenPort;
     config.listenPort = port;
     try {

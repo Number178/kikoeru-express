@@ -1,21 +1,10 @@
 import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
-import net from 'net';
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { makeApp, runServer } from '../../src/app';
 import { config } from '../../src/config';
-
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as AddressInfo;
-      srv.close(() => resolve(port));
-    });
-  });
-}
+import { getFreeFetchSafePort } from '../helpers/ports';
 
 function listenOnServer(server: Server): Promise<AddressInfo> {
   return new Promise((resolve) => {
@@ -33,7 +22,7 @@ describe('runServer（进程内，覆盖 app.js 的启动逻辑）', () => {
   });
 
   async function startOnce(blockRemote: boolean): Promise<number> {
-    const port = await getFreePort();
+    const port = await getFreeFetchSafePort();
     const prevPort = config.listenPort;
     const prevBlock = config.blockRemoteConnection;
     config.listenPort = port;

@@ -4,12 +4,13 @@
  */
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'http';
 import express from 'express';
-import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { config } from '../../src/config';
 import { initDatabase } from '../../src/database/init';
 import { getJson, postJson } from '../helpers/http';
+import { listenOnFetchSafePort } from '../helpers/ports';
 
 config.auth = true;
 
@@ -23,10 +24,9 @@ describe('auth 模块 config.auth=true 时的 JWT 中间件', () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', authRouter);
-    server = await new Promise<Server>((resolve) => {
-      const s = app.listen(0, '127.0.0.1', () => resolve(s));
-    });
-    baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port;
+    server = http.createServer(app);
+    const port = await listenOnFetchSafePort(server);
+    baseUrl = 'http://127.0.0.1:' + port;
   });
 
   after(async () => {

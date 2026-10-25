@@ -1,6 +1,6 @@
 /** 进程内 HTTP mock server，供 syncer / browse openlist 等需要外部 host 的用例。 */
 import http from 'http';
-import type { AddressInfo } from 'net';
+import { listenOnFetchSafePort } from './ports';
 
 export interface MockServer {
   url: string;
@@ -11,8 +11,8 @@ export async function startMockServer(
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
 ): Promise<MockServer> {
   const server = http.createServer(handler);
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
-  const { port } = server.address() as AddressInfo;
+  // 用 fetch 访问，端口不能落在坏端口上（见 helpers/ports.ts）
+  const port = await listenOnFetchSafePort(server);
   return {
     url: 'http://127.0.0.1:' + port,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),

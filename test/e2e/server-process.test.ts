@@ -2,22 +2,10 @@ import { describe, it, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'child_process';
 import type { ChildProcess } from 'child_process';
-import net from 'net';
-import type { AddressInfo } from 'net';
 import path from 'path';
 import { TEST_ROOT } from '../setup/isolate';
 import { waitFor } from '../helpers/wait';
-
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as AddressInfo;
-      srv.close(() => resolve(port));
-    });
-  });
-}
+import { getFreeFetchSafePort } from '../helpers/ports';
 
 describe('E2E：真实进程启动', () => {
   let child: ChildProcess | null = null;
@@ -31,7 +19,7 @@ describe('E2E：真实进程启动', () => {
   });
 
   it('node dist-test/src/app.js 能启动并响应 /api/health', async () => {
-    const port = await getFreePort();
+    const port = await getFreeFetchSafePort();
     const appPath = path.resolve(process.cwd(), 'dist-test/src/app.js');
 
     child = spawn(process.execPath, [appPath], {
