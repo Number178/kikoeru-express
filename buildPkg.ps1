@@ -31,8 +31,11 @@ if (Test-Path -Path $zipFileName)
 }
 Compress-Archive -Path $DIST_FOLDER -DestinationPath $zipFileName
 
-# Copy 测试文件
-Copy-Item -Path .\package\test_config -Destination $DIST_FOLDER\config -Recurse
+# Copy 测试配置（放在仓库外的 ..\test-data 下，避免被 git clean / 清目录脚本连带删掉）
+if (-not (Test-Path -Path ..\test-data\test_config -PathType Container)) {
+    throw '找不到测试配置目录 ..\test-data\test_config'
+}
+Copy-Item -Path ..\test-data\test_config -Destination $DIST_FOLDER\config -Recurse
 
 # Open the distribution folder in Explorer
 Invoke-Item -Path $DIST_FOLDER
