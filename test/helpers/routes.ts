@@ -14,6 +14,7 @@ import syncerRouter from '../../src/routes/syncer';
 import scanRouter from '../../src/routes/scan';
 import browseRouter from '../../src/routes/browse';
 import caniuseRouter from '../../src/routes/caniuse';
+import workFilesRouter from '../../src/routes/workFiles';
 import metadataRouter from '../../src/routes/metadata';
 import indexRouter from '../../src/routes/index';
 
@@ -43,6 +44,7 @@ const MOUNTS: Array<[string, Router]> = [
   ['/api/scan', scanRouter],
   ['/api/browse', browseRouter],
   ['/api/caniuse', caniuseRouter],
+  ['/api/files', workFilesRouter],
   ['/api', metadataRouter],
   ['/api', indexRouter],
 ];

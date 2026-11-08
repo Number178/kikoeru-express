@@ -93,6 +93,19 @@ const SUPPORTED_CAPABILITIES = new Set([
    * false 时隐藏入口。列表只存作品引用，不提供列表级播放。
    */
   'playlists',
+
+  /**
+   * work_files —— 作品内文件管理（仅本地媒体库）。
+   * 相关实现：
+   *   - src/routes/workFiles.ts：`GET /api/files/:id/tree|download|content`、
+   *     `POST /api/files/:id/rename|mkdir|move|copy|delete|upload|fix-gbk`；
+   *   - src/filesystem/workFileManager.ts：路径安全、磁盘操作、t_track/t_translate_task 路径对账、
+   *     GBK 乱码预览与修复。
+   * 客户端用法：supported=true 且 `GET /api/work/:id/fileinfo` 的 writable=true 时，
+   * 在作品文件树右键菜单显示重命名/新建文件夹/移动/拷贝/删除/上传/修复 GBK。
+   * 远程媒体库返回 501（remoteReadonly=true），客户端应隐藏或禁用入口。
+   */
+  'work_files',
 ]);
 
 router.get('/',

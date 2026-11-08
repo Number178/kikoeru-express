@@ -15,6 +15,7 @@ import metadata from './metadata';
 import scan from './scan';
 import browse from './browse';
 import caniuse from './caniuse';
+import workFiles from './workFiles';
 
 // Health check endpoint
 router.get('/health', (req: express.Request, res: express.Response) => {
@@ -41,6 +42,7 @@ router.use('/syncer', syncer);
 router.use('/scan', scan);
 router.use('/browse', browse);
 router.use('/caniuse', caniuse);
+router.use('/files', workFiles);
 router.use('/', metadata);
 
 export default router;

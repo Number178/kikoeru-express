@@ -455,17 +455,21 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
   // 插入文件夹
   tracks.forEach((track: TrackItem) => {
     let fatherFolder = tree;
+    let parentRel = '';
     const folderList = splitPathFolders(track.subtitle);
     folderList.forEach((folderName: string) => {
+      const folderRel = path.posix.join(parentRel, folderName);
       const index = fatherFolder.findIndex(item => item.type === 'folder' && item.title === folderName);
       if (index === -1) {
         fatherFolder.push({
           type: 'folder',
           title: folderName,
+          relPath: folderRel,
           children: []
         });
       }
       fatherFolder = fatherFolder.find(item => item.type === 'folder' && item.title === folderName).children;
+      parentRel = folderRel;
     });
   });
 
@@ -506,6 +510,7 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
         hash: track.hash,
         title: track.title,
         subtitle: track.subtitle,
+        relPath: track.relPath,
         workTitle,
         mediaStreamUrl: textStreamBaseUrl,
         mediaDownloadUrl: textDownloadBaseUrl
@@ -516,6 +521,7 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
         hash: track.hash,
         title: track.title,
         subtitle: track.subtitle,
+        relPath: track.relPath,
         workTitle,
         mediaStreamUrl,
         mediaDownloadUrl
@@ -526,6 +532,7 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
         hash: track.hash,
         title: track.title,
         subtitle: track.subtitle,
+        relPath: track.relPath,
         workTitle,
         mediaStreamUrl,
         mediaDownloadUrl
@@ -536,6 +543,7 @@ const toTree = (tracks: Array<{ title: string; subtitle: string | null; hash: st
         hash: track.hash,
         title: track.title,
         subtitle: track.subtitle,
+        relPath: track.relPath,
         duration: track.duration,
         workTitle,
         mediaStreamUrl,
@@ -714,7 +722,7 @@ export interface ScanFolder {
   code: string;
 }
 /** Tree node used by toTree */
-interface TreeNode {
+export interface TreeNode {
   type: 'folder' | 'text' | 'image' | 'other' | 'audio';
   title: string;
   subtitle?: string | null;
@@ -725,6 +733,19 @@ interface TreeNode {
   mediaDownloadUrl?: string;
   children?: TreeNode[];
   important?: boolean;
+  /**
+   * 相对作品目录的 POSIX 路径（作品根为空字符串）。
+   * 文件节点来自 t_track.rel_path；文件夹节点由 toTree / 文件树接口按层级拼出。
+   */
+  relPath?: string;
+  /** 文件大小（字节），仅文件树接口会带 */
+  size?: number;
+  /** 是否未登记进 t_track（下载/预览走 /api/files/:id/...） */
+  untracked?: boolean;
+  /** 文件管理下载地址（所有磁盘文件都提供） */
+  downloadUrl?: string;
+  /** 文件管理内联预览地址（所有磁盘文件都提供） */
+  contentUrl?: string;
 }
 
 /** Input track item for toTree */
@@ -1049,6 +1070,8 @@ export {
   rowsMissingDuration,
   fixGBKShiftJISEncodingBug,
   supportedMediaExtList,
+  supportedSubtitleExtList,
+  supportedImageExtList,
   audioLyricMatchLevel,
   ensureIsJsonObject,
   parseWorkMemo,
