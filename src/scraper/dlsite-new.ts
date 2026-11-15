@@ -83,15 +83,33 @@ export { defaultNVA };
 const TITLE_PATTERN = / \[.+\] \| DLsite$/;
 const RELEASE_PATTERN = /\d{4}-\d{2}-\d{2}/;
 
+/**
+ * DLsite translation_info.lang → DLsite locale。
+ * 翻译作品只有在 locale 与译文语言一致时才会返回译文标题；
+ * 否则返回的是日文原名（如 RJ01513234 的 CHI_HANT 作品在 ja-jp/zh-cn 下仍是日文标题）。
+ */
+const translationLangToLocaleLangMap = new Map([
+  [`CHI_HANS`, `zh-cn`],
+  [`CHI_HANT`, `zh-tw`],
+]);
+
+/**
+ * 将 translation_info.lang 转换成抓取 static 时该用的 locale。
+ * 无法映射时回退 defaultLang（通常是 config.tagLanguage）。
+ */
+export function translationLangToLocaleLang(transLang: string | null | undefined, defaultLang: string): string {
+  return (transLang && translationLangToLocaleLangMap.get(transLang)) || defaultLang;
+}
+
 // ============================================================
 // URL 模板构建（可扩展）
 // ============================================================
 
-/** 构建默认 static URL 模板列表 */
-function getDefaultStaticUrlTemplates(): string[] {
+/** 构建默认 static URL 模板列表；locale 决定标题/标签的显示语言 */
+function getDefaultStaticUrlTemplates(locale: string = config.tagLanguage): string[] {
   return [
-    `https://www.dlsite.com/maniax/api/=/product.json?workno={code}&locale=${config.tagLanguage}`,
-    `${config.kikoeruMetaServerUrl}/api/static/{code}?locale=${config.tagLanguage}`,
+    `https://www.dlsite.com/maniax/api/=/product.json?workno={code}&locale=${locale}`,
+    `${config.kikoeruMetaServerUrl}/api/static/{code}?locale=${locale}`,
   ];
 }
 
@@ -101,6 +119,25 @@ function getDefaultDynamicUrlTemplates(): string[] {
     `https://www.dlsite.com/maniax-touch/product/info/ajax?product_id={code}&locale=${config.tagLanguage}`,
     `${config.kikoeruMetaServerUrl}/api/dynamic/{code}?locale=${config.tagLanguage}`,
   ];
+}
+
+/**
+ * 给请求配置补上 locale cookie。
+ * DLsite 认 URL 上的 ?locale=；自建 KikoeruMeta 镜像只从 Cookie 读取 locale（见 kikoeru-meta
+ * `parseCookie(cookieStr, "locale")`）。两者都带上才能保证直连和镜像回退拿到同一语言的标题。
+ */
+function withLocaleCookie(
+  requestConfig: Record<string, unknown> | undefined,
+  locale: string,
+): Record<string, unknown> {
+  const headers = (requestConfig?.headers as Record<string, string> | undefined) ?? {};
+  return {
+    ...(requestConfig ?? {}),
+    headers: {
+      ...headers,
+      cookie: `locale=${locale}`,
+    },
+  };
 }
 
 // ============================================================
@@ -180,17 +217,25 @@ async function fetchWithMultiUrlRetry<T>(
  * @param code              作品番号，如 "RJ128949"
  * @param extraUrlTemplates  额外的 URL 模板（追加在默认模板之后）
  * @param requestConfig      额外 axios 请求配置
+ * @param locale            请求 locale，默认 config.tagLanguage；
+ *                          翻译作品应传译文语言对应的 locale（见 translationLangToLocaleLang）
  */
 export async function newDLSiteStatic(
   code: string,
   extraUrlTemplates?: string[],
   requestConfig?: Record<string, unknown>,
+  locale?: string,
 ): Promise<DLSiteStaticWorkData> {
+  const staticLocale = locale || config.tagLanguage;
   const templates = [
-    ...getDefaultStaticUrlTemplates(),
+    ...getDefaultStaticUrlTemplates(staticLocale),
     ...(extraUrlTemplates || []),
   ];
-  const arr = await fetchWithMultiUrlRetry<DLSiteStaticWorkData[]>(code, templates, requestConfig);
+  const arr = await fetchWithMultiUrlRetry<DLSiteStaticWorkData[]>(
+    code,
+    templates,
+    withLocaleCookie(requestConfig, staticLocale),
+  );
   return arr[0];
 }
 
@@ -299,7 +344,11 @@ async function getTranslationInfo(
  *
  * @returns parent 的原始 static 响应，失败返回 null
  */
-async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkData | null> {
+async function tryParentStaticFallback(
+  id: number,
+  extraUrlTemplates?: string[],
+  locale?: string,
+): Promise<DLSiteStaticWorkData | null> {
   const rjcode = idNumberToCode(id);
   const parentId = id - 1;
   const parentRjcode = idNumberToCode(parentId);
@@ -307,7 +356,7 @@ async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkData
   console.log(`[${rjcode}] 尝试通过 parent 作品 ${parentRjcode} (id=${parentId}) 获取 static 数据...`);
 
   try {
-    const data = await newDLSiteStatic(parentRjcode);
+    const data = await newDLSiteStatic(parentRjcode, extraUrlTemplates, undefined, locale);
     const childWorknos: string[] = data.translation_info?.child_worknos ?? [];
     if (!childWorknos.includes(rjcode)) {
       console.log(`[${rjcode}] parent ${parentRjcode} 的 child_worknos 不包含 ${rjcode}，放弃回退`);
@@ -334,18 +383,20 @@ async function tryParentStaticFallback(id: number): Promise<DLSiteStaticWorkData
  *
  * @param id                  作品内部 id（数字）
  * @param extraUrlTemplates   额外的 static URL 模板
+ * @param locale              static 请求 locale，默认 config.tagLanguage；翻译作品传译文语言对应的 locale
  */
 export async function newDLSiteStaticExtended(
   id: number,
   extraUrlTemplates?: string[],
+  locale?: string,
 ): Promise<DLSiteStaticWorkData> {
   const rjcode = idNumberToCode(id);
 
   try {
-    return await newDLSiteStatic(rjcode, extraUrlTemplates);
+    return await newDLSiteStatic(rjcode, extraUrlTemplates, undefined, locale);
   } catch (directErr) {
     console.log(`[${rjcode}] Static 元数据获取失败，尝试 parent 作品 (id-1) 回退...`);
-    const parentData = await tryParentStaticFallback(id);
+    const parentData = await tryParentStaticFallback(id, extraUrlTemplates, locale);
     if (parentData) return parentData;
 
     throw directErr;
@@ -450,6 +501,17 @@ export async function newScrapeWorkMetadataFromDLsite(
   // 1. 获取 dynamic 元数据
   const rawDynamic = await newDLSiteDynamicExtended(id);
   const translationInfo = await getTranslationInfo(id);
+
+  // 翻译作品的标题只在 locale 与译文语言一致时才是译文，否则 DLsite 返回日文原名。
+  // 例如 RJ01513234（CHI_HANT）在 ja-jp/zh-cn 下拿到的是日文标题，必须用 zh-tw 抓 static。
+  // 见 https://github.com/Number178/kikoeru-express/pull/26
+  const titleLocale = translationLangToLocaleLang(translationInfo.translation_lang, config.tagLanguage);
+  if (titleLocale !== config.tagLanguage) {
+    console.log(
+      `[${rjcode}] 翻译语言 ${translationInfo.translation_lang}，改用 locale=${titleLocale} 抓取 static 标题（配置 locale=${config.tagLanguage}）`,
+    );
+  }
+
   // newDLSiteDynamicExtended 无数据时返回 {}（不会是 falsy），所以这里不需要默认分支
   const dynamicMeta: DLSiteDynamicWorkMetadata = {
     dl_count: rawDynamic.dl_count ? String(rawDynamic.dl_count) : '0',
@@ -463,8 +525,8 @@ export async function newScrapeWorkMetadataFromDLsite(
     original_work_id: translationInfo.original_work_id,
   };
 
-  // 2. 获取 static 元数据
-  const staticData = await newDLSiteStaticExtended(id);
+  // 2. 获取 static 元数据（标题使用译文语言对应的 locale）
+  const staticData = await newDLSiteStaticExtended(id, undefined, titleLocale);
   const staticMeta = extractStaticWorkMetadata(id, rjcode, staticData);
 
   // 3. vas 回退：HVDB 补足 → N/A 默认
@@ -490,7 +552,7 @@ export async function newScrapeWorkMetadataFromDLsite(
       `[${rjcode}] 作品为翻译版 (original=${idNumberToCode(dynamicMeta.original_work_id)})，用原始作品社团信息替换`,
     );
     try {
-      const originalStaticResp = await newDLSiteStaticExtended(dynamicMeta.original_work_id);
+      const originalStaticResp = await newDLSiteStaticExtended(dynamicMeta.original_work_id, undefined, titleLocale);
       const originalStaticData = extractStaticWorkMetadata(dynamicMeta.original_work_id, idNumberToCode(dynamicMeta.original_work_id), originalStaticResp);
       staticMeta.circle = originalStaticData.circle;
     } catch (err) {
