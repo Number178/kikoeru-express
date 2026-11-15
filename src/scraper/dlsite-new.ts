@@ -503,7 +503,9 @@ export async function newScrapeWorkMetadataFromDLsite(
   const translationInfo = await getTranslationInfo(id);
 
   // 翻译作品的标题只在 locale 与译文语言一致时才是译文，否则 DLsite 返回日文原名。
-  // 例如 RJ01513234（CHI_HANT）在 ja-jp/zh-cn 下拿到的是日文标题，必须用 zh-tw 抓 static。
+  // 这会导致一个问题，比如本地kikoeru设置标签语言locale为zh-cn，那么所有请求都会以 locale=zh-cn 请求，当这样去请求一个繁体翻译作品的meta时，dlsite会因为locale和作品实际locale不一致，返回日文原名。
+  // 因此必须要用目标作品的译文信息（dlsite提供）匹配的locale去抓取作品才能抓到译文的标题。
+  // 例如 RJ01513234（CHI_HANT）在 zh-cn 下拿到的是日文标题，必须改用 zh-tw 抓 static。
   // 见 https://github.com/Number178/kikoeru-express/pull/26
   const titleLocale = translationLangToLocaleLang(translationInfo.translation_lang, config.tagLanguage);
   if (titleLocale !== config.tagLanguage) {
