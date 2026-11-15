@@ -712,7 +712,7 @@ const getWorksBy = (username: string, field?: "circle" | "tag" | "va", id?: stri
 };
 
 
-const AdvanceSearchCondType = {
+export const AdvanceSearchCondType = {
   UNKNOWN: 0,
   FUZZY: 1, // 全文模糊搜索，包括标题，
   VA: 2,

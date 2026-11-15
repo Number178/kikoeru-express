@@ -18,6 +18,7 @@ const ffmpegAvailable = hasFfmpeg();
 interface Family {
   originalId: number;
   translationId: number;
+  circleId: number;
   code: string;
 }
 
@@ -40,6 +41,7 @@ async function seedFamily(): Promise<Family> {
   return {
     originalId: original.workId,
     translationId,
+    circleId: original.circleId,
     code: idNumberToCode(original.workId),
   };
 }
@@ -124,5 +126,32 @@ describe('搜索统一：fuzzy 番号识别与聚合', { skip: ffmpegAvailable ?
     const ids = workIds(res.body);
     assert.ok(ids.includes(family.originalId));
     assert.ok(ids.includes(family.translationId), '旧客户端也应按 original_work_id 聚合');
+  });
+
+  it('旧 tag/va/circle works 接口也返回关联版本', async () => {
+    const family = await seedFamily();
+
+    const [tagId] = await knex('t_tag').insert({ name: 'unified-tag-' + family.translationId });
+    await knex('r_tag_work').insert({ tag_id: tagId, work_id: family.translationId });
+    const tagRes = await getJson(app.baseUrl + '/api/tags/' + tagId + '/works');
+    assert.equal(tagRes.status, 200);
+    const tagIds = workIds(tagRes.body);
+    assert.ok(tagIds.includes(family.originalId), 'tag 只打在翻译版上时也应带出原版');
+    assert.ok(tagIds.includes(family.translationId));
+
+    const vaId = 'unified-va-' + family.translationId;
+    await knex('t_va').insert({ id: vaId, name: 'unified-va-name-' + family.translationId });
+    await knex('r_va_work').insert({ va_id: vaId, work_id: family.translationId });
+    const vaRes = await getJson(app.baseUrl + '/api/vas/' + vaId + '/works');
+    assert.equal(vaRes.status, 200);
+    const vaIds = workIds(vaRes.body);
+    assert.ok(vaIds.includes(family.originalId), 'va 只打在翻译版上时也应带出原版');
+    assert.ok(vaIds.includes(family.translationId));
+
+    const circleRes = await getJson(app.baseUrl + '/api/circles/' + family.circleId + '/works');
+    assert.equal(circleRes.status, 200);
+    const circleIds = workIds(circleRes.body);
+    assert.ok(circleIds.includes(family.originalId));
+    assert.ok(circleIds.includes(family.translationId));
   });
 });

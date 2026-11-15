@@ -4,7 +4,7 @@ import express from 'express';
 const router = express.Router();
 import { param, query } from 'express-validator';
 import {
-  advanceSearch, countQuery, getLabels, getMetadata, getWorkMetadata, getWorksBy,
+  advanceSearch, AdvanceSearchCondType, countQuery, getLabels, getMetadata, getWorkMetadata, getWorksBy,
   keywordToSearchConditions, knex, lyricFilter, nsfwFilter, removeWork, setWorkMemo,
   uncensorDlsiteTags, updateWorkLocalLyricStatus,
 } from '../database/db';
@@ -287,7 +287,15 @@ router.get('/:field(circle|tag|va)s/:id/works',
     const shuffleSeed = req.query.seed ? req.query.seed : 7;
 
     try {
-      const query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, getWorksBy(username, req.params.field as 'circle' | 'tag' | 'va', req.params.id as string)));
+      const field = req.params.field as 'circle' | 'tag' | 'va';
+      const conditionType = field === 'circle'
+        ? AdvanceSearchCondType.CIRCLE
+        : field === 'tag'
+          ? AdvanceSearchCondType.TAG
+          : AdvanceSearchCondType.VA;
+      const query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number,
+        advanceSearch([{ t: conditionType, d: req.params.id as string }], username)
+      ));
       const totalCount = await countQuery(query(), 'id');
 
       let works = null;
