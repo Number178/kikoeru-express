@@ -44,6 +44,16 @@ interface PartialWorkMeta {
   tags?: Array<{ id: number; name: string }>;
   vas?: Array<{ id: string; name: string }>;
   circle?: { id: number; name: string };
+  release?: string;
+  nsfw?: boolean;
+  dl_count?: number | string;
+  price?: number;
+  review_count?: number;
+  rate_count?: number;
+  rate_average_2dp?: number;
+  rate_count_detail?: unknown;
+  rank?: unknown;
+  original_work_id?: number;
   id?: number;
 }
 
@@ -287,13 +297,48 @@ const updateWorkMetadata = (work: WorkMeta, options: { includeVA?: boolean, incl
 });
 
 const customWorkMetadata = (workId: number, someMetadata: PartialWorkMeta) => knex.transaction(async (trx) => {
-  // 修改标题
-  if (someMetadata.title) {
-    await trx('t_work').where('id', '=', workId).update({title: someMetadata.title});
+  const workUpdate: Record<string, unknown> = {};
+  let hasEdit = false;
+
+  // ===== static / dynamic 标量字段 =====
+  if (typeof someMetadata.title === 'string' && someMetadata.title.trim()) {
+    workUpdate.title = someMetadata.title;
+    hasEdit = true;
+  }
+  if (typeof someMetadata.release === 'string') {
+    workUpdate.release = someMetadata.release;
+    hasEdit = true;
+  }
+  if (typeof someMetadata.nsfw === 'boolean') {
+    workUpdate.nsfw = someMetadata.nsfw;
+    hasEdit = true;
+  }
+  for (const field of ['dl_count', 'price', 'review_count', 'rate_count', 'rate_average_2dp'] as const) {
+    const value = someMetadata[field];
+    if (value === undefined || value === null || value === '') continue;
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      throw new Error(`${field} 不是有效数字`);
+    }
+    workUpdate[field] = num;
+    hasEdit = true;
+  }
+  if (someMetadata.rate_count_detail !== undefined) {
+    workUpdate.rate_count_detail = JSON.stringify(someMetadata.rate_count_detail);
+    hasEdit = true;
+  }
+  if (someMetadata.rank !== undefined) {
+    workUpdate.rank = someMetadata.rank === null ? null : JSON.stringify(someMetadata.rank);
+    hasEdit = true;
+  }
+  if (typeof someMetadata.original_work_id === 'number' && Number.isFinite(someMetadata.original_work_id)) {
+    workUpdate.original_work_id = someMetadata.original_work_id;
+    hasEdit = true;
   }
 
-  // 修改标签
+  // ===== 标签 =====
   if (someMetadata.tags) {
+    hasEdit = true;
     // 先删除原有标签关系
     await trx('r_tag_work').where('work_id', workId).del();
 
@@ -320,8 +365,9 @@ const customWorkMetadata = (workId: number, someMetadata: PartialWorkMeta) => kn
     }
   }
 
-  // 修改声优
+  // ===== 声优 =====
   if (someMetadata.vas) {
+    hasEdit = true;
     await trx('r_va_work').where('work_id', workId).del();
     for (const va of someMetadata.vas) {
       if (Number(va.id) === 0) va.id = nameToUUID(va.name); // 新增的声优需要强制设置一遍id
@@ -330,9 +376,13 @@ const customWorkMetadata = (workId: number, someMetadata: PartialWorkMeta) => kn
     } 
   }
 
-  // 修改社团
+  // ===== 社团 =====
   if (someMetadata.circle) {
+    hasEdit = true;
     const circle = someMetadata.circle;
+    if (!circle.name) {
+      throw new Error('社团名称不能为空');
+    }
 
     // id == 0，表示这个是新增的自定义社团，保证自定义的id为负数，和dlsite的正数id区分开来
     if (circle.id === 0) {
@@ -353,15 +403,15 @@ const customWorkMetadata = (workId: number, someMetadata: PartialWorkMeta) => kn
       await trx.raw(`${dbSpecifiedFunctionName.insertOrIgnore} INTO t_circle(id, name) VALUES (?, ?)`, [circle.id, circle.name]);
       console.log("exists circle: ", circle);
     }
-    
-    console.log("update circle data");
-    // 更新社团，并标记当前作品已经被自定义过，其他刷新meta的时候不要修改这个作品
-    await trx('t_work')
-    .where('id', '=', workId)
-    .update({
-      circle_id: circle.id,
-      is_custom_meta: 1,
-    });
+    workUpdate.circle_id = circle.id;
+  }
+
+  // 任何手动编辑都标记为自定义元数据，避免后续自动刷新覆盖用户改动
+  if (hasEdit) {
+    workUpdate.is_custom_meta = 1;
+  }
+  if (Object.keys(workUpdate).length > 0) {
+    await trx('t_work').where('id', '=', workId).update(workUpdate);
   }
 });
 

@@ -7,6 +7,8 @@ import fs from 'fs';
 
 import multer from 'multer';
 import { getCoverPath } from '../filesystem/utils';
+import { idNumberToCode } from '../filesystem/idConverter';
+import { newScrapeWorkMetadataFromDLsite } from '../scraper/dlsite-new';
 
 const router = express.Router();
 const upload = multer({ dest: os.tmpdir() });
@@ -25,6 +27,42 @@ router.post('/work/:id',
     } catch(err) {
       console.error(err);
       res.status(500).send({ error: "修改作品meta失败：" + err.message });
+    }
+  }
+);
+
+// 只拉取 DLsite 最新元数据供编辑页预览，不写数据库
+router.get('/work/:id/dlsite',
+  param('id').isInt(),
+  async function (req: express.Request, res: express.Response) {
+    if (!isValidRequest(req, res)) return;
+
+    const work_id = parseInt(req.params.id);
+    try {
+      const raw = await newScrapeWorkMetadataFromDLsite(work_id);
+      res.send({
+        id: work_id,
+        code: idNumberToCode(work_id),
+        title: raw.title || '',
+        circle: raw.circle || null,
+        tags: raw.tags || [],
+        vas: raw.vas || [],
+        release: raw.release || '',
+        nsfw: Boolean(raw.nsfw),
+        dl_count: Number(raw.dl_count) || 0,
+        price: Number(raw.price) || 0,
+        review_count: Number(raw.review_count) || 0,
+        rate_count: Number(raw.rate_count) || 0,
+        rate_average_2dp: Number(raw.rate_average_2dp) || 0,
+        rate_count_detail: raw.rate_count_detail || [],
+        rank: raw.rank || null,
+        original_work_id: raw.original_work_id ?? null,
+        translation_lang: raw.translation_lang ?? null,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).send({ error: '拉取 DLsite 元数据失败：' + err.message });
     }
   }
 );

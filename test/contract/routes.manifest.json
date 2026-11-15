@@ -17,6 +17,7 @@
   "GET /api/config/shared",
   "GET /api/cover/:id",
   "GET /api/credentials/users",
+  "GET /api/edit/work/:id/dlsite",
   "GET /api/files/:id/content",
   "GET /api/files/:id/download",
   "GET /api/files/:id/tree",
