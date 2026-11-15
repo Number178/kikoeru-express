@@ -58,7 +58,7 @@ interface PartialWorkMeta {
 }
 
 /** 高级搜索条件 */
-interface SearchCondition {
+export interface SearchCondition {
   t: number;
   d: string;
 }
@@ -720,22 +720,76 @@ const AdvanceSearchCondType = {
   CIRCLE: 4,
   CODE: 5,
 };
-// 高级搜索功能，支持多关键字聚合搜索
-function advanceSearch(conditions: SearchCondition[], username: string) {
+
+/** 高级搜索 fuzzy 条件：整串只包含 6–8 位数字，或 RJ/BJ/VJ/CC + 6–8 位数字时，自动按番号搜索 */
+const FUZZY_CODE_PATTERN = /^(RJ|BJ|VJ|CC)\d{6,8}$/i;
+const FUZZY_NUMBER_PATTERN = /^\d{6,8}$/;
+
+export function isCodeLikeFuzzySearch(value: string): boolean {
+  const text = String(value || '').trim();
+  return FUZZY_CODE_PATTERN.test(text) || FUZZY_NUMBER_PATTERN.test(text);
+}
+
+/** 构建番号/纯数字的 work 查询；无法识别时返回 null */
+function buildCodeWorkIdQuery(searchCode: string) {
+  const code = String(searchCode || '').trim();
+  let workIdQuery = knex('t_work').select('id as work_id');
+  if (/^(RJ|BJ|VJ|CC)\d+/i.test(code)) {
+    return workIdQuery.where('id', '=', codeToIdNumber(code));
+  }
+  if (/^\d+/.test(code)) {
+    const idNumber = parseInt(code);
+    workIdQuery = workIdQuery.where('id', '=', idNumber);
+    ID_TYPE_LIST.forEach((_, idTypeNumber) => {
+      if (idTypeNumber === 0) return;
+      workIdQuery = workIdQuery.orWhere('id', '=', idTypeNumber * idSplitter + idNumber);
+    });
+    return workIdQuery;
+  }
+  return null;
+}
+
+/**
+ * 把旧版普通搜索的裸关键字转换成单条高级搜索条件。
+ * 保留旧版行为：关键字任意位置出现 6–8 位数字时，按番号搜索；否则按 fuzzy 搜索。
+ */
+export function keywordToSearchConditions(keyword: string): SearchCondition[] {
+  const text = String(keyword || '').trim();
+  const legacyCodeMatch = /(RJ|BJ|VJ)?(\d{6,8})/i.exec(text);
+  if (legacyCodeMatch) {
+    return [{ t: AdvanceSearchCondType.CODE, d: legacyCodeMatch[0].toUpperCase() }];
+  }
+  return [{ t: AdvanceSearchCondType.FUZZY, d: text }];
+}
+
+// 高级搜索功能，支持多关键字聚合搜索；结果总是按 original_work_id 返回关联版本
+function advanceSearch(
+  conditions: SearchCondition[],
+  username: string,
+) {
+  // 只有单个 fuzzy 条件才允许“数字/番号退化成 CODE”，用于兼容旧版普通搜索请求；
+  // 多条件高级搜索中，fuzzy 条件应保持模糊匹配语义。
+  const allowFuzzyCodeFallback = conditions.length === 1;
   const intersectQueryList = [];
   for (let cond of conditions) {
     const data = cond.d;
     if (cond.t === AdvanceSearchCondType.FUZZY) {
+      const fuzzyText = String(data || '').trim();
+      if (allowFuzzyCodeFallback && isCodeLikeFuzzySearch(fuzzyText)) {
+        const codeWorkIdQuery = buildCodeWorkIdQuery(fuzzyText);
+        if (codeWorkIdQuery) intersectQueryList.push(codeWorkIdQuery);
+        continue;
+      }
+
       // 全文模糊搜索
-      // console.log("cond hit")
       // 构建模糊匹配，返回work_id query
-      const circleIdQuery = knex('t_circle').select('id').where('name', 'like', `%${data}%`);
-      const tagIdQuery = knex('t_tag').select('id').where('name', 'like', `%${data}%`);
-      const vaIdQuery = knex('t_va').select('id').where('name', 'like', `%${data}%`);
+      const circleIdQuery = knex('t_circle').select('id').where('name', 'like', `%${fuzzyText}%`);
+      const tagIdQuery = knex('t_tag').select('id').where('name', 'like', `%${fuzzyText}%`);
+      const vaIdQuery = knex('t_va').select('id').where('name', 'like', `%${fuzzyText}%`);
 
       const workIdQuery =
         knex('t_work').select('id as work_id') // 用work_id这个名字来统一所有搜索到的作品id
-          .where('title', 'like', `%${data}%`) // 作品标题名模糊匹配
+          .where('title', 'like', `%${fuzzyText}%`) // 作品标题名模糊匹配
           .orWhere('circle_id', 'in', circleIdQuery) // 社团名模糊匹配
           .union([
             knex('r_tag_work').select('work_id').where('tag_id', 'in', tagIdQuery), // 标签模糊匹配
@@ -743,7 +797,6 @@ function advanceSearch(conditions: SearchCondition[], username: string) {
           ]);
 
       intersectQueryList.push(workIdQuery);
-      // console.log("cond sql = ", workIdQuery.toString())
     } else if (cond.t === AdvanceSearchCondType.TAG) {
       // 标签id搜索
       const workIdQuery = knex('r_tag_work').select('work_id').where('tag_id', '=', data);
@@ -758,22 +811,8 @@ function advanceSearch(conditions: SearchCondition[], username: string) {
       intersectQueryList.push(workIdQuery);
     } else if (cond.t === AdvanceSearchCondType.CODE) {
       // 番号搜索
-      const searchCode = data;
-      let workIdQuery = knex('t_work').select('id as work_id');
-      if (/^(RJ|BJ|VJ|CC)\d+/i.test(searchCode)) { // search with RJ.../BJ.../VJ...
-        const idNumber = codeToIdNumber(searchCode);
-        workIdQuery = workIdQuery.where('id', '=', idNumber);
-      } else if (/^\d+/.test(searchCode)) { // search only with numbers
-        const idNumber = parseInt(searchCode);
-        workIdQuery = workIdQuery.where('id', '=', idNumber);
-        ID_TYPE_LIST.forEach((_, idTypeNumber) => {
-          if (idTypeNumber === 0) return;
-          workIdQuery = workIdQuery.orWhere('id', '=', idTypeNumber * idSplitter + idNumber);
-        });
-      } else {
-        continue; // do not add workIdQuery if searchCode is not whether RJ... or pure number
-      }
-      intersectQueryList.push(workIdQuery);
+      const workIdQuery = buildCodeWorkIdQuery(String(data || ''));
+      if (workIdQuery) intersectQueryList.push(workIdQuery);
     }
   }
 
@@ -783,68 +822,19 @@ function advanceSearch(conditions: SearchCondition[], username: string) {
     .where('t_review.user_name', username).as('userrate');
 
   // 最终返回的work数据源
-  let query = knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
+  const query = knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
     .leftJoin(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id');
 
-  // 关联作品搜索
-  const originalWorkIds = intersectQueryList.reduce(
-    // 将前面的多个查询条件通过andWhere叠加
-    (accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), 
-    knex('t_work').select('original_work_id'),
+  // 多个条件在 t_work.id 上取交集；没有条件时等价于全部作品
+  const matchedWorkIds = intersectQueryList.reduce(
+    (accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery),
+    knex('t_work').select('id'),
   );
-  const relatedWorkIds = query.andWhere("original_work_id", "in", originalWorkIds);
 
-  // const queryWithConditions = intersectQueryList.reduce((accQuery, idQuery) => accQuery.andWhere("id", "in", idQuery), query)
-  // console.log("advance search query = ", queryWithConditions.toString())
-  return relatedWorkIds;
+  // 按 original_work_id 返回同一原始作品的所有版本
+  const originalWorkIds = knex('t_work').select('original_work_id').where('id', 'in', matchedWorkIds);
+  return query.where('original_work_id', 'in', originalWorkIds);
 }
-
-/**
- * 根据关键字查询音声
- * @param {String} keyword
- */
-const getWorksByKeyWord = (username = 'admin', keyword: string) => {
-  const ratingSubQuery = knex('t_review')
-  .select(['t_review.work_id', 't_review.rating'])
-  .join('t_work', 't_work.id', 't_review.work_id')
-  .where('t_review.user_name', username).as('userrate');
-
-  const codeRegex = /(RJ|BJ|VJ)?(\d{6,8})/i;
-  const searchCode = keyword.match(codeRegex) ? keyword.match(codeRegex)[0].toUpperCase() : '';
-  if (searchCode) {
-    let query = knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
-        .leftJoin(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id');
-
-    if (/^[a-zA-Z]{2}/.test(searchCode)) { // search with RJ.../BJ.../VJ...
-      const idNumber = codeToIdNumber(searchCode);
-      query = query.where('id', '=', idNumber);
-    } else { // search only with numbers
-      const idNumber = parseInt(searchCode);
-      query = query.where('id', '=', idNumber);
-      ID_TYPE_LIST.forEach((_, idTypeNumber) => {
-        if (idTypeNumber === 0) return;
-        query = query.orWhere('id', '=', idTypeNumber * idSplitter + idNumber);
-      });
-    }
-    return query;
-  }
-
-  const circleIdQuery = knex('t_circle').select('id').where('name', 'like', `%${keyword}%`);
-
-  const tagIdQuery = knex('t_tag').select('id').where('name', 'like', `%${keyword}%`);
-  const vaIdQuery = knex('t_va').select('id').where('name', 'like', `%${keyword}%`);
-
-  const workIdQuery = knex('r_tag_work').select('work_id').where('tag_id', 'in', tagIdQuery).union([
-    knex('r_va_work').select('work_id').where('va_id', 'in', vaIdQuery)
-  ]);
-
-
-  return knex('staticMetadata').select(['staticMetadata.*', 'userrate.rating AS userRating'])
-    .leftJoin(ratingSubQuery, 'userrate.work_id', 'staticMetadata.id')
-    .where('title', 'like', `%${keyword}%`)
-    .orWhere('circle_id', 'in', circleIdQuery)
-    .orWhere('id', 'in', workIdQuery);
-};
 
 /**
  * 获取所有社团/标签/声优的元数据列表
@@ -1241,7 +1231,7 @@ async function countQuery(query: KnexQuery, column: string) {
 }
 
 export {
-  knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, getWorksByKeyWord, updateWorkMetadata,
+  knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, updateWorkMetadata,
   updateWorkLyricStatus,
   updateWorkLocalLyricStatus, updateWorkAILyricStatus,
   getLabels, getMetadata,

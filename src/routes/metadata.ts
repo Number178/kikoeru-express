@@ -5,7 +5,7 @@ const router = express.Router();
 import { param, query } from 'express-validator';
 import {
   advanceSearch, countQuery, getLabels, getMetadata, getWorkMetadata, getWorksBy,
-  getWorksByKeyWord, knex, lyricFilter, nsfwFilter, removeWork, setWorkMemo,
+  keywordToSearchConditions, knex, lyricFilter, nsfwFilter, removeWork, setWorkMemo,
   uncensorDlsiteTags, updateWorkLocalLyricStatus,
 } from '../database/db';
 import { config } from '../config';
@@ -231,18 +231,13 @@ router.get('/search', async (req: express.Request & { user?: { name: string, gro
   const shuffleSeed = req.query.seed ? req.query.seed : 7;
   
   try {
-    let query = null;
-    if (isAdvance) {
-      // 临时测试，如果keyword是json字符串，则强制进入高级测试内容
-      const conditions = JSON.parse(keyword);
-      // console.warn(`in advance mode(page = ${currentPage}), search for: `, conditions)
-      query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, 
-        advanceSearch(conditions, username)
-      ));
-    } else {
-      // console.warn("normal keyword search, keyword = ", keyword)
-      query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number, getWorksByKeyWord(username, keyword)));
-    }
+    // 新旧客户端统一走同一套搜索：旧客户端的裸关键字先转成单条条件
+    const conditions = isAdvance
+      ? JSON.parse(keyword)
+      : keywordToSearchConditions(keyword);
+    const query = () => lyricFilter(lyric as string, nsfwFilter(nsfw as number,
+      advanceSearch(conditions, username)
+    ));
 
     const totalCount = await countQuery(query(), 'id');
 

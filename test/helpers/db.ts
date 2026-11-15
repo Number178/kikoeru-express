@@ -28,6 +28,8 @@ export async function seedWorkWithTrack(input: {
     original_work_id: 0,
     track_max_seq: 0,
   });
+  // 与真实数据一致：没有原始作品的作品应指向自身，否则聚合搜索会把所有测试作品当成同一原始作品
+  await knex('t_work').where('id', '=', workId).update({ original_work_id: workId });
   const seq = 0;
   await knex('t_track').insert({
     work_id: workId,
