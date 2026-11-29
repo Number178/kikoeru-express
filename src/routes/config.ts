@@ -2,15 +2,26 @@ import _ from 'lodash';
 import express from 'express';
 const router = express.Router();
 import { config, setNewConfigValue, getSharedConfig, CREDENTIAL_PLACEHOLDER } from '../config';
+import { getWritebackConfig, hashWritebackKey, validWritebackKey } from '../auth/kikoetaWriteback';
 import { resolveTagName } from '../scraper/dlsite-tag-map';
 import { knex } from '../database/db';
 import { initProviders } from '../filesystem/backend/registry';
+
+/** 管理后台展示的回写开关状态（不返回密钥 hash） */
+function getWritebackStatus() {
+  const { enabled, keyHash, authMode } = getWritebackConfig(config);
+  return { enabled, hasKey: Boolean(keyHash), authMode };
+}
 
 const filterConfig = (_config: unknown, option = 'read') => {
   const currentConfig = config;
   const configClone = _.cloneDeep(_config) as Record<string, unknown>;
   delete configClone.md5secret;
   delete configClone.jwtsecret;
+  // 回写密钥只以 hasKey 的形式回给前端，永远不会带出 hash
+  delete configClone.kikoetaWritebackEnabled;
+  delete configClone.kikoetaWritebackAuth;
+  delete configClone.kikoetaWritebackKeyHash;
 
   // 媒体库凭据脱敏（读取时）
   const cloneRootFolders = configClone.rootFolders as Array<Record<string, unknown>> | undefined;
@@ -48,6 +59,39 @@ async function renameTagsToLanguage(tagLanguage: string): Promise<number> {
   return updated;
 }
 
+/**
+ * 处理管理后台提交的回写设置：
+ *  - key 为空表示沿用已有密钥（要取消密钥验证请把 authMode 设为 account）；
+ *  - 站点开启鉴权且要求密钥时，必须先有密钥才能保存。
+ * @returns 校验失败时返回 HTTP 状态码与提示，成功时返回 null
+ */
+function applyWritebackSettings(input: unknown, target: Record<string, unknown>): { status: number; error: string } | null {
+  const body = (input || {}) as { enabled?: unknown; authMode?: unknown; key?: unknown };
+  const current = getWritebackConfig(config);
+  const key = body.key === undefined || body.key === null ? '' : body.key;
+  const authMode = body.authMode === undefined || body.authMode === null
+    ? (validWritebackKey(key) ? 'account_and_key' : current.authMode)
+    : body.authMode;
+
+  if (typeof body.enabled !== 'boolean') return { status: 400, error: '请选择是否开启歌词回写。' };
+  if (authMode !== 'account' && authMode !== 'account_and_key') {
+    return { status: 400, error: '请选择有效的回写验证方式。' };
+  }
+  if (key !== '' && !validWritebackKey(key)) {
+    return { status: 400, error: '写回密钥必须是 16 位英文字母或数字。' };
+  }
+
+  const keyHash = key ? hashWritebackKey(key) : current.keyHash;
+  target.kikoetaWritebackEnabled = body.enabled;
+  target.kikoetaWritebackAuth = authMode;
+  target.kikoetaWritebackKeyHash = keyHash;
+
+  if (config.auth && body.enabled && authMode === 'account_and_key' && !keyHash) {
+    return { status: 400, error: '请设置 16 位写回密钥，或关闭密钥验证。' };
+  }
+  return null;
+}
+
 // 修改配置文件
 router.put('/admin', async (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
@@ -55,6 +99,14 @@ router.put('/admin', async (req: express.Request & { user?: { name: string, grou
       const newConfigValues = filterConfig(req.body.config, 'write') as Record<string, unknown>;
       const oldTagLanguage = config.tagLanguage;
       const newTagLanguage = newConfigValues.tagLanguage as string | undefined;
+
+      if (Object.prototype.hasOwnProperty.call(req.body || {}, 'kikoetaWriteback')) {
+        const invalid = applyWritebackSettings(req.body.kikoetaWriteback, newConfigValues);
+        if (invalid) {
+          res.status(invalid.status).send({ error: invalid.error });
+          return;
+        }
+      }
 
       // Note: setNewConfigValue uses Object.assign to merge new configs
       setNewConfigValue(newConfigValues);
@@ -65,9 +117,9 @@ router.put('/admin', async (req: express.Request & { user?: { name: string, grou
       // tagLanguage 变化时，同步更新 t_tag 表中的标签名
       if (newTagLanguage && newTagLanguage !== oldTagLanguage) {
         const updated = await renameTagsToLanguage(newTagLanguage);
-        res.send({ message: `保存成功，已根据 tagLanguage=${newTagLanguage} 更新 ${updated} 个标签名称.` });
+        res.send({ message: `保存成功，已根据 tagLanguage=${newTagLanguage} 更新 ${updated} 个标签名称.`, kikoetaWriteback: getWritebackStatus() });
       } else {
-        res.send({ message: '保存成功.' });
+        res.send({ message: '保存成功.', kikoetaWriteback: getWritebackStatus() });
       }
     } catch(err) {
       next(err);
@@ -96,7 +148,7 @@ router.post('/admin/refresh-tags', async (req: express.Request & { user?: { name
 router.get('/admin', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response, next: express.NextFunction) => {
   if (!config.auth || req.user.name === 'admin') {
     try {
-      res.send({ config: filterConfig(config, 'read') });
+      res.send({ config: filterConfig(config, 'read'), kikoetaWriteback: getWritebackStatus() });
     } catch(err) {
       next(err);
     }

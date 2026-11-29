@@ -1,0 +1,225 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import { startTestApp } from '../helpers/app';
+import type { TestApp } from '../helpers/app';
+import { getJson, jsonRequest } from '../helpers/http';
+import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
+import { knex } from '../../src/database/db';
+import { config } from '../../src/config';
+import { TEST_MEDIA_ROOT } from '../setup/isolate';
+
+let seq = 0;
+
+interface SeededWork {
+  workId: number;
+  workDir: string;
+  absDir: string;
+  absAudio: string;
+}
+
+/** 建作品目录 + 假音轨（回写只 lstat 音轨，不需要真实音频），并写入 t_work / t_track */
+async function seedWork(audioRelPath = 'track.mp3'): Promise<SeededWork> {
+  seq += 1;
+  const workDir = 'wb-route-' + seq + '-' + Date.now().toString(36);
+  const absDir = path.join(TEST_MEDIA_ROOT, workDir);
+  const absAudio = path.join(absDir, audioRelPath);
+  fs.mkdirSync(path.dirname(absAudio), { recursive: true });
+  fs.writeFileSync(absAudio, 'fake audio');
+
+  const seeded = await seedWorkWithTrack({
+    workDir,
+    relPath: audioRelPath,
+    ext: path.extname(audioRelPath),
+    duration: 0,
+    title: 'writeback work',
+  });
+  return { workId: seeded.workId, workDir, absDir, absAudio };
+}
+
+function saveLrc(app: TestApp, workId: number, body: unknown) {
+  return jsonRequest(app.baseUrl + '/api/media/save-lrc/' + workId, 'POST', body);
+}
+
+describe('media save-lrc 歌词回写（站点未开启鉴权）', () => {
+  let app: TestApp;
+
+  before(async () => { app = await startTestApp(); });
+  after(async () => { await app.close(); });
+
+  const withWriteback = async <T>(enabled: boolean, fn: () => Promise<T>): Promise<T> => {
+    const saved = config.kikoetaWritebackEnabled;
+    config.kikoetaWritebackEnabled = enabled;
+    try {
+      return await fn();
+    } finally {
+      config.kikoetaWritebackEnabled = saved;
+    }
+  };
+
+  it('回写默认关闭时返回 404 且不落盘', async () => {
+    const work = await seedWork();
+    const res = await saveLrc(app, work.workId, {
+      writePath: 'track.mp3.kikoeta.lrc',
+      content: '[00:01.00]hi\n',
+    });
+    assert.equal(res.status, 404);
+    assert.deepEqual(res.body, { code: 'writeback_disabled' });
+    assert.equal(fs.existsSync(work.absAudio + '.kikoeta.lrc'), false);
+  });
+
+  it('开启后写入 <音轨>.kikoeta.lrc，并把作品标记为 AI 歌词', async () => {
+    const work = await seedWork();
+    await withWriteback(true, async () => {
+      const res = await saveLrc(app, work.workId, {
+        writePath: 'track.mp3.kikoeta.lrc',
+        content: '[00:01.00]hello\n[00:02.00]world\n',
+      });
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body, { result: true, unchanged: false });
+    });
+
+    const written = work.absAudio + '.kikoeta.lrc';
+    assert.equal(fs.readFileSync(written, 'utf8'), '[00:01.00]hello\n[00:02.00]world\n');
+    const row = await knex('t_work').select('lyric_status').where('id', '=', work.workId).first();
+    assert.equal(row.lyric_status, 'ai');
+  });
+
+  it('重复提交相同内容幂等，不同内容返回 409 且不覆盖', async () => {
+    const work = await seedWork();
+    const body = { writePath: 'track.mp3.kikoeta.lrc', content: 'same lyric' };
+    await withWriteback(true, async () => {
+      assert.equal((await saveLrc(app, work.workId, body)).status, 200);
+
+      const again = await saveLrc(app, work.workId, body);
+      assert.equal(again.status, 200);
+      assert.deepEqual(again.body, { result: true, unchanged: true });
+
+      const conflict = await saveLrc(app, work.workId, { writePath: 'track.mp3.kikoeta.lrc', content: 'other lyric' });
+      assert.equal(conflict.status, 409);
+      assert.deepEqual(conflict.body, { code: 'lyrics_conflict' });
+    });
+    assert.equal(fs.readFileSync(work.absAudio + '.kikoeta.lrc', 'utf8'), 'same lyric');
+  });
+
+  it('缺少 content、路径穿越或非歌词扩展名返回 400', async () => {
+    const work = await seedWork();
+    await withWriteback(true, async () => {
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'track.mp3.kikoeta.lrc' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'track.mp3.kikoeta.lrc', content: '   ' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: '../escape.kikoeta.lrc', content: 'x' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'track.mp3', content: 'x' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'lyric.lrc' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'lyric.vtt' })).status, 400);
+    });
+  });
+
+  it('音轨不存在返回 404 source_unavailable；子目录音轨可写入', async () => {
+    const work = await seedWork('sub/track.mp3');
+    await withWriteback(true, async () => {
+      const missing = await saveLrc(app, work.workId, { writePath: 'missing.mp3.kikoeta.lrc', content: 'x' });
+      assert.equal(missing.status, 404);
+      assert.deepEqual(missing.body, { code: 'source_unavailable' });
+
+      const ok = await saveLrc(app, work.workId, { writePath: 'sub/track.mp3.kikoeta.lrc', content: 'sub lyric' });
+      assert.equal(ok.status, 200);
+    });
+    assert.equal(fs.readFileSync(work.absAudio + '.kikoeta.lrc', 'utf8'), 'sub lyric');
+  });
+
+  it('普通 .vtt / .lrc 保存行为不受回写开关影响', async () => {
+    const work = await seedWork();
+    const vtt = await saveLrc(app, work.workId, {
+      writePath: 'lyric.vtt',
+      lrc: [{ time: 0, timeEnd: 1000, text: 'hello' }],
+    });
+    assert.equal(vtt.status, 200);
+    assert.equal(fs.existsSync(path.join(work.absDir, 'lyric.vtt')), true);
+
+    const lrc = await saveLrc(app, work.workId, { writePath: 'lyric.lrc', content: '[00:00.00]hi\n' });
+    assert.equal(lrc.status, 200);
+    assert.equal(fs.readFileSync(path.join(work.absDir, 'lyric.lrc'), 'utf8'), '[00:00.00]hi\n');
+  });
+
+  it('回写歌词能被 query-lrc / check-lrc 自动识别', async () => {
+    const work = await seedWork();
+    await withWriteback(true, async () => {
+      const res = await saveLrc(app, work.workId, {
+        writePath: 'track.mp3.kikoeta.lrc',
+        content: '[00:00.00]hello\n[00:01.00]world\n',
+      });
+      assert.equal(res.status, 200);
+    });
+
+    // 回写文件由作品扫描写入 t_track，这里直接补一行模拟扫描结果
+    await seedTrackRow({ workId: work.workId, seq: 1, relPath: 'track.mp3.kikoeta.lrc', ext: '.lrc', fileType: 'text' });
+
+    const query = await getJson(app.baseUrl + '/api/media/query-lrc/' + work.workId + '/0');
+    assert.equal(query.status, 200);
+    const lyricList = (query.body as { lyricList: Array<{ title: string; matchLevel: number }> }).lyricList;
+    const matched = lyricList.find((item) => item.title === 'track.mp3.kikoeta.lrc');
+    assert.ok(matched, 'query-lrc 应列出回写歌词');
+    assert.ok(matched.matchLevel <= 0.5, '回写歌词应与音轨同名匹配（根目录下有 0.5 的目录差异加成）');
+
+    const check = await getJson(app.baseUrl + '/api/media/check-lrc/' + work.workId + '/0');
+    assert.equal(check.status, 200);
+    const body = check.body as { result?: boolean; lrc?: Array<{ text: string }> };
+    assert.equal(body.result, true);
+    assert.deepEqual(body.lrc?.map((line) => line.text), ['hello', 'world']);
+  });
+
+  it('并发提交：相同内容只创建一次，不同内容只成功一个', async () => {
+    const same = await seedWork();
+    const sameBody = { writePath: 'track.mp3.kikoeta.lrc', content: 'concurrent same\n' };
+    const sameResults = await withWriteback(true, () => Promise.all(
+      Array.from({ length: 20 }, () => saveLrc(app, same.workId, sameBody)),
+    ));
+    assert.deepEqual([...new Set(sameResults.map((r) => r.status))], [200], '相同内容的并发请求都应成功');
+    assert.equal(sameResults.filter((r) => (r.body as { unchanged?: boolean }).unchanged === false).length, 1);
+    assert.equal(sameResults.filter((r) => (r.body as { unchanged?: boolean }).unchanged === true).length, 19);
+    assert.deepEqual(fs.readdirSync(same.absDir).filter((n) => n.endsWith('.tmp')), [], '不应残留临时文件');
+
+    const diff = await seedWork();
+    const diffResults = await withWriteback(true, () => Promise.all(
+      Array.from({ length: 6 }, (_, i) => saveLrc(app, diff.workId, {
+        writePath: 'track.mp3.kikoeta.lrc', content: 'content-' + i,
+      })),
+    ));
+    assert.equal(diffResults.filter((r) => r.status === 200).length, 1);
+    assert.equal(diffResults.filter((r) => r.status === 409).length, 5);
+  });
+
+  it('超大正文返回 413，畸形 JSON 返回 400', async () => {
+    const work = await seedWork();
+    await withWriteback(true, async () => {
+      const tooLarge = await saveLrc(app, work.workId, {
+        writePath: 'track.mp3.kikoeta.lrc', content: 'y'.repeat(5.2 * 1024 * 1024),
+      });
+      assert.equal(tooLarge.status, 413, '超过 body 限制应返回 413');
+    });
+
+    const malformed = await fetch(app.baseUrl + '/api/media/save-lrc/' + work.workId, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"writePath": ',
+    });
+    assert.equal(malformed.status, 400, '畸形 JSON 应返回 400');
+  });
+
+  it('config/shared 暴露回写能力，供客户端探测', async () => {
+    const disabled = await getJson(app.baseUrl + '/api/config/shared');
+    assert.deepEqual(
+      (disabled.body as { sharedConfig: { kikoetaWriteback: unknown } }).sharedConfig.kikoetaWriteback,
+      { enabled: false, authentication: 'none' },
+    );
+
+    await withWriteback(true, async () => {
+      const enabled = await getJson(app.baseUrl + '/api/config/shared');
+      assert.deepEqual(
+        (enabled.body as { sharedConfig: { kikoetaWriteback: unknown } }).sharedConfig.kikoetaWriteback,
+        { enabled: true, authentication: 'none' },
+      );
+    });
+  });
+});
