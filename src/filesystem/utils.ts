@@ -26,6 +26,7 @@ import {
   NewTrackRow, TrackRow, updateTrackDuration, updateTrackFileMeta,
 } from '../database/trackStore';
 import { deleteTrackCacheFiles } from './audioCache';
+import { KIKOETA_LYRIC_SUFFIX } from './kikoetaLyrics';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -87,9 +88,10 @@ async function isContainLyric(loc: WorkLocation) {
   let lyricFileCount = 0;
   for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
     const ext = path.extname(entry.name).toLocaleLowerCase();
-    if (supportedSubtitleExtList.includes(ext)) {
-      lyricFileCount++;
-    }
+    if (!supportedSubtitleExtList.includes(ext)) continue;
+    // Kikoeta 回写的 AI 歌词不算本地字幕，歌词状态由回写接口单独标记为 ai
+    if (entry.name.toLocaleLowerCase().endsWith(KIKOETA_LYRIC_SUFFIX)) continue;
+    lyricFileCount++;
   }
   console.log("isContainLyric check all files lenth = ", lyricFileCount);
   return lyricFileCount > 0;
@@ -919,6 +921,28 @@ function bidirectionSimilarity(s1: string, s2: string) {
 // audioName: 无扩展明的音频文件名
 // lyricName: 无扩展明的歌词文件名
 // return -1 表示肯定不匹配
+/**
+ * 歌词文件名归一化，用于和音轨名做相似度匹配。
+ *
+ * 依次去掉 `.kikoeta.lrc`（Kikoeta 回写的 AI 歌词）、歌词扩展名、以及文件名里
+ * 残留的音频扩展名：`testAudio.mp3.kikoeta.lrc` / `testAudio.mp3.lrc` / `testAudio.lrc`
+ * 都会归一化成 `testAudio`，这样回写歌词能被播放器自动匹配到对应音轨。
+ */
+function lyricMatchName(title: string) {
+  let name = title;
+  if (name.toLowerCase().endsWith(KIKOETA_LYRIC_SUFFIX)) {
+    name = name.slice(0, -KIKOETA_LYRIC_SUFFIX.length); // 移除 .kikoeta.lrc
+  }
+  name = path.parse(name).name; // 移除歌词扩展名
+
+  // 尝试移除音频扩展名
+  const p = path.parse(name);
+  if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
+    name = p.name;
+  }
+  return name;
+}
+
 function audioLyricMatchLevel(audioName: string, lyricName: string) {
   if (audioName === lyricName) return 0; // 完全相等
   else if (audioName.includes(lyricName)) return 1;
@@ -1073,6 +1097,7 @@ export {
   supportedSubtitleExtList,
   supportedImageExtList,
   audioLyricMatchLevel,
+  lyricMatchName,
   ensureIsJsonObject,
   parseWorkMemo,
   formatSeconds,

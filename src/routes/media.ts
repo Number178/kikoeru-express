@@ -1,12 +1,12 @@
 import express from 'express';
 const router = express.Router();
 import { config } from '../config';
-import { knex, getTranslateTasks } from '../database/db';
+import { knex, getTranslateTasks, markWorkAILyricStatus } from '../database/db';
 import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
 import jschardet from 'jschardet';
-import { getTrackList, supportedMediaExtList, audioLyricMatchLevel, formatSeconds, parseSafeInt, asleep, getTrackBySeq } from '../filesystem/utils';
+import { getTrackList, audioLyricMatchLevel, formatSeconds, parseSafeInt, asleep, getTrackBySeq, lyricMatchName } from '../filesystem/utils';
 import { joinFragments } from './utils/url';
 import { resolveWork, resolveTrackPath, requireLocalRoot, toRootFolderRelPath } from '../filesystem/backend/registry';
 import { isValidRequest } from './utils/validate';
@@ -15,6 +15,9 @@ import { parseLrc, parseSrtOrVtt } from '../filesystem/lyricParser';
 import { AILyricTaskStatus } from '../common';
 import { genTranscodeTaskIdentifier } from '../filesystem/audioProcessor';
 import { getTrackRow } from '../database/trackStore';
+import { checkWritebackAccess, getWritebackConfig } from '../auth/kikoetaWriteback';
+import { isKikoetaLyricPath, writeKikoetaLyric } from '../filesystem/kikoetaLyrics';
+import { normalizeWorkRelPath, WorkFileError } from '../filesystem/workFileManager';
 import {
   createMediaProcessRouter,
   doTranscodeOrReadFromCache,
@@ -213,16 +216,8 @@ router.get('/query-lrc/:id/:index',
       const fileBasename = path.parse(track.title).name;
       console.log("[find-lrc] fileBasename: ", fileBasename, track.title);
       const matchedTracks = localAndAiTracks.map((lrcTrack) => {
-        // 将歌词文件名处理一下，去掉扩展名，以及可能的音频扩展名，比如 testAudio.mp3.lrc 需要处理成 testAudio
-        let lyricName = lrcTrack.title;
-        lyricName = path.parse(lyricName).name; // 移除歌词扩展名
-
-        // 尝试移除音频扩展名
-        const p = path.parse(lyricName);
-        if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
-          lyricName = p.name;
-        }
-
+        // 歌词文件名归一化：去掉 .kikoeta.lrc / 歌词扩展名 / 音频扩展名
+        const lyricName = lyricMatchName(lrcTrack.title);
         let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
         console.log("[find-lrc] ", fileBasename, lyricName, matchLevel);
 
@@ -317,16 +312,78 @@ router.get('/fetch-lrc/:id/:hash/:ai',
   }
 );
 
-router.post('/save-lrc/:id', 
-  param('id').isInt(),
-  async (req, res, next) => {
-    const work_id = req.params.id;
-    const writePath = req.body.writePath;
-    const lyricLines = req.body.lrc;
+/** 把编辑页的行数组序列化成 WebVTT 文本 */
+function buildVttContent(lyricLines: Array<{ time: number; timeEnd?: number; text: string }>): string {
+  let content = 'WEBVTT\n\n';
+  for (let i = 0; i < lyricLines.length; ++i) {
+    const oneLyric = lyricLines[i];
+    const startMillis = oneLyric.time;
+    let endMills = oneLyric.timeEnd >= 0 ? oneLyric.timeEnd : null;
+    if (endMills === null) {
+      if (i === lyricLines.length - 1) {
+        endMills = startMillis + 60 * 1000 * 3600 * 3600; // 加上一个很长的时间作为末尾
+      } else {
+        endMills = lyricLines[i + 1].time - 1; // 以下一句歌词的开始时间作为结尾
+      }
+    }
 
-    if (!writePath.endsWith(".vtt")) {
-      res.status(500).send({ error: `只能保存vtt格式的歌词文件，当前保存路径格式无效${writePath}`});
+    const startTs = formatSeconds(startMillis / 1000, true);
+    const endTs = formatSeconds(endMills / 1000, true);
+    content += `${startTs} --> ${endTs}\n${oneLyric.text}\n\n`;
+  }
+  return content;
+}
+
+/**
+ * 保存歌词（现成的文件编辑接口）。
+ *
+ * - `writePath` 以 `.vtt` 结尾：沿用编辑页行为，把 `lrc` 行数组序列化成 VTT 写入；
+ * - `writePath` 以 `.lrc` 结尾：写入 `content` 原始文本；
+ * - `writePath` 以 `.kikoeta.lrc` 结尾：外部客户端回写 AI 歌词，额外校验回写开关/密钥，
+ *   独占创建（不覆盖已有歌词），成功后把作品标记为带 AI 歌词。
+ */
+router.post('/save-lrc/:id',
+  param('id').isInt(),
+  async (req: express.Request & { user?: { name: string, group: string } }, res, next) => {
+    if (!isValidRequest(req, res)) return;
+    const work_id = req.params.id;
+    const body = req.body || {};
+    const lyricLines = body.lrc;
+
+    let writePath: string;
+    try {
+      writePath = normalizeWorkRelPath(body.writePath);
+    } catch (err) {
+      res.status(400).send({ error: err instanceof WorkFileError ? err.message : '保存路径无效' });
       return;
+    }
+
+    const isWriteback = isKikoetaLyricPath(writePath);
+    const extension = path.extname(writePath).toLowerCase();
+    if (!isWriteback && extension !== '.vtt' && extension !== '.lrc') {
+      res.status(400).send({ error: `只能保存 .lrc / .vtt 歌词文件，当前保存路径格式无效：${writePath}` });
+      return;
+    }
+    if (isWriteback || extension === '.lrc') {
+      if (typeof body.content !== 'string' || !body.content.trim()) {
+        res.status(400).send({ error: '缺少歌词内容：保存 .lrc 需要提供 content 文本' });
+        return;
+      }
+    } else if (!Array.isArray(lyricLines)) {
+      res.status(400).send({ error: '缺少歌词内容：保存 .vtt 需要提供 lrc 行数组' });
+      return;
+    }
+
+    if (isWriteback) {
+      const denied = checkWritebackAccess(getWritebackConfig(config), {
+        authEnabled: config.auth,
+        user: req.user,
+        key: req.get('X-Kikoeru-Writeback-Key'),
+      });
+      if (denied) {
+        res.status(denied.status).send({ code: denied.code });
+        return;
+      }
     }
 
     try {
@@ -344,33 +401,41 @@ router.post('/save-lrc/:id',
       // 保存歌词会写入作品文件夹：远程只读媒体库不支持
       const absWorkDir = requireLocalRoot(loc, '保存歌词到作品文件夹');
 
-      const absWritePath = path.join(absWorkDir, writePath);
-
-      // json转换成vtt格式
-      let vtt_content = "WEBVTT\n\n";
-      for (let i = 0; i < lyricLines.length; ++i) {
-        const oneLyric = lyricLines[i];
-        const startMillis = oneLyric.time;
-        let endMills = oneLyric.timeEnd >= 0 ? oneLyric.timeEnd : null;
-        if (endMills === null) {
-          if (i === lyricLines.length - 1) {
-            endMills = startMillis + 60 * 1000 * 3600 * 3600;  // 加上一个很长的时间作为末尾
-          } else {
-            endMills = lyricLines[i + 1].time - 1; // 以下一句歌词的开始时间作为结尾
-          }
-        }
-
-        const startTs = formatSeconds(startMillis / 1000, true);
-        const endTs = formatSeconds(endMills / 1000, true);
-        vtt_content += `${startTs} --> ${endTs}\n${oneLyric.text}\n\n`;
+      if (isWriteback) {
+        const written = await writeKikoetaLyric(absWorkDir, writePath, body.content);
+        await markWorkAILyricStatus(parseInt(work_id, 10), config.auth ? req.user.name : 'admin', true);
+        res.send({ result: true, unchanged: written === 'unchanged' });
+        return;
       }
 
-      fs.writeFileSync(absWritePath, vtt_content);
+      const absWritePath = path.join(absWorkDir, writePath);
+      const content = extension === '.lrc' ? body.content : buildVttContent(lyricLines);
+      fs.writeFileSync(absWritePath, content, 'utf8');
 
       res.send({
         result: true,
       });
     } catch(e) {
+      const code = (e as { code?: string }).code;
+      if (isWriteback && code) {
+        // 回写错误码与客户端约定保持一致
+        if (code === 'EEXIST') {
+          res.status(409).send({ code: 'lyrics_conflict' });
+          return;
+        }
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          res.status(404).send({ code: 'source_unavailable' });
+          return;
+        }
+        if (code === 'EINVAL' || code === 'ENAMETOOLONG') {
+          res.status(400).send({ code: 'invalid_request' });
+          return;
+        }
+        if (['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV'].includes(code)) {
+          res.status(503).send({ code: 'directory_unwritable' });
+          return;
+        }
+      }
       next(e);
     }
   }
@@ -433,16 +498,8 @@ router.get('/check-lrc/:id/:index',
       const fileBasename = path.parse(track.title).name;
       console.log("[find-lrc] fileBasename: ", fileBasename, track.title);
       const matchedTracks = localAndAiTracks.map((lrcTrack) => {
-        // 将歌词文件名处理一下，去掉扩展名，以及可能的音频扩展名，比如 testAudio.mp3.lrc 需要处理成 testAudio
-        let lyricName = lrcTrack.title;
-        lyricName = path.parse(lyricName).name; // 移除歌词扩展名
-
-        // 尝试移除音频扩展名
-        const p = path.parse(lyricName);
-        if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
-          lyricName = p.name;
-        }
-
+        // 歌词文件名归一化：去掉 .kikoeta.lrc / 歌词扩展名 / 音频扩展名
+        const lyricName = lyricMatchName(lrcTrack.title);
         let matchLevel = audioLyricMatchLevel(fileBasename, lyricName);
         console.log("[find-lrc] ", fileBasename, lyricName, matchLevel);
 
