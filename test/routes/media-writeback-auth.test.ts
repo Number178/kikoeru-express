@@ -129,6 +129,23 @@ describe('media save-lrc 歌词回写（站点开启鉴权）', () => {
     );
   });
 
+  it('账号 + 密钥验证：只带密钥未登录也返回 401', async () => {
+    const work = await seedWork();
+    const body = { writePath: 'kikoeta.lrc/track.kikoeta.lrc', content: 'key only' };
+    await withWriteback({
+      kikoetaWritebackEnabled: true,
+      kikoetaWritebackAuth: 'account_and_key',
+      kikoetaWritebackKeyHash: hashWritebackKey(KEY),
+    }, async () => {
+      const onlyKey = await saveLrc(app, work.workId, body, { 'x-kikoeru-writeback-key': KEY });
+      assert.equal(onlyKey.status, 401);
+
+      const onlyToken = await saveLrc(app, work.workId, body, { authorization: 'Bearer ' + token });
+      assert.equal(onlyToken.status, 403);
+      assert.deepEqual(onlyToken.body, { code: 'key_invalid' });
+    });
+  });
+
   it('管理后台不允许在站点鉴权下开启密钥验证却没有密钥', async () => {
     const saved = {
       enabled: config.kikoetaWritebackEnabled,

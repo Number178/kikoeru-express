@@ -56,11 +56,12 @@ describe('kikoetaWriteback 配置解析', () => {
     );
   });
 
-  it('getWritebackCapabilities 把未开启鉴权的站点降级为 none', () => {
+  it('getWritebackCapabilities 在未开启鉴权时固定返回 key', () => {
     const source = { kikoetaWritebackEnabled: true, kikoetaWritebackAuth: 'account_and_key' };
-    assert.deepEqual(getWritebackCapabilities(source, false), { enabled: true, authentication: 'none' });
+    assert.deepEqual(getWritebackCapabilities(source, false), { enabled: true, authentication: 'key' });
     assert.deepEqual(getWritebackCapabilities(source, true), { enabled: true, authentication: 'account_and_key' });
     assert.deepEqual(getWritebackCapabilities({}, true), { enabled: false, authentication: 'account_and_key' });
+    assert.deepEqual(getWritebackCapabilities({}, false), { enabled: false, authentication: 'key' });
   });
 
   it('matchesWritebackKey 校验长度与内容', () => {
@@ -80,11 +81,22 @@ describe('kikoetaWriteback 鉴权', () => {
     );
   });
 
-  it('站点未开启鉴权时直接放行', () => {
-    assert.equal(
-      checkWritebackAccess(writebackConfig({ authMode: 'account_and_key', keyHash: KEY_HASH }), { authEnabled: false }),
-      null,
+  it('站点未开启鉴权时强制密钥：未配置 503、缺失或错误 403、正确放行', () => {
+    assert.deepEqual(
+      checkWritebackAccess(writebackConfig({ authMode: 'account' }), { authEnabled: false }),
+      { status: 503, code: 'writeback_unconfigured' },
     );
+
+    const cfg = writebackConfig({ authMode: 'account', keyHash: KEY_HASH });
+    assert.deepEqual(
+      checkWritebackAccess(cfg, { authEnabled: false }),
+      { status: 403, code: 'key_invalid' },
+    );
+    assert.deepEqual(
+      checkWritebackAccess(cfg, { authEnabled: false, key: 'Abcdef0123456780' }),
+      { status: 403, code: 'key_invalid' },
+    );
+    assert.equal(checkWritebackAccess(cfg, { authEnabled: false, key: KEY }), null);
   });
 
   it('未登录返回 401', () => {
@@ -130,5 +142,17 @@ describe('kikoetaWriteback 鉴权', () => {
       { status: 403, code: 'key_invalid' },
     );
     assert.equal(checkWritebackAccess(cfg, { authEnabled: true, user, key: KEY }), null);
+  });
+
+  it('开启鉴权且要求密钥时，只带密钥没有账号也不放行', () => {
+    const cfg = writebackConfig({ authMode: 'account_and_key', keyHash: KEY_HASH });
+    assert.deepEqual(
+      checkWritebackAccess(cfg, { authEnabled: true, key: KEY }),
+      { status: 401, code: 'login_required' },
+    );
+    assert.deepEqual(
+      checkWritebackAccess(cfg, { authEnabled: true, key: KEY, user: { name: 'guest', group: 'guest' } }),
+      { status: 403, code: 'role_forbidden' },
+    );
   });
 });

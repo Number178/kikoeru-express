@@ -2,7 +2,9 @@
  * Kikoeta 歌词回写（AI 歌词落盘到音轨目录）的配置解析与鉴权。
  *
  * 回写复用 `POST /api/media/save-lrc/:id`：当写入路径以 `.kikoeta.lrc` 结尾时
- * 视为外部客户端回写，按本节规则额外校验开关与密钥。
+ * 视为外部客户端回写，按本节规则额外校验开关与密钥。站点未开启用户验证时
+ * 没有账号可校验，回写强制使用密钥；开启用户验证并选择密钥模式时，账号与
+ * 密钥必须同时满足。
  */
 import { createHash, timingSafeEqual } from 'crypto';
 
@@ -74,24 +76,40 @@ export function checkWritebackAccess(
 ): WritebackDenied | null {
   if (!writeback.enabled) return { status: 404, code: 'writeback_disabled' };
 
-  if (!identify.authEnabled) return null;
+  // 站点未开启用户验证时没有账号可校验，必须强制使用回写密钥；
+  // 未配置密钥就拒绝所有回写，避免任意客户端写入作品目录。
+  if (!identify.authEnabled) {
+    return checkWritebackKey(writeback, identify.key);
+  }
 
   const user = identify.user;
   if (!user) return { status: 401, code: 'login_required' };
   if (!['user', 'administrator'].includes(user.group)) return { status: 403, code: 'role_forbidden' };
 
   if (writeback.authMode === 'account_and_key') {
-    if (!writeback.keyHash) return { status: 503, code: 'writeback_unconfigured' };
-    if (!matchesWritebackKey(identify.key, writeback.keyHash)) return { status: 403, code: 'key_invalid' };
+    return checkWritebackKey(writeback, identify.key);
   }
   return null;
 }
 
+/** 校验回写密钥；未配置密钥返回 503，缺失或不匹配返回 403 */
+function checkWritebackKey(writeback: WritebackConfig, key: unknown): WritebackDenied | null {
+  if (!writeback.keyHash) return { status: 503, code: 'writeback_unconfigured' };
+  if (!matchesWritebackKey(key, writeback.keyHash)) return { status: 403, code: 'key_invalid' };
+  return null;
+}
+
 /** 对外暴露的写回能力描述（放在 /api/config/shared 里，供客户端探测） */
-export function getWritebackCapabilities(source: WritebackConfigSource, authEnabled: boolean) {
+export type WritebackAuthentication = 'key' | 'account' | 'account_and_key';
+
+export function getWritebackCapabilities(
+  source: WritebackConfigSource,
+  authEnabled: boolean,
+): { enabled: boolean; authentication: WritebackAuthentication } {
   const { enabled, authMode } = getWritebackConfig(source);
   return {
     enabled,
-    authentication: authEnabled ? authMode : 'none' as const,
+    // 未开启用户验证时，回写固定需要密钥（没有账号可验证）
+    authentication: authEnabled ? authMode : 'key',
   };
 }

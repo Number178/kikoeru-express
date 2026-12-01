@@ -13,7 +13,7 @@
 目标：
 
 1. 回写走 `save-lrc`，不新增路由（`test/contract/routes.manifest.json` 不变）。
-2. 默认关闭；管理员在后台显式开启，可选「仅账号验证」或「账号 + 16 位密钥」。
+2. 默认关闭；管理员在后台显式开启，可选「仅账号验证」或「账号 + 16 位密钥」。站点未开启用户验证时没有账号可校验，强制使用 16 位密钥验证。
 3. 只允许写作品根目录的 `kikoeta.lrc/<源文件名>.kikoeta.lrc`，独占创建、不改写现有歌词；写入后只把作品标记为回传歌词，不改动 AI / 本地字幕标签。
 4. 已有 vtt 保存行为保持兼容。
 
@@ -62,6 +62,14 @@
 
 `kikoeta.lrc` 是回写保留目录：任何首段为 `kikoeta.lrc`、或以 `.kikoeta.lrc` 结尾但不符合上述路径规则的请求一律返回 400，避免被普通 `.lrc` 保存分支接受而绕过开关/密钥校验。
 
+鉴权规则（`checkWritebackAccess`）：
+
+| 站点用户验证 | 回写验证方式 | 要求 |
+| --- | --- | --- |
+| 未开启 | 强制密钥 | 必须配置密钥且请求携带正确 `X-Kikoeru-Writeback-Key`；未配置 503，缺失/错误 403。不存在「无需验证」的分支。 |
+| 开启 | `account` | 登录账号属于 `user` / `administrator`。 |
+| 开启 | `account_and_key` | 账号与密钥必须同时满足；只带密钥未登录返回 401。 |
+
 ## 4. 配置与能力探测
 
 `config.json` 新增（由后台写入，不存明文密钥）：
@@ -69,18 +77,19 @@
 | 字段 | 默认 | 说明 |
 | --- | --- | --- |
 | `kikoetaWritebackEnabled` | `false` | 是否允许外部客户端回写 |
-| `kikoetaWritebackAuth` | `'account'` | `account`＝仅账号；`account_and_key`＝账号 + 密钥 |
+| `kikoetaWritebackAuth` | `'account'` | `account`＝仅账号；`account_and_key`＝账号 + 密钥；站点未开启用户验证时服务端固定按 `account_and_key` 保存并生效 |
 | `kikoetaWritebackKeyHash` | `''` | 密钥的 sha256（hex），后台只回 `hasKey` |
 
 管理接口：
 
-- `GET /api/config/admin` 返回 `kikoetaWriteback: { enabled, hasKey, authMode }`，并从 `config` 中剔除三个字段；
-- `PUT /api/config/admin` 接受 `kikoetaWriteback: { enabled, authMode, key? }`；`key` 留空表示沿用旧密钥，
-  站点开启鉴权且选择 `account_and_key` 时必须已有密钥。
+- `GET /api/config/admin` 返回 `kikoetaWriteback: { enabled, hasKey, authMode }`，并从 `config` 中剔除三个字段；站点未开启用户验证时 `authMode` 固定回 `account_and_key`；
+- `PUT /api/config/admin` 接受 `kikoetaWriteback: { enabled, authMode, key? }`；`key` 留空表示沿用旧密钥；
+  站点未开启用户验证时强制按 `account_and_key` 保存，开启回写但没有任何密钥返回 400；
+  站点开启鉴权且选择 `account_and_key` 时同样必须已有密钥。
 
 客户端探测：`GET /api/config/shared` 的 `sharedConfig.kikoetaWriteback` 返回
-`{ enabled, authentication: 'none' | 'account' | 'account_and_key' }`（站点未开鉴权时恒为 `none`），
-不额外占用接口。
+`{ enabled, authentication: 'key' | 'account' | 'account_and_key' }`：站点未开鉴权时恒为 `key`（只校验密钥），
+不额外占用接口；`none` 仅用于兼容未升级的旧服务端。
 
 ## 5. 歌词状态与识别
 
@@ -92,9 +101,9 @@
 
 ## 6. 测试与覆盖
 
-- `test/unit/kikoetaWriteback.test.ts`：密钥格式/hash/比较、开关与鉴权矩阵、能力探测。
+- `test/unit/kikoetaWriteback.test.ts`：密钥格式/hash/比较、开关与鉴权矩阵（含未开启用户验证时强制密钥、要求密钥时只有密钥没有账号返回 401）、能力探测返回 `key`。
 - `test/unit/kikoetaLyrics.test.ts`：路径规则（`kikoeta.lrc/<源文件名>.kikoeta.lrc`）、写入/幂等/冲突/同名目录/内容字节保真（BOM/CRLF/NUL/emoji）/符号链接逃逸/临时文件清理失败、`isContainLyric` 忽略回写文件、`isContainWritebackLyric` 识别文件夹。
-- `test/routes/media-writeback.test.ts`：未开鉴权站点下的 404/400/404/409/413/200 全链路、保留目录旁路拦截、并发写入、`.vtt`、`.lrc` 兼容。
+- `test/routes/media-writeback.test.ts`：未开鉴权站点下强制密钥（未配置 503、缺失/错误 403、正确 200）、404/400/409/413 全链路、保留目录旁路拦截、并发写入、`.vtt`、`.lrc` 兼容。
 - `test/routes/media-writeback-auth.test.ts`：401、账号验证、账号+密钥（503/403/200）、后台密钥必填校验。
 - `test/routes/config-writeback.test.ts`：后台状态返回不泄露 hash、非法提交回滚、密钥只存 hash。
 - `test/unit/dbMetadata.test.ts`：`updateWorkWritebackLyricStatus` / `updateWorkScanLyricStatus` 的标签位组合与保留。

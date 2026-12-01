@@ -10,7 +10,12 @@ import { initProviders } from '../filesystem/backend/registry';
 /** 管理后台展示的回写开关状态（不返回密钥 hash） */
 function getWritebackStatus() {
   const { enabled, keyHash, authMode } = getWritebackConfig(config);
-  return { enabled, hasKey: Boolean(keyHash), authMode };
+  return {
+    enabled,
+    hasKey: Boolean(keyHash),
+    // 未开启用户验证时回写固定使用密钥，管理端按真实生效方式展示
+    authMode: config.auth ? authMode : 'account_and_key',
+  };
 }
 
 const filterConfig = (_config: unknown, option = 'read') => {
@@ -61,15 +66,18 @@ async function renameTagsToLanguage(tagLanguage: string): Promise<number> {
 
 /**
  * 处理管理后台提交的回写设置：
- *  - key 为空表示沿用已有密钥（要取消密钥验证请把 authMode 设为 account）；
- *  - 站点开启鉴权且要求密钥时，必须先有密钥才能保存。
+ *  - key 为空表示沿用已有密钥；
+ *  - 站点未开启用户验证时没有账号可校验，强制使用密钥验证（authMode 固定为 account_and_key）；
+ *  - 开启回写时必须满足生效验证方式对密钥的要求。
  * @returns 校验失败时返回 HTTP 状态码与提示，成功时返回 null
  */
 function applyWritebackSettings(input: unknown, target: Record<string, unknown>): { status: number; error: string } | null {
   const body = (input || {}) as { enabled?: unknown; authMode?: unknown; key?: unknown };
   const current = getWritebackConfig(config);
+  // 同一次保存可能同时修改 config.auth，按保存后的生效值判断
+  const effectiveAuth = typeof target.auth === 'boolean' ? target.auth : config.auth;
   const key = body.key === undefined || body.key === null ? '' : body.key;
-  const authMode = body.authMode === undefined || body.authMode === null
+  let authMode = body.authMode === undefined || body.authMode === null
     ? (validWritebackKey(key) ? 'account_and_key' : current.authMode)
     : body.authMode;
 
@@ -81,13 +89,21 @@ function applyWritebackSettings(input: unknown, target: Record<string, unknown>)
     return { status: 400, error: '写回密钥必须是 16 位英文字母或数字。' };
   }
 
+  // 站点未开启用户验证时没有账号可校验，不允许退化为「仅账号」或无条件放行
+  if (!effectiveAuth) authMode = 'account_and_key';
+
   const keyHash = key ? hashWritebackKey(key) : current.keyHash;
   target.kikoetaWritebackEnabled = body.enabled;
   target.kikoetaWritebackAuth = authMode;
   target.kikoetaWritebackKeyHash = keyHash;
 
-  if (config.auth && body.enabled && authMode === 'account_and_key' && !keyHash) {
-    return { status: 400, error: '请设置 16 位写回密钥，或关闭密钥验证。' };
+  if (body.enabled && authMode === 'account_and_key' && !keyHash) {
+    return {
+      status: 400,
+      error: effectiveAuth
+        ? '请设置 16 位写回密钥，或关闭密钥验证。'
+        : '站点未开启用户验证，必须设置 16 位写回密钥。',
+    };
   }
   return null;
 }

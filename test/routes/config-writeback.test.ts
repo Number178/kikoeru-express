@@ -71,12 +71,13 @@ describe('管理后台 · Kikoeta 歌词回写设置', () => {
       });
       assert.equal(config.kikoetaWritebackKeyHash, hashWritebackKey(KEY));
 
-      // 不传 key 时沿用已有 hash；authMode 可单独降级为仅账号验证
+      // 不传 key 时沿用已有 hash；站点未开启用户验证时强制使用密钥验证
       const second = await putWriteback(app, { enabled: true, authMode: 'account' });
       assert.equal(second.status, 200);
       assert.deepEqual((second.body as { kikoetaWriteback: WritebackStatus }).kikoetaWriteback, {
-        enabled: true, hasKey: true, authMode: 'account',
+        enabled: true, hasKey: true, authMode: 'account_and_key',
       });
+      assert.equal(config.kikoetaWritebackAuth, 'account_and_key');
       assert.equal(config.kikoetaWritebackKeyHash, hashWritebackKey(KEY));
 
       // 关闭回写不会清掉密钥，方便再次开启
@@ -85,6 +86,40 @@ describe('管理后台 · Kikoeta 歌词回写设置', () => {
       assert.equal(config.kikoetaWritebackEnabled, false);
       assert.equal(config.kikoetaWritebackKeyHash, hashWritebackKey(KEY));
     } finally {
+      restore(prev);
+    }
+  });
+
+  it('未开启用户验证时，开启回写必须先设置密钥', async () => {
+    const prev = saved();
+    const prevAuth = config.auth;
+    try {
+      config.auth = false;
+      config.kikoetaWritebackKeyHash = '';
+      const res = await putWriteback(app, { enabled: true });
+      assert.equal(res.status, 400);
+      assert.match((res.body as { error?: string }).error ?? '', /必须设置 16 位写回密钥/);
+      assert.equal(config.kikoetaWritebackEnabled, prev.enabled);
+    } finally {
+      config.auth = prevAuth;
+      restore(prev);
+    }
+  });
+
+  it('未开启用户验证时，管理端状态固定展示为 account_and_key', async () => {
+    const prev = saved();
+    const prevAuth = config.auth;
+    try {
+      config.auth = false;
+      config.kikoetaWritebackAuth = 'account';
+      const res = await getJson(app.baseUrl + '/api/config/admin');
+      assert.equal(res.status, 200);
+      assert.equal(
+        (res.body as { kikoetaWriteback: WritebackStatus }).kikoetaWriteback.authMode,
+        'account_and_key',
+      );
+    } finally {
+      config.auth = prevAuth;
       restore(prev);
     }
   });

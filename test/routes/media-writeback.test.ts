@@ -4,11 +4,15 @@ import fs from 'fs';
 import path from 'path';
 import { startTestApp } from '../helpers/app';
 import type { TestApp } from '../helpers/app';
-import { getJson, jsonRequest } from '../helpers/http';
+import { getJson, request } from '../helpers/http';
 import { seedWorkWithTrack, seedTrackRow } from '../helpers/db';
 import { knex } from '../../src/database/db';
 import { config } from '../../src/config';
+import { hashWritebackKey } from '../../src/auth/kikoetaWriteback';
 import { TEST_MEDIA_ROOT } from '../setup/isolate';
+
+const WRITEBACK_KEY = 'Abcdef0123456789';
+const WRITEBACK_KEY_HASH = hashWritebackKey(WRITEBACK_KEY);
 
 let seq = 0;
 
@@ -38,8 +42,16 @@ async function seedWork(audioRelPath = 'track.mp3'): Promise<SeededWork> {
   return { workId: seeded.workId, workDir, absDir, absAudio };
 }
 
-function saveLrc(app: TestApp, workId: number, body: unknown) {
-  return jsonRequest(app.baseUrl + '/api/media/save-lrc/' + workId, 'POST', body);
+function saveLrc(app: TestApp, workId: number, body: unknown, headers: Record<string, string> = {}) {
+  return request(app.baseUrl + '/api/media/save-lrc/' + workId, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-kikoeru-writeback-key': WRITEBACK_KEY,
+      ...headers,
+    },
+    body: JSON.stringify(body),
+  });
 }
 
 function lyricFile(work: SeededWork, name = 'track'): string {
@@ -53,12 +65,20 @@ describe('media save-lrc 歌词回写（站点未开启鉴权）', () => {
   after(async () => { await app.close(); });
 
   const withWriteback = async <T>(enabled: boolean, fn: () => Promise<T>): Promise<T> => {
-    const saved = config.kikoetaWritebackEnabled;
+    const saved = {
+      enabled: config.kikoetaWritebackEnabled,
+      auth: config.kikoetaWritebackAuth,
+      keyHash: config.kikoetaWritebackKeyHash,
+    };
     config.kikoetaWritebackEnabled = enabled;
+    config.kikoetaWritebackAuth = 'account_and_key';
+    config.kikoetaWritebackKeyHash = enabled ? WRITEBACK_KEY_HASH : saved.keyHash;
     try {
       return await fn();
     } finally {
-      config.kikoetaWritebackEnabled = saved;
+      config.kikoetaWritebackEnabled = saved.enabled;
+      config.kikoetaWritebackAuth = saved.auth;
+      config.kikoetaWritebackKeyHash = saved.keyHash;
     }
   };
 
@@ -71,6 +91,49 @@ describe('media save-lrc 歌词回写（站点未开启鉴权）', () => {
     assert.equal(res.status, 404);
     assert.deepEqual(res.body, { code: 'writeback_disabled' });
     assert.equal(fs.existsSync(lyricFile(work)), false);
+  });
+
+  it('未配置密钥时即使开启回写也拒绝（503），不会放行任意客户端', async () => {
+    const work = await seedWork();
+    const saved = {
+      enabled: config.kikoetaWritebackEnabled,
+      auth: config.kikoetaWritebackAuth,
+      keyHash: config.kikoetaWritebackKeyHash,
+    };
+    config.kikoetaWritebackEnabled = true;
+    config.kikoetaWritebackAuth = 'account_and_key';
+    config.kikoetaWritebackKeyHash = '';
+    try {
+      const res = await saveLrc(app, work.workId, {
+        writePath: 'kikoeta.lrc/track.kikoeta.lrc',
+        content: 'x',
+      });
+      assert.equal(res.status, 503);
+      assert.deepEqual(res.body, { code: 'writeback_unconfigured' });
+    } finally {
+      config.kikoetaWritebackEnabled = saved.enabled;
+      config.kikoetaWritebackAuth = saved.auth;
+      config.kikoetaWritebackKeyHash = saved.keyHash;
+    }
+    assert.equal(fs.existsSync(lyricFile(work)), false);
+  });
+
+  it('密钥缺失或错误返回 403，正确密钥放行', async () => {
+    const work = await seedWork();
+    const body = { writePath: 'kikoeta.lrc/track.kikoeta.lrc', content: 'key lyric' };
+    await withWriteback(true, async () => {
+      const missing = await saveLrc(app, work.workId, body, { 'x-kikoeru-writeback-key': '' });
+      assert.equal(missing.status, 403);
+      assert.deepEqual(missing.body, { code: 'key_invalid' });
+
+      const wrong = await saveLrc(app, work.workId, body, { 'x-kikoeru-writeback-key': 'Abcdef0123456780' });
+      assert.equal(wrong.status, 403);
+      assert.deepEqual(wrong.body, { code: 'key_invalid' });
+
+      const ok = await saveLrc(app, work.workId, body);
+      assert.equal(ok.status, 200);
+    });
+    assert.equal(fs.readFileSync(lyricFile(work), 'utf8'), 'key lyric');
   });
 
   it('开启后写入 kikoeta.lrc/<源文件名>.kikoeta.lrc，并只标记回传歌词', async () => {
@@ -223,18 +286,18 @@ describe('media save-lrc 歌词回写（站点未开启鉴权）', () => {
     assert.equal(malformed.status, 400, '畸形 JSON 应返回 400');
   });
 
-  it('config/shared 暴露回写能力，供客户端探测', async () => {
+  it('config/shared 暴露回写能力，未开启用户验证时固定为 key', async () => {
     const disabled = await getJson(app.baseUrl + '/api/config/shared');
     assert.deepEqual(
       (disabled.body as { sharedConfig: { kikoetaWriteback: unknown } }).sharedConfig.kikoetaWriteback,
-      { enabled: false, authentication: 'none' },
+      { enabled: false, authentication: 'key' },
     );
 
     await withWriteback(true, async () => {
       const enabled = await getJson(app.baseUrl + '/api/config/shared');
       assert.deepEqual(
         (enabled.body as { sharedConfig: { kikoetaWriteback: unknown } }).sharedConfig.kikoetaWriteback,
-        { enabled: true, authentication: 'none' },
+        { enabled: true, authentication: 'key' },
       );
     });
   });
