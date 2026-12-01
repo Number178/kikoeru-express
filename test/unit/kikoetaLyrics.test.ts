@@ -50,8 +50,11 @@ describe('kikoetaLyrics 路径工具', () => {
     assert.equal(isKikoetaLyricPath('kikoeta.lrc'), false);
     assert.equal(isKikoetaLyricPath('kikoeta.lrc/.kikoeta.lrc'), false);
 
+    assert.equal(isKikoetaLyricPath('kikoeta.lrc\\track' + KIKOETA_LYRIC_SUFFIX), true);
+
     assert.equal(kikoetaSourceName('kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), 'track');
     assert.equal(kikoetaSourceName('KIKOETA.LRC/Track' + KIKOETA_LYRIC_SUFFIX), 'Track');
+    assert.equal(kikoetaSourceName('plain.mp3'), 'plain.mp3');
   });
 
   it('由音轨路径生成回写路径（去掉扩展名、扁平放进 kikoeta.lrc）', () => {
@@ -85,6 +88,86 @@ describe('writeKikoetaLyric', () => {
       (err: { code?: string }) => err.code === 'EEXIST',
     );
     assert.equal(fs.readFileSync(lyricPath(absDir), 'utf8'), 'old lyric');
+  });
+
+  it('同名内容长度不同也按冲突处理', async () => {
+    const { absDir } = makeWorkDir();
+    fs.mkdirSync(path.join(absDir, KIKOETA_LYRIC_FOLDER), { recursive: true });
+    fs.writeFileSync(lyricPath(absDir), 'short');
+    await assert.rejects(
+      writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'a much longer lyric'),
+      (err: { code?: string }) => err.code === 'EEXIST',
+    );
+  });
+
+  it('内容按 UTF-8 原样落盘（BOM/CRLF/NUL/CJK/emoji）', async () => {
+    const { absDir } = makeWorkDir();
+    const name = '日本語🎵';
+    const content = '\uFEFF[00:00.00]你好\r\n[00:01.00]🎵\u0000tail\n';
+    assert.equal(
+      await writeKikoetaLyric(absDir, `kikoeta.lrc/${name}` + KIKOETA_LYRIC_SUFFIX, content),
+      'created',
+    );
+    assert.deepEqual(
+      fs.readFileSync(path.join(absDir, KIKOETA_LYRIC_FOLDER, name + KIKOETA_LYRIC_SUFFIX)),
+      Buffer.from(content, 'utf8'),
+    );
+  });
+
+  it('kikoeta.lrc 指向作品外时拒绝写入', async () => {
+    const { absDir } = makeWorkDir();
+    const outside = fs.mkdtempSync(path.join(TEST_MEDIA_ROOT, 'wb-outside-'));
+    try {
+      fs.symlinkSync(outside, path.join(absDir, KIKOETA_LYRIC_FOLDER), 'junction');
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (['EPERM', 'EACCES', 'EINVAL', 'ENOSYS'].includes(code ?? '')) return; // 平台不支持符号链接
+      throw err;
+    }
+    await assert.rejects(
+      writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'),
+      (err: { code?: string }) => err.code === 'EINVAL',
+    );
+    assert.equal(fs.existsSync(path.join(outside, 'track' + KIKOETA_LYRIC_SUFFIX)), false);
+  });
+
+  it('目标位置被同名文件夹占用时按冲突处理', async () => {
+    const { absDir } = makeWorkDir();
+    fs.mkdirSync(lyricPath(absDir), { recursive: true });
+    await assert.rejects(
+      writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'),
+      (err: { code?: string }) => err.code === 'EEXIST',
+    );
+  });
+
+  it('作品目录不存在时抛 ENOENT', async () => {
+    const missing = path.join(TEST_MEDIA_ROOT, 'wb-missing-' + Date.now().toString(36));
+    await assert.rejects(
+      writeKikoetaLyric(missing, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'),
+      (err: { code?: string }) => err.code === 'ENOENT',
+    );
+  });
+
+  it('临时文件清理失败时仍返回写入结果，只记录日志', async () => {
+    const { absDir } = makeWorkDir();
+    const originalUnlink = fs.promises.unlink;
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    fs.promises.unlink = (async () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    }) as typeof fs.promises.unlink;
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    try {
+      assert.equal(
+        await writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'),
+        'created',
+      );
+    } finally {
+      fs.promises.unlink = originalUnlink;
+      console.error = originalError;
+    }
+    assert.equal(logged.length, 1);
+    assert.equal(fs.readFileSync(lyricPath(absDir), 'utf8'), 'x');
   });
 
   it('子目录音轨也扁平写入同一个 kikoeta.lrc 文件夹', async () => {

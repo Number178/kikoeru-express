@@ -141,8 +141,10 @@ export async function writeKikoetaLyric(
       return 'unchanged';
     }
   } finally {
-    await fs.promises.unlink(temporary).catch((err: KikoetaWriteError) => {
-      console.error('Kikoeta 歌词临时文件清理失败：', err.code);
-    });
+    try {
+      await fs.promises.unlink(temporary);
+    } catch (err) {
+      console.error('Kikoeta 歌词临时文件清理失败：', (err as KikoetaWriteError).code);
+    }
   }
 }

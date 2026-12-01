@@ -93,10 +93,12 @@
 ## 6. 测试与覆盖
 
 - `test/unit/kikoetaWriteback.test.ts`：密钥格式/hash/比较、开关与鉴权矩阵、能力探测。
-- `test/unit/kikoetaLyrics.test.ts`：路径规则（`kikoeta.lrc/<源文件名>.kikoeta.lrc`）、写入/幂等/冲突/子目录扁平化/路径穿越/目录被占用，`isContainLyric` 忽略回写文件、`isContainWritebackLyric` 识别文件夹。
-- `test/routes/media-writeback.test.ts`：未开鉴权站点下的 404/400/404/409/200 全链路与 `.vtt`、`.lrc` 兼容。
+- `test/unit/kikoetaLyrics.test.ts`：路径规则（`kikoeta.lrc/<源文件名>.kikoeta.lrc`）、写入/幂等/冲突/同名目录/内容字节保真（BOM/CRLF/NUL/emoji）/符号链接逃逸/临时文件清理失败、`isContainLyric` 忽略回写文件、`isContainWritebackLyric` 识别文件夹。
+- `test/routes/media-writeback.test.ts`：未开鉴权站点下的 404/400/404/409/413/200 全链路、保留目录旁路拦截、并发写入、`.vtt`、`.lrc` 兼容。
 - `test/routes/media-writeback-auth.test.ts`：401、账号验证、账号+密钥（503/403/200）、后台密钥必填校验。
 - `test/routes/config-writeback.test.ts`：后台状态返回不泄露 hash、非法提交回滚、密钥只存 hash。
+- `test/unit/dbMetadata.test.ts`：`updateWorkWritebackLyricStatus` / `updateWorkScanLyricStatus` 的标签位组合与保留。
+- 覆盖率（`node --test --experimental-test-coverage` 限定本轮改动文件）：`src/auth/kikoetaWriteback.ts` 行/分支/函数均 100%；`src/filesystem/kikoetaLyrics.ts` 行 100%、函数 100%、分支 91.7%（未覆盖的只剩 `stat` 非 ENOENT 异常重抛等平台分支）。
 
 ## 7. 前端（另开 PR）
 
