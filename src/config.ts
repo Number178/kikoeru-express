@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { cloneDeep } from "lodash";
+import { getWritebackCapabilities } from './auth/kikoetaWriteback';
 
 type NodeEnv = 'development' | 'production' | 'test';
 
@@ -69,6 +70,12 @@ interface Config {
   dbUseDefaultPath: boolean;
   voiceWorkDefaultPath: string;
   auth: boolean;
+  /** Kikoeta 歌词回写：是否允许外部客户端把 AI 歌词写入音轨目录，默认关闭 */
+  kikoetaWritebackEnabled: boolean;
+  /** Kikoeta 歌词回写鉴权方式：仅站点账号，或账号 + 16 位密钥 */
+  kikoetaWritebackAuth: 'account' | 'account_and_key';
+  /** 回写密钥的 sha256（十六进制），不保存明文 */
+  kikoetaWritebackKeyHash: string;
   md5secret: string;
   jwtsecret: string;
   expiresIn: number;
@@ -147,6 +154,9 @@ const defaultConfig: Config = {
   dbUseDefaultPath: true, // Ignores databaseFolderDir if set to true
   voiceWorkDefaultPath: voiceWorkDefaultPath(),
   auth: nodeEnv === 'production' ? true : false,
+  kikoetaWritebackEnabled: false,
+  kikoetaWritebackAuth: 'account',
+  kikoetaWritebackKeyHash: '',
   md5secret: crypto.randomBytes(32).toString('hex'),
   jwtsecret: crypto.randomBytes(32).toString('hex'),
   expiresIn: 2592000,
@@ -349,5 +359,7 @@ export function getSharedConfig() {
   return {
     rewindSeekTime: config.rewindSeekTime,
     forwardSeekTime: config.forwardSeekTime,
+    // 客户端（Kikoeta 等）用它判断能否把 AI 歌词回写到音轨目录
+    kikoetaWriteback: getWritebackCapabilities(config, config.auth),
   };
 }

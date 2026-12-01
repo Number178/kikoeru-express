@@ -1,5 +1,5 @@
 import { config } from '../config';
-import { knex, updateWorkLocalLyricStatus, setWorkMemo } from '../database/db';
+import { knex, updateWorkScanLyricStatus, setWorkMemo } from '../database/db';
 import { getTrackRows } from '../database/trackStore';
 import { idNumberToCode } from './idConverter';
 import { resolveWork } from './backend/registry';
@@ -452,12 +452,12 @@ async function scanOneWork(workId: number, reason: WorkScanReason): Promise<void
   const oldMemo = parseWorkMemo(work.memo);
   const { memo } = await scrapeWorkMemoLight(loc);
 
-  // 2) 字幕状态
-  if (await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, workId)) {
-    log('info', `[${rjcode}] 歌词状态发生改变：${memo.isContainLyric ? '有' : '无'}本地字幕`);
+  // 2) 字幕状态（本地字幕 + 回传歌词文件夹）
+  if (await updateWorkScanLyricStatus(workId, !!memo.isContainLyric, !!memo.isContainWritebackLyric)) {
+    log('info', `[${rjcode}] 歌词状态发生改变：本地字幕 ${memo.isContainLyric ? '有' : '无'}，回传歌词 ${memo.isContainWritebackLyric ? '有' : '无'}`);
   }
 
-  // 3) memo 收敛为 { isContainLyric }（旧 memo 的时长在下一步迁移）
+  // 3) memo 收敛为 { isContainLyric, isContainWritebackLyric }（旧 memo 的时长在下一步迁移）
   await setWorkMemo(workId, memo);
 
   // 4) 同步 t_track：新增（seq = 高水位 +1）/ 删除 / 属性变更；已有 hash 稳定不变

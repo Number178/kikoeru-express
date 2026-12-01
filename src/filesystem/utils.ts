@@ -26,6 +26,7 @@ import {
   NewTrackRow, TrackRow, updateTrackDuration, updateTrackFileMeta,
 } from '../database/trackStore';
 import { deleteTrackCacheFiles } from './audioCache';
+import { KIKOETA_LYRIC_FOLDER, KIKOETA_LYRIC_SUFFIX } from './kikoetaLyrics';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -87,18 +88,29 @@ async function isContainLyric(loc: WorkLocation) {
   let lyricFileCount = 0;
   for await (const entry of loc.provider.listRecursive(loc.workRelPath)) {
     const ext = path.extname(entry.name).toLocaleLowerCase();
-    if (supportedSubtitleExtList.includes(ext)) {
-      lyricFileCount++;
-    }
+    if (!supportedSubtitleExtList.includes(ext)) continue;
+    // Kikoeta 回写的 AI 歌词不算本地字幕，歌词状态由回写接口单独标记为 ai
+    if (entry.name.toLocaleLowerCase().endsWith(KIKOETA_LYRIC_SUFFIX)) continue;
+    lyricFileCount++;
   }
   console.log("isContainLyric check all files lenth = ", lyricFileCount);
   return lyricFileCount > 0;
 }
 
 /**
+ * 作品根目录下是否存在回写歌词文件夹 `kikoeta.lrc`。
+ * 「回传歌词」标签只看文件夹是否存在（空文件夹也算），与本地字幕相互独立。
+ */
+async function isContainWritebackLyric(loc: WorkLocation) {
+  const entries = await loc.provider.list(loc.workRelPath);
+  return entries.some((entry) => entry.isDir && entry.name.toLowerCase() === KIKOETA_LYRIC_FOLDER);
+}
+
+/**
  * 作品的文件信息 memo（t_work.memo 的 JSON 结构）。
  *
- * D4 之后 memo **只保留 isContainLyric**：音频时长与探测状态都迁进了 t_track
+ * D4 之后 memo **只保留字幕相关标记**（isContainLyric / isContainWritebackLyric）：
+ * 音频时长与探测状态都迁进了 t_track
  * （duration / duration_probe_mtime），文件 mtime 也以 t_track.mtime 为准。
  * 这里保留 duration / mtime / durationFail 的可选字段，仅用于兼容历史 memo，
  * 首次访问时惰性迁移进 t_track（见 migrateDurationsFromMemo）。
@@ -106,6 +118,8 @@ async function isContainLyric(loc: WorkLocation) {
 export interface WorkMemo {
   /** 作品内是否包含本地字幕 */
   isContainLyric?: boolean;
+  /** 作品根目录下是否存在 `kikoeta.lrc` 回写歌词文件夹 */
+  isContainWritebackLyric?: boolean;
   /** @deprecated 历史 memo 的音频时长；迁移进 t_track 后不再写入 */
   duration?: Record<string, number>;
   /** @deprecated 历史 memo 的音频 mtime，迁移时的有效性判断用 */
@@ -116,11 +130,17 @@ export interface WorkMemo {
 
 
 /**
- * 轻量扫描作品 memo：**只判断作品内是否包含本地字幕**（D4 后 memo 不再存音频时长）。
+ * 轻量扫描作品 memo：判断作品内是否包含本地字幕、根目录是否有 `kikoeta.lrc`
+ * 回写歌词文件夹（D4 后 memo 不再存音频时长）。
  * 文件属性与时长都在 t_track，由 syncWorkTracks / scanWorkDurations 维护。
  */
 async function scrapeWorkMemoLight(loc: WorkLocation): Promise<{ memo: WorkMemo }> {
-  return { memo: { isContainLyric: await isContainLyric(loc) } };
+  return {
+    memo: {
+      isContainLyric: await isContainLyric(loc),
+      isContainWritebackLyric: await isContainWritebackLyric(loc),
+    },
+  };
 }
 
 /**
@@ -919,6 +939,28 @@ function bidirectionSimilarity(s1: string, s2: string) {
 // audioName: 无扩展明的音频文件名
 // lyricName: 无扩展明的歌词文件名
 // return -1 表示肯定不匹配
+/**
+ * 歌词文件名归一化，用于和音轨名做相似度匹配。
+ *
+ * 依次去掉 `.kikoeta.lrc`（Kikoeta 回写的 AI 歌词）、歌词扩展名、以及文件名里
+ * 残留的音频扩展名：`testAudio.mp3.kikoeta.lrc` / `testAudio.mp3.lrc` / `testAudio.lrc`
+ * 都会归一化成 `testAudio`，这样回写歌词能被播放器自动匹配到对应音轨。
+ */
+function lyricMatchName(title: string) {
+  let name = title;
+  if (name.toLowerCase().endsWith(KIKOETA_LYRIC_SUFFIX)) {
+    name = name.slice(0, -KIKOETA_LYRIC_SUFFIX.length); // 移除 .kikoeta.lrc
+  }
+  name = path.parse(name).name; // 移除歌词扩展名
+
+  // 尝试移除音频扩展名
+  const p = path.parse(name);
+  if (supportedMediaExtList.includes(p.ext.toLowerCase())) {
+    name = p.name;
+  }
+  return name;
+}
+
 function audioLyricMatchLevel(audioName: string, lyricName: string) {
   if (audioName === lyricName) return 0; // 完全相等
   else if (audioName.includes(lyricName)) return 1;
@@ -1053,6 +1095,7 @@ function formatBytes(bytes: number, decimals = 0) {
 
 export {
   isContainLyric,
+  isContainWritebackLyric,
   getAudioFileDuration,
   getTrackList,
   syncWorkTracks,
@@ -1073,6 +1116,7 @@ export {
   supportedSubtitleExtList,
   supportedImageExtList,
   audioLyricMatchLevel,
+  lyricMatchName,
   ensureIsJsonObject,
   parseWorkMemo,
   formatSeconds,

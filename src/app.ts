@@ -67,10 +67,15 @@ export function makeApp() {
   api(app);
 
   // 注意：Express 的错误处理中间件必须注册在路由之后，否则捕获不到路由里抛出的错误
-  app.use((err: Error & { code: string, name: string }, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  app.use((err: Error & { code: string, name: string, type?: string, status?: number }, req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err.name === 'UnauthorizedError') {
       res.set("WWW-Authenticate", "Bearer realm=\"Authorization Required\"");
       res.status(401).send({ error: err.message });
+    } else if (err.type === 'entity.too.large') {
+      // body-parser 的超限错误默认会落到 500，接口应按 HTTP 语义返回 413
+      res.status(413).send({ error: '请求体超过大小限制' });
+    } else if (err.type === 'entity.parse.failed') {
+      res.status(400).send({ error: '请求体不是合法的 JSON' });
     } else if (err.name === 'UnsupportedOnRemoteError') {
       // 远程只读媒体库不支持的操作
       res.status(501).send({ error: err.message, remoteReadonly: true });

@@ -186,4 +186,21 @@ describe('db 作品元数据写入', () => {
     assert.equal(await db.updateWorkAILyricStatus(false, 'ai', meta.id), true);
     assert.equal(await db.updateWorkAILyricStatus(true, 'ai', meta.id), false);
   });
+
+  it('updateWorkWritebackLyricStatus 与扫描合并更新保留其它标签', async () => {
+    const meta = makeMeta();
+    await db.insertWorkMetadata(meta);
+
+    assert.equal(await db.updateWorkWritebackLyricStatus(true, '', meta.id), true);
+    assert.equal(await db.updateWorkWritebackLyricStatus(true, 'ai', meta.id), true);
+    assert.equal(await db.updateWorkWritebackLyricStatus(true, 'local', meta.id), true);
+    assert.equal(await db.updateWorkWritebackLyricStatus(false, 'ai_local_writeback', meta.id), true);
+    assert.equal(await db.updateWorkWritebackLyricStatus(false, 'ai_local', meta.id), false);
+
+    await db.knex('t_work').where('id', '=', meta.id).update({ lyric_status: 'ai_writeback' });
+    assert.equal(await db.updateWorkScanLyricStatus(meta.id, true, true), true);
+    assert.equal((await db.knex('t_work').select('lyric_status').where('id', '=', meta.id).first()).lyric_status, 'ai_local_writeback');
+    assert.equal(await db.updateWorkScanLyricStatus(meta.id, false, false), true);
+    assert.equal((await db.knex('t_work').select('lyric_status').where('id', '=', meta.id).first()).lyric_status, 'ai');
+  });
 });

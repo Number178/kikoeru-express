@@ -467,33 +467,89 @@ const updateWorkLyricStatus = (workId: number, new_status: string) => knex.trans
     });
 });
 
-async function updateWorkLocalLyricStatus(isContainLocalLyric: boolean, currentStatus: string, workId: number) {
-  let toStatus = currentStatus;
-  if (isContainLocalLyric && !currentStatus.includes("local")) {
-    toStatus = currentStatus.includes("ai") ? "ai_local" : "local";
-  } else if (!isContainLocalLyric && currentStatus.includes("local")) {
-    toStatus = currentStatus.includes("ai") ? "ai" : "";
+/**
+ * `t_work.lyric_status` 的标签位。
+ * 用下划线连接，例如 `ai_local_writeback`；顺序固定为 ai → local → writeback。
+ */
+const LYRIC_STATUS_FLAGS = ['ai', 'local', 'writeback'] as const;
+type LyricStatusFlag = typeof LYRIC_STATUS_FLAGS[number];
+
+function parseLyricStatus(status: string): Set<LyricStatusFlag> {
+  const flags = new Set<LyricStatusFlag>();
+  for (const token of String(status || '').split('_')) {
+    if ((LYRIC_STATUS_FLAGS as readonly string[]).includes(token)) {
+      flags.add(token as LyricStatusFlag);
+    }
   }
+  return flags;
+}
+
+function composeLyricStatus(flags: Set<LyricStatusFlag>): string {
+  return LYRIC_STATUS_FLAGS.filter((flag) => flags.has(flag)).join('_');
+}
+
+function setLyricStatusFlag(flags: Set<LyricStatusFlag>, flag: LyricStatusFlag, present: boolean) {
+  if (present) flags.add(flag);
+  else flags.delete(flag);
+}
+
+/** 更新单个标签位，保留其它标签（例如写回不会清掉 ai / local） */
+async function updateWorkLyricFlag(
+  flag: LyricStatusFlag,
+  present: boolean,
+  currentStatus: string,
+  workId: number,
+) {
+  const flags = parseLyricStatus(currentStatus);
+  setLyricStatusFlag(flags, flag, present);
+  const toStatus = composeLyricStatus(flags);
   if (toStatus !== currentStatus) {
-    console.log('update local lyric status: ', workId, toStatus);
+    console.log(`update ${flag} lyric status: `, workId, toStatus);
     await updateWorkLyricStatus(workId, toStatus);
     return true;
   }
   return false;
 }
 
+async function updateWorkLocalLyricStatus(isContainLocalLyric: boolean, currentStatus: string, workId: number) {
+  return updateWorkLyricFlag('local', isContainLocalLyric, currentStatus, workId);
+}
+
 async function updateWorkAILyricStatus(isContainAILyric: boolean, currentStatus: string, workId: number) {
-  let toStatus = currentStatus;
-  if (isContainAILyric && !currentStatus.includes("ai")) {
-    toStatus = currentStatus.includes("local") ? "ai_local" : "ai";
-  } else if (!isContainAILyric && currentStatus.includes("ai")) {
-    toStatus = currentStatus.includes("local") ? "local" : "";
-  }
-  if (toStatus !== currentStatus) {
-    await updateWorkLyricStatus(workId, toStatus);
+  return updateWorkLyricFlag('ai', isContainAILyric, currentStatus, workId);
+}
+
+async function updateWorkWritebackLyricStatus(isContainWritebackLyric: boolean, currentStatus: string, workId: number) {
+  return updateWorkLyricFlag('writeback', isContainWritebackLyric, currentStatus, workId);
+}
+
+/**
+ * 扫描后一次性更新由文件系统推导的标签位（本地字幕 + 回传歌词）。
+ * 在事务里读最新状态，避免先后调用两个函数时用旧值互相覆盖。
+ */
+async function updateWorkScanLyricStatus(
+  workId: number,
+  isContainLocalLyric: boolean,
+  isContainWritebackLyric: boolean,
+) {
+  return knex.transaction(async (trx) => {
+    const row = await trx('t_work')
+      .select('lyric_status')
+      .where('id', '=', workId)
+      .first();
+    if (!row) return false;
+
+    const currentStatus = String(row.lyric_status || '');
+    const flags = parseLyricStatus(currentStatus);
+    setLyricStatusFlag(flags, 'local', isContainLocalLyric);
+    setLyricStatusFlag(flags, 'writeback', isContainWritebackLyric);
+    const toStatus = composeLyricStatus(flags);
+    if (toStatus === currentStatus) return false;
+
+    console.log('update scan lyric status: ', workId, toStatus);
+    await trx('t_work').where('id', '=', workId).update({ lyric_status: toStatus });
     return true;
-  }
-  return false;
+  });
 }
 
 /**
@@ -653,7 +709,7 @@ function nsfwFilter(nsfw: number, knexQuery: KnexQuery) {
 
 /**
  * @param {String} lyricFilter
- * lyricFilter should be string of options, like "ai_local", "local", "local_no", "ai_local_no"
+ * lyricFilter should be string of options, like "ai_local", "local", "local_no", "ai_local_writeback_no"
  * condition is OR
  */
 function lyricFilter(lyricFilter: string, knexQuery: KnexQuery) {
@@ -662,7 +718,7 @@ function lyricFilter(lyricFilter: string, knexQuery: KnexQuery) {
     .trim()
     .split("_")
     .filter((x: string) => x.length > 0)
-    .filter((x: string) => ["local", "ai", "no"].includes(x))
+    .filter((x: string) => ["local", "ai", "writeback", "no"].includes(x))
     .map((x: string) => x === "no"
       ? `lyric_status = ''`
       : `lyric_status LIKE '%${x}%'`)
@@ -1233,7 +1289,8 @@ async function countQuery(query: KnexQuery, column: string) {
 export {
   knex, insertWorkMetadata, getWorkMetadata, removeWork, getWorksBy, updateWorkMetadata,
   updateWorkLyricStatus,
-  updateWorkLocalLyricStatus, updateWorkAILyricStatus,
+  updateWorkLocalLyricStatus, updateWorkAILyricStatus, updateWorkWritebackLyricStatus,
+  updateWorkScanLyricStatus,
   getLabels, getMetadata,
   createUser, updateUserPassword, resetUserPassword, deleteUser,
   getWorksWithReviews, updateUserReview, deleteUserReview,

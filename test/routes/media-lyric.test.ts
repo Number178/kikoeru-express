@@ -39,12 +39,12 @@ describe('media 歌词链路', { skip: ffmpegAvailable ? false : 'ffmpeg 不可�
     assert.ok(Array.isArray(body.lrc) && body.lrc.length >= 1, '应解析出歌词行');
   });
 
-  it('POST /media/save-lrc 写入 vtt；非 vtt 返回 500', async () => {
+  it('POST /media/save-lrc 写入 vtt；非受支持的歌词扩展名返回 400', async () => {
     const fx = createSineWav(2);
     const seeded = await seedWorkWithTrack({ ...fx, title: 'SaveLrcWork', duration: 2 });
 
-    const bad = await jsonRequest(app.baseUrl + '/api/media/save-lrc/' + seeded.workId, 'POST', { writePath: 'lyric.lrc', lrc: [] });
-    assert.equal(bad.status, 500);
+    const bad = await jsonRequest(app.baseUrl + '/api/media/save-lrc/' + seeded.workId, 'POST', { writePath: 'lyric.mp3', lrc: [] });
+    assert.equal(bad.status, 400);
 
     const ok = await jsonRequest(app.baseUrl + '/api/media/save-lrc/' + seeded.workId, 'POST', {
       writePath: 'lyric.vtt',
