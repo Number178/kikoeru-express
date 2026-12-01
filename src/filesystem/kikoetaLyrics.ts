@@ -39,7 +39,10 @@ function splitSegments(relPath: string): string[] {
  * 只允许作品根目录下的一层文件夹，避免回写接口被当成任意文件写入。
  */
 export function isKikoetaLyricPath(relPath: string): boolean {
-  const segments = splitSegments(relPath);
+  const normalized = relPath.replace(/\\/g, '/');
+  // 绝对路径（含 Windows 盘符）不属于作品内相对路径
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) return false;
+  const segments = splitSegments(normalized);
   return segments.length === 2
     && segments[0].toLowerCase() === KIKOETA_LYRIC_FOLDER
     && segments[1].length > KIKOETA_LYRIC_SUFFIX.length

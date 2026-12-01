@@ -116,6 +116,10 @@ describe('media save-lrc 歌词回写（站点未开启鉴权）', () => {
       assert.equal((await saveLrc(app, work.workId, { writePath: 'track.mp3', content: 'x' })).status, 400);
       assert.equal((await saveLrc(app, work.workId, { writePath: 'lyric.lrc' })).status, 400);
       assert.equal((await saveLrc(app, work.workId, { writePath: 'lyric.vtt' })).status, 400);
+      // 旧路径 / 保留目录里的普通 .lrc 不能绕过回写校验
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'track.mp3.kikoeta.lrc', content: 'x' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'kikoeta.lrc/evil.lrc', content: 'x' })).status, 400);
+      assert.equal((await saveLrc(app, work.workId, { writePath: 'kikoeta.lrc', content: 'x' })).status, 400);
     });
   });
 

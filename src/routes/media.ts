@@ -16,7 +16,7 @@ import { AILyricTaskStatus } from '../common';
 import { genTranscodeTaskIdentifier } from '../filesystem/audioProcessor';
 import { getTrackRow } from '../database/trackStore';
 import { checkWritebackAccess, getWritebackConfig } from '../auth/kikoetaWriteback';
-import { isKikoetaLyricPath, writeKikoetaLyric } from '../filesystem/kikoetaLyrics';
+import { KIKOETA_LYRIC_FOLDER, KIKOETA_LYRIC_SUFFIX, isKikoetaLyricPath, writeKikoetaLyric } from '../filesystem/kikoetaLyrics';
 import { normalizeWorkRelPath, WorkFileError } from '../filesystem/workFileManager';
 import {
   createMediaProcessRouter,
@@ -360,6 +360,19 @@ router.post('/save-lrc/:id',
     }
 
     const isWriteback = isKikoetaLyricPath(writePath);
+    // 回写保留目录：任何看起来像回写路径的写入都必须严格符合
+    // `kikoeta.lrc/<源文件名>.kikoeta.lrc`，否则会被普通 .lrc 分支接受，
+    // 绕过回写开关与密钥校验，或在 kikoeta.lrc 文件夹里写任意歌词。
+    const looksLikeWriteback = writePath.split('/')[0].toLowerCase() === KIKOETA_LYRIC_FOLDER
+      || writePath.toLowerCase().endsWith(KIKOETA_LYRIC_SUFFIX);
+    if (looksLikeWriteback && !isWriteback) {
+      res.status(400).send({
+        code: 'invalid_request',
+        error: `Kikoeta 回写路径必须位于 ${KIKOETA_LYRIC_FOLDER} 文件夹内`,
+      });
+      return;
+    }
+
     const extension = path.extname(writePath).toLowerCase();
     if (!isWriteback && extension !== '.vtt' && extension !== '.lrc') {
       res.status(400).send({ error: `只能保存 .lrc / .vtt 歌词文件，当前保存路径格式无效：${writePath}` });

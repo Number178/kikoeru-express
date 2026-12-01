@@ -45,6 +45,10 @@ describe('kikoetaLyrics 路径工具', () => {
     assert.equal(isKikoetaLyricPath('track.mp3' + KIKOETA_LYRIC_SUFFIX), false);
     assert.equal(isKikoetaLyricPath('kikoeta.lrc/sub/track' + KIKOETA_LYRIC_SUFFIX), false);
     assert.equal(isKikoetaLyricPath('other.lrc/track' + KIKOETA_LYRIC_SUFFIX), false);
+    assert.equal(isKikoetaLyricPath('/kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), false);
+    assert.equal(isKikoetaLyricPath('C:/kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), false);
+    assert.equal(isKikoetaLyricPath('kikoeta.lrc'), false);
+    assert.equal(isKikoetaLyricPath('kikoeta.lrc/.kikoeta.lrc'), false);
 
     assert.equal(kikoetaSourceName('kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), 'track');
     assert.equal(kikoetaSourceName('KIKOETA.LRC/Track' + KIKOETA_LYRIC_SUFFIX), 'Track');
