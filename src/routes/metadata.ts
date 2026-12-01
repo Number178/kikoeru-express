@@ -6,7 +6,7 @@ import { param, query } from 'express-validator';
 import {
   advanceSearch, AdvanceSearchCondType, countQuery, getLabels, getMetadata, getWorkMetadata, getWorksBy,
   keywordToSearchConditions, knex, lyricFilter, nsfwFilter, removeWork, setWorkMemo,
-  uncensorDlsiteTags, updateWorkLocalLyricStatus,
+  uncensorDlsiteTags, updateWorkScanLyricStatus,
 } from '../database/db';
 import { config } from '../config';
 import normalize from './utils/normalize';
@@ -365,7 +365,7 @@ router.post('/work/scan/:id',
       const oldMemo = parseWorkMemo(work.memo);
       const { memo } = await scrapeWorkMemoLight(loc);
       await setWorkMemo(work_id, memo);
-      await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+      await updateWorkScanLyricStatus(work_id, !!memo.isContainLyric, !!memo.isContainWritebackLyric); // 尝试更新歌词状态
       // 同步 t_track：用户手动扫描，包含非音频文件的新增/删除（全量 stat 更新属性）
       await syncWorkTracks(work_id, loc);
       // D4：顺手把历史 memo 的时长迁移进 t_track（文件未变才采用）
@@ -427,7 +427,7 @@ router.post('/work/fix/gbk/:id',
           const oldMemo = parseWorkMemo(work.memo);
           const { memo } = await scrapeWorkMemoLight(loc);
           await setWorkMemo(work_id, memo);
-          await updateWorkLocalLyricStatus(memo.isContainLyric, work.lyric_status, work_id); // 尝试更新歌词状态
+          await updateWorkScanLyricStatus(work_id, !!memo.isContainLyric, !!memo.isContainWritebackLyric); // 尝试更新歌词状态
           await syncWorkTracks(work_id, loc);
           // 文件名已改变 → 旧 memo 的时长 key 多已失效，migrate 只会命中未变文件
           await migrateDurationsFromMemo(work_id, oldMemo);

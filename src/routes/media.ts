@@ -1,7 +1,7 @@
 import express from 'express';
 const router = express.Router();
 import { config } from '../config';
-import { knex, getTranslateTasks, markWorkAILyricStatus } from '../database/db';
+import { knex, getTranslateTasks, updateWorkWritebackLyricStatus } from '../database/db';
 import { param } from 'express-validator';
 import fs from 'fs';
 import path from 'path';
@@ -339,8 +339,9 @@ function buildVttContent(lyricLines: Array<{ time: number; timeEnd?: number; tex
  *
  * - `writePath` 以 `.vtt` 结尾：沿用编辑页行为，把 `lrc` 行数组序列化成 VTT 写入；
  * - `writePath` 以 `.lrc` 结尾：写入 `content` 原始文本；
- * - `writePath` 以 `.kikoeta.lrc` 结尾：外部客户端回写 AI 歌词，额外校验回写开关/密钥，
- *   独占创建（不覆盖已有歌词），成功后把作品标记为带 AI 歌词。
+ * - `writePath` 形如 `kikoeta.lrc/<源文件名>.kikoeta.lrc`：外部客户端回写 AI 歌词，
+ *   额外校验回写开关/密钥，独占创建（不覆盖已有歌词），成功后只把作品标记为
+ *   带「回传歌词」。
  */
 router.post('/save-lrc/:id',
   param('id').isInt(),
@@ -388,7 +389,7 @@ router.post('/save-lrc/:id',
 
     try {
       const work = await knex('t_work')
-        .select('root_folder', 'dir')
+        .select('root_folder', 'dir', 'lyric_status')
         .where('id', '=', work_id)
         .first();
 
@@ -403,7 +404,8 @@ router.post('/save-lrc/:id',
 
       if (isWriteback) {
         const written = await writeKikoetaLyric(absWorkDir, writePath, body.content);
-        await markWorkAILyricStatus(parseInt(work_id, 10), config.auth ? req.user.name : 'admin', true);
+        // 回写只标记「回传歌词」，不改动 AI / 本地字幕标签
+        await updateWorkWritebackLyricStatus(true, String(work.lyric_status || ''), parseInt(work_id, 10));
         res.send({ result: true, unchanged: written === 'unchanged' });
         return;
       }

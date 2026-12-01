@@ -86,7 +86,7 @@ describe('media save-lrc 歌词回写（站点开启鉴权）', () => {
 
   it('未登录回写 401；仅账号验证下 admin 可回写', async () => {
     const work = await seedWork();
-    const body = { writePath: 'track.mp3.kikoeta.lrc', content: 'auth lyric' };
+    const body = { writePath: 'kikoeta.lrc/track.kikoeta.lrc', content: 'auth lyric' };
 
     await withWriteback({ kikoetaWritebackEnabled: true, kikoetaWritebackAuth: 'account' }, async () => {
       const anonymous = await saveLrc(app, work.workId, body, {});
@@ -95,12 +95,15 @@ describe('media save-lrc 歌词回写（站点开启鉴权）', () => {
       const authorized = await saveLrc(app, work.workId, body, { authorization: 'Bearer ' + token });
       assert.equal(authorized.status, 200);
     });
-    assert.equal(fs.readFileSync(work.absAudio + '.kikoeta.lrc', 'utf8'), 'auth lyric');
+    assert.equal(
+      fs.readFileSync(path.join(path.dirname(work.absAudio), 'kikoeta.lrc', 'track.kikoeta.lrc'), 'utf8'),
+      'auth lyric',
+    );
   });
 
   it('账号 + 密钥验证：未配置 503，密钥错误 403，正确 200', async () => {    const work = await seedWork();
     const auth = { authorization: 'Bearer ' + token };
-    const body = { writePath: 'track.mp3.kikoeta.lrc', content: 'key lyric' };
+    const body = { writePath: 'kikoeta.lrc/track.kikoeta.lrc', content: 'key lyric' };
 
     await withWriteback({ kikoetaWritebackEnabled: true, kikoetaWritebackAuth: 'account_and_key' }, async () => {
       const unconfigured = await saveLrc(app, work.workId, body, auth);
@@ -120,7 +123,10 @@ describe('media save-lrc 歌词回写（站点开启鉴权）', () => {
       const ok = await saveLrc(app, work.workId, body, { ...auth, 'x-kikoeru-writeback-key': KEY });
       assert.equal(ok.status, 200);
     });
-    assert.equal(fs.readFileSync(work.absAudio + '.kikoeta.lrc', 'utf8'), 'key lyric');
+    assert.equal(
+      fs.readFileSync(path.join(path.dirname(work.absAudio), 'kikoeta.lrc', 'track.kikoeta.lrc'), 'utf8'),
+      'key lyric',
+    );
   });
 
   it('管理后台不允许在站点鉴权下开启密钥验证却没有密钥', async () => {

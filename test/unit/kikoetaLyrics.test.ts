@@ -3,18 +3,20 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import path from 'path';
 import {
+  KIKOETA_LYRIC_FOLDER,
   KIKOETA_LYRIC_SUFFIX,
   isKikoetaLyricPath,
-  kikoetaAudioRelPath,
+  kikoetaLyricRelPath,
+  kikoetaSourceName,
   writeKikoetaLyric,
 } from '../../src/filesystem/kikoetaLyrics';
-import { isContainLyric } from '../../src/filesystem/utils';
+import { isContainLyric, isContainWritebackLyric } from '../../src/filesystem/utils';
 import { initProviders, resolveWork } from '../../src/filesystem/backend/registry';
 import { TEST_MEDIA_ROOT } from '../setup/isolate';
 
 let seq = 0;
 
-/** 建一个作品目录并放入假音轨（回写只做 lstat，不需要真实音频） */
+/** 建一个作品目录并放入假音轨（回写只做路径校验，不需要真实音频） */
 function makeWorkDir(audioRelPath = 'track.mp3'): { dir: string; absDir: string; absAudio: string } {
   seq += 1;
   const dir = 'wb-unit-' + seq + '-' + Date.now().toString(36);
@@ -25,89 +27,114 @@ function makeWorkDir(audioRelPath = 'track.mp3'): { dir: string; absDir: string;
   return { dir, absDir, absAudio };
 }
 
+function lyricPath(dir: string, name = 'track'): string {
+  return path.join(dir, KIKOETA_LYRIC_FOLDER, name + KIKOETA_LYRIC_SUFFIX);
+}
+
 function tempFiles(dir: string): string[] {
-  return fs.readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  const lyricDir = path.join(dir, KIKOETA_LYRIC_FOLDER);
+  return fs.existsSync(lyricDir)
+    ? fs.readdirSync(lyricDir).filter((name) => name.endsWith('.tmp'))
+    : [];
 }
 
 describe('kikoetaLyrics 路径工具', () => {
-  it('识别并剥离 .kikoeta.lrc 后缀（大小写不敏感）', () => {
-    assert.equal(isKikoetaLyricPath('a/b/track.mp3' + KIKOETA_LYRIC_SUFFIX), true);
-    assert.equal(isKikoetaLyricPath('track.mp3.KIKOETA.LRC'), true);
-    assert.equal(isKikoetaLyricPath('track.mp3.lrc'), false);
-    assert.equal(kikoetaAudioRelPath('a/track.mp3' + KIKOETA_LYRIC_SUFFIX), 'a/track.mp3');
-    assert.equal(kikoetaAudioRelPath('a/track.mp3'), 'a/track.mp3');
+  it('只识别 kikoeta.lrc/<源文件名>.kikoeta.lrc（大小写不敏感）', () => {
+    assert.equal(isKikoetaLyricPath('kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), true);
+    assert.equal(isKikoetaLyricPath('KIKOETA.LRC/TRACK.KIKOETA.LRC'), true);
+    assert.equal(isKikoetaLyricPath('track.mp3' + KIKOETA_LYRIC_SUFFIX), false);
+    assert.equal(isKikoetaLyricPath('kikoeta.lrc/sub/track' + KIKOETA_LYRIC_SUFFIX), false);
+    assert.equal(isKikoetaLyricPath('other.lrc/track' + KIKOETA_LYRIC_SUFFIX), false);
+
+    assert.equal(kikoetaSourceName('kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX), 'track');
+    assert.equal(kikoetaSourceName('KIKOETA.LRC/Track' + KIKOETA_LYRIC_SUFFIX), 'Track');
+  });
+
+  it('由音轨路径生成回写路径（去掉扩展名、扁平放进 kikoeta.lrc）', () => {
+    assert.equal(kikoetaLyricRelPath('track.mp3'), 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX);
+    assert.equal(kikoetaLyricRelPath('sub/dir/track.mp3'), 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX);
+    assert.equal(kikoetaLyricRelPath('no-extension'), 'kikoeta.lrc/no-extension' + KIKOETA_LYRIC_SUFFIX);
   });
 });
 
 describe('writeKikoetaLyric', () => {
-  it('在音轨旁写入歌词，重复相同内容视为成功', async () => {
-    const { absDir, absAudio } = makeWorkDir();
-    const relPath = 'track.mp3' + KIKOETA_LYRIC_SUFFIX;
+  it('写入 kikoeta.lrc 文件夹，重复相同内容视为成功', async () => {
+    const { absDir } = makeWorkDir();
+    const relPath = 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX;
     const content = '[00:01.00]hello\n[00:02.00]world\n';
 
     assert.equal(await writeKikoetaLyric(absDir, relPath, content), 'created');
-    assert.equal(fs.readFileSync(absAudio + KIKOETA_LYRIC_SUFFIX, 'utf8'), content);
+    assert.equal(fs.readFileSync(lyricPath(absDir), 'utf8'), content);
     assert.deepEqual(tempFiles(absDir), [], '临时文件应被清理');
 
     assert.equal(await writeKikoetaLyric(absDir, relPath, content), 'unchanged');
   });
 
   it('同名文件内容不同时抛 EEXIST 且不覆盖原文', async () => {
-    const { absDir, absAudio } = makeWorkDir();
-    const relPath = 'track.mp3' + KIKOETA_LYRIC_SUFFIX;
-    fs.writeFileSync(absAudio + KIKOETA_LYRIC_SUFFIX, 'old lyric');
+    const { absDir } = makeWorkDir();
+    const relPath = 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX;
+    fs.mkdirSync(path.join(absDir, KIKOETA_LYRIC_FOLDER), { recursive: true });
+    fs.writeFileSync(lyricPath(absDir), 'old lyric');
 
     await assert.rejects(
       writeKikoetaLyric(absDir, relPath, 'new lyric'),
       (err: { code?: string }) => err.code === 'EEXIST',
     );
-    assert.equal(fs.readFileSync(absAudio + KIKOETA_LYRIC_SUFFIX, 'utf8'), 'old lyric');
+    assert.equal(fs.readFileSync(lyricPath(absDir), 'utf8'), 'old lyric');
   });
 
-  it('支持子目录中的音轨', async () => {
-    const { absDir, absAudio } = makeWorkDir('sub/dir/track.mp3');
-    const relPath = 'sub/dir/track.mp3' + KIKOETA_LYRIC_SUFFIX;
-    assert.equal(await writeKikoetaLyric(absDir, relPath, 'x'), 'created');
-    assert.equal(fs.readFileSync(absAudio + KIKOETA_LYRIC_SUFFIX, 'utf8'), 'x');
+  it('子目录音轨也扁平写入同一个 kikoeta.lrc 文件夹', async () => {
+    const { absDir } = makeWorkDir('sub/dir/track.mp3');
+    assert.equal(await writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'), 'created');
+    assert.equal(fs.readFileSync(lyricPath(absDir), 'utf8'), 'x');
   });
 
-  it('音轨不存在或不是普通文件时抛 ENOENT', async () => {
+  it('kikoeta.lrc 被普通文件占用时抛 ENOTDIR', async () => {
     const { absDir } = makeWorkDir();
+    fs.writeFileSync(path.join(absDir, KIKOETA_LYRIC_FOLDER), 'not a folder');
     await assert.rejects(
-      writeKikoetaLyric(absDir, 'missing.mp3' + KIKOETA_LYRIC_SUFFIX, 'x'),
-      (err: { code?: string }) => err.code === 'ENOENT',
-    );
-
-    fs.mkdirSync(path.join(absDir, 'folder.mp3'));
-    await assert.rejects(
-      writeKikoetaLyric(absDir, 'folder.mp3' + KIKOETA_LYRIC_SUFFIX, 'x'),
-      (err: { code?: string }) => err.code === 'ENOENT',
+      writeKikoetaLyric(absDir, 'kikoeta.lrc/track' + KIKOETA_LYRIC_SUFFIX, 'x'),
+      (err: { code?: string }) => err.code === 'ENOTDIR',
     );
   });
 
-  it('路径穿越或后缀不符时抛 EINVAL', async () => {
+  it('路径穿越、嵌套目录或后缀不符时抛 EINVAL', async () => {
     const { absDir } = makeWorkDir();
-    await assert.rejects(
-      writeKikoetaLyric(absDir, '../escape.mp3' + KIKOETA_LYRIC_SUFFIX, 'x'),
-      (err: { code?: string }) => err.code === 'EINVAL',
-    );
-    await assert.rejects(
-      writeKikoetaLyric(absDir, 'track.mp3', 'x'),
-      (err: { code?: string }) => err.code === 'EINVAL',
-    );
+    const invalid = [
+      '../escape' + KIKOETA_LYRIC_SUFFIX,
+      'kikoeta.lrc/sub/track' + KIKOETA_LYRIC_SUFFIX,
+      'other.lrc/track' + KIKOETA_LYRIC_SUFFIX,
+      'track.mp3' + KIKOETA_LYRIC_SUFFIX,
+      'track.mp3',
+    ];
+    for (const relPath of invalid) {
+      await assert.rejects(
+        writeKikoetaLyric(absDir, relPath, 'x'),
+        (err: { code?: string }) => err.code === 'EINVAL',
+        relPath,
+      );
+    }
   });
 });
 
-describe('isContainLyric 与回写歌词', () => {
+describe('歌词状态识别与回写文件夹', () => {
   before(async () => { await initProviders(); });
 
-  it('只有 .kikoeta.lrc 时不视为本地字幕，加入普通 lrc 后才算', async () => {
+  it('只有 kikoeta.lrc 文件夹时不算本地字幕，但算回传歌词', async () => {
     const { dir, absDir } = makeWorkDir();
-    fs.writeFileSync(path.join(absDir, 'track.mp3' + KIKOETA_LYRIC_SUFFIX), 'ai lyric');
+    fs.mkdirSync(path.join(absDir, KIKOETA_LYRIC_FOLDER));
+    fs.writeFileSync(lyricPath(absDir), 'ai lyric');
     const loc = resolveWork({ root_folder: 'test', dir });
     assert.equal(await isContainLyric(loc), false);
+    assert.equal(await isContainWritebackLyric(loc), true);
 
     fs.writeFileSync(path.join(absDir, 'track.lrc'), 'local lyric');
     assert.equal(await isContainLyric(loc), true);
+  });
+
+  it('没有 kikoeta.lrc 文件夹时不算回传歌词', async () => {
+    const { dir } = makeWorkDir();
+    const loc = resolveWork({ root_folder: 'test', dir });
+    assert.equal(await isContainWritebackLyric(loc), false);
   });
 });

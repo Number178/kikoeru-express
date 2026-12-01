@@ -16,7 +16,7 @@ import fs from 'fs';
 import path from 'path';
 import iconv from 'iconv-lite';
 import { config } from '../config';
-import { knex, setWorkMemo, updateWorkLocalLyricStatus } from '../database/db';
+import { knex, setWorkMemo, updateWorkScanLyricStatus } from '../database/db';
 import { getTrackRows } from '../database/trackStore';
 import {
   applyWorkRelPathMappings,
@@ -467,7 +467,7 @@ async function finalizeChange(
   const oldMemo = parseWorkMemo(ctx.work.memo);
   const { memo } = await scrapeWorkMemoLight(ctx.loc);
   await setWorkMemo(ctx.workId, memo);
-  await updateWorkLocalLyricStatus(!!memo.isContainLyric, String(ctx.work.lyric_status || ''), ctx.workId);
+  await updateWorkScanLyricStatus(ctx.workId, !!memo.isContainLyric, !!memo.isContainWritebackLyric);
   await syncWorkTracks(ctx.workId, ctx.loc);
   await migrateDurationsFromMemo(ctx.workId, oldMemo);
 

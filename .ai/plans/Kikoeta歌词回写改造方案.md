@@ -14,7 +14,7 @@
 
 1. 回写走 `save-lrc`，不新增路由（`test/contract/routes.manifest.json` 不变）。
 2. 默认关闭；管理员在后台显式开启，可选「仅账号验证」或「账号 + 16 位密钥」。
-3. 只允许写 `<音轨>.kikoeta.lrc`，独占创建、不改写现有歌词，写入后把作品标记为 AI 歌词。
+3. 只允许写作品根目录的 `kikoeta.lrc/<源文件名>.kikoeta.lrc`，独占创建、不改写现有歌词；写入后只把作品标记为回传歌词，不改动 AI / 本地字幕标签。
 4. 已有 vtt 保存行为保持兼容。
 
 ## 2. 方案取舍
@@ -41,7 +41,7 @@
 | --- | --- |
 | `.vtt` | 沿用原逻辑：`lrc` 行数组 → WebVTT，覆盖写入 |
 | `.lrc` | `content` 原样写入，覆盖写入 |
-| `.kikoeta.lrc` | 回写：校验开关/密钥 → 校验音轨存在 → 临时文件 + `link()` 独占发布 → 标记 AI 歌词 |
+| `kikoeta.lrc/<源文件名>.kikoeta.lrc` | 回写：校验开关/密钥 → 自动创建 `kikoeta.lrc` 文件夹 → 临时文件 + `link()` 独占发布 → 只标记回传歌词 |
 
 回写错误码（响应体 `{ code }`）：
 
@@ -53,7 +53,7 @@
 | 503 | `writeback_unconfigured` | 要求密钥但后台没设密钥 |
 | 403 | `key_invalid` | `X-Kikoeru-Writeback-Key` 不匹配 |
 | 409 | `lyrics_conflict` | 同名歌词已存在且内容不同 |
-| 404 | `source_unavailable` | 音轨/目录不存在，或音轨不是普通文件 |
+| 404 | `source_unavailable` | 作品目录不存在，或 `kikoeta.lrc` 位置被普通文件占用 |
 | 503 | `directory_unwritable` | 目录只读、磁盘满等 |
 | 400 | `invalid_request` | 路径非法 / 缺 `content` / 文件名超长 |
 | 413 | — | 正文超过全局 5MB body 限制（`entity.too.large`，统一返回纯文本错误对象） |
@@ -82,14 +82,16 @@
 
 ## 5. 歌词状态与识别
 
-- 回写成功后调用 `markWorkAILyricStatus(workId, username, true)`，`t_work.lyric_status` 变为 `ai`（已有本地字幕则 `ai_local`）。
+- `t_work.lyric_status` 由固定标签位组成：`ai`、`local`、`writeback`，按 `ai_local_writeback` 顺序用下划线连接；更新单个标签位时保留其它位。
+- 「回传歌词」标签（`writeback`）由作品根目录下是否存在 `kikoeta.lrc` 文件夹推导；扫描时与本地字幕一起用 `updateWorkScanLyricStatus` 一次性更新，避免先后写入互相覆盖。
+- 回写成功后只标记 `writeback`（`updateWorkWritebackLyricStatus`），不改动 `ai` / `local`；AI 标签仍只由翻译任务维护。
 - `isContainLyric` 不再把 `.kikoeta.lrc` 算作本地字幕，避免回写歌词把作品误标为「有本地字幕」。
 - `lyricMatchName` 先剥离 `.kikoeta.lrc` 再匹配音轨名，播放器（`query-lrc` / `check-lrc`）能自动选中回写歌词。
 
 ## 6. 测试与覆盖
 
 - `test/unit/kikoetaWriteback.test.ts`：密钥格式/hash/比较、开关与鉴权矩阵、能力探测。
-- `test/unit/kikoetaLyrics.test.ts`：读取/写入/幂等/冲突/子目录/路径穿越/非普通文件，`isContainLyric` 忽略 AI 边车。
+- `test/unit/kikoetaLyrics.test.ts`：路径规则（`kikoeta.lrc/<源文件名>.kikoeta.lrc`）、写入/幂等/冲突/子目录扁平化/路径穿越/目录被占用，`isContainLyric` 忽略回写文件、`isContainWritebackLyric` 识别文件夹。
 - `test/routes/media-writeback.test.ts`：未开鉴权站点下的 404/400/404/409/200 全链路与 `.vtt`、`.lrc` 兼容。
 - `test/routes/media-writeback-auth.test.ts`：401、账号验证、账号+密钥（503/403/200）、后台密钥必填校验。
 - `test/routes/config-writeback.test.ts`：后台状态返回不泄露 hash、非法提交回滚、密钥只存 hash。

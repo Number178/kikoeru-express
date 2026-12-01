@@ -29,7 +29,7 @@ const createSchema = () => knex.schema
     table.float('rate_average_2dp'); // FLOAT 类型 [平均评价]
     table.text('rate_count_detail'); // TEXT 类型 [评价分布明细]
     table.text('rank'); // TEXT 类型 [历史销售业绩]
-    table.string('lyric_status').notNullable(); // TEXT 类型 [歌词状态] , "" "local" "ai" "local_ai"
+    table.string('lyric_status').notNullable(); // [歌词状态] 下划线组合标签位：ai / local / writeback，如 "ai_local_writeback"
 
     // id 作为翻译作品指向原始作品的id，id形式遵守kikoeru内部的RJ/BJ/VJ类id，
     // 指向的原始id可以不存在于kikoeru服务器中，

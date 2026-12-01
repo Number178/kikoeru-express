@@ -26,7 +26,7 @@ import {
   NewTrackRow, TrackRow, updateTrackDuration, updateTrackFileMeta,
 } from '../database/trackStore';
 import { deleteTrackCacheFiles } from './audioCache';
-import { KIKOETA_LYRIC_SUFFIX } from './kikoetaLyrics';
+import { KIKOETA_LYRIC_FOLDER, KIKOETA_LYRIC_SUFFIX } from './kikoetaLyrics';
 
 /**
  * 复现改造前 memo / track 的 key 格式：**相对作品目录、无前导斜杠**。
@@ -98,9 +98,19 @@ async function isContainLyric(loc: WorkLocation) {
 }
 
 /**
+ * 作品根目录下是否存在回写歌词文件夹 `kikoeta.lrc`。
+ * 「回传歌词」标签只看文件夹是否存在（空文件夹也算），与本地字幕相互独立。
+ */
+async function isContainWritebackLyric(loc: WorkLocation) {
+  const entries = await loc.provider.list(loc.workRelPath);
+  return entries.some((entry) => entry.isDir && entry.name.toLowerCase() === KIKOETA_LYRIC_FOLDER);
+}
+
+/**
  * 作品的文件信息 memo（t_work.memo 的 JSON 结构）。
  *
- * D4 之后 memo **只保留 isContainLyric**：音频时长与探测状态都迁进了 t_track
+ * D4 之后 memo **只保留字幕相关标记**（isContainLyric / isContainWritebackLyric）：
+ * 音频时长与探测状态都迁进了 t_track
  * （duration / duration_probe_mtime），文件 mtime 也以 t_track.mtime 为准。
  * 这里保留 duration / mtime / durationFail 的可选字段，仅用于兼容历史 memo，
  * 首次访问时惰性迁移进 t_track（见 migrateDurationsFromMemo）。
@@ -108,6 +118,8 @@ async function isContainLyric(loc: WorkLocation) {
 export interface WorkMemo {
   /** 作品内是否包含本地字幕 */
   isContainLyric?: boolean;
+  /** 作品根目录下是否存在 `kikoeta.lrc` 回写歌词文件夹 */
+  isContainWritebackLyric?: boolean;
   /** @deprecated 历史 memo 的音频时长；迁移进 t_track 后不再写入 */
   duration?: Record<string, number>;
   /** @deprecated 历史 memo 的音频 mtime，迁移时的有效性判断用 */
@@ -118,11 +130,17 @@ export interface WorkMemo {
 
 
 /**
- * 轻量扫描作品 memo：**只判断作品内是否包含本地字幕**（D4 后 memo 不再存音频时长）。
+ * 轻量扫描作品 memo：判断作品内是否包含本地字幕、根目录是否有 `kikoeta.lrc`
+ * 回写歌词文件夹（D4 后 memo 不再存音频时长）。
  * 文件属性与时长都在 t_track，由 syncWorkTracks / scanWorkDurations 维护。
  */
 async function scrapeWorkMemoLight(loc: WorkLocation): Promise<{ memo: WorkMemo }> {
-  return { memo: { isContainLyric: await isContainLyric(loc) } };
+  return {
+    memo: {
+      isContainLyric: await isContainLyric(loc),
+      isContainWritebackLyric: await isContainWritebackLyric(loc),
+    },
+  };
 }
 
 /**
@@ -1077,6 +1095,7 @@ function formatBytes(bytes: number, decimals = 0) {
 
 export {
   isContainLyric,
+  isContainWritebackLyric,
   getAudioFileDuration,
   getTrackList,
   syncWorkTracks,
