@@ -664,6 +664,30 @@ describe('作品内文件管理 /api/files/:id', () => {
     assert.equal(fs.existsSync(workAbs(workDir, 'new.lrc')), false);
   });
 
+  it('未开启用户验证时即使 admin.allow_file_write 为 false 仍放行写接口', async () => {
+    const workDir = newWorkDir();
+    const seeded = await seedText(workDir, 'a.txt');
+    await knex('t_user').where('name', '=', 'admin').update({ allow_file_write: false });
+    try {
+      const me = await getJson(`${app.baseUrl}/api/auth/me`);
+      assert.equal(me.status, 200);
+      assert.equal((me.body as { user: { allowFileWrite: boolean } }).user.allowFileWrite, true);
+
+      const tree = await getJson(`${app.baseUrl}/api/files/${seeded.workId}/tree`);
+      assert.equal(tree.status, 200);
+      assert.equal((tree.body as { writable: boolean }).writable, true);
+
+      const mkdir = await jsonRequest(`${app.baseUrl}/api/files/${seeded.workId}/mkdir`, 'POST', {
+        path: '',
+        name: 'no-auth-dir',
+      });
+      assert.equal(mkdir.status, 200);
+      assert.equal(fs.statSync(workAbs(workDir, 'no-auth-dir')).isDirectory(), true);
+    } finally {
+      await knex('t_user').where('name', '=', 'admin').update({ allow_file_write: true });
+    }
+  });
+
   it('不存在的作品返回 404', async () => {
     const res = await jsonRequest(`${app.baseUrl}/api/files/999999999/rename`, 'POST', {
       path: 'a.txt',
