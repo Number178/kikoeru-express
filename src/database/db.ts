@@ -160,14 +160,14 @@ async function fixDatabase(){
   }
 
   // 兼容未提升版本号直接升级的已有库：确保 t_user 存在 allow_file_write 列，
-  // 并为 administrator 用户默认开启作品文件写入权限。
+  // 已有老用户（含非 admin）统一回填为 true，避免升级后产生 breaking change。
   try {
     const hasAllowFileWrite = await knex.schema.hasColumn('t_user', 'allow_file_write');
     if (!hasAllowFileWrite) {
       await knex.schema.alterTable('t_user', (table) => {
         table.boolean('allow_file_write').notNullable().defaultTo(false);
       });
-      await knex('t_user').where('group', '=', 'administrator').update({ allow_file_write: true });
+      await knex('t_user').update({ allow_file_write: true });
       console.log('已为 t_user 补充 allow_file_write 列');
     }
   } catch (err) {

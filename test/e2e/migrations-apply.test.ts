@@ -49,7 +49,7 @@ describe('迁移：从最旧 schema 完整应用 up', () => {
     const adminRow = await knex('t_user').where('name', '=', 'admin').first();
     const userRow = await knex('t_user').where('name', '=', 'user01').first();
     assert.equal(Boolean(adminRow.allow_file_write), true);
-    assert.equal(Boolean(userRow.allow_file_write), false);
+    assert.equal(Boolean(userRow.allow_file_write), true);
 
     // 最新迁移重建过的视图应含 root_folder
     const info = await knex('staticMetadata').columnInfo();
