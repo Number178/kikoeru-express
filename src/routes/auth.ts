@@ -2,7 +2,7 @@ import express from 'express';
 import { check, validationResult } from 'express-validator';
 import expressJwt from 'express-jwt';
 import { signToken, md5 } from '../auth/utils';
-import { knex } from '../database/db';
+import { knex, getUserFileWrite } from '../database/db';
 import { config } from '../config';
 
 const router = express.Router();
@@ -46,22 +46,33 @@ router.post('/me', [
     });
 });
 
-if (config.auth) {
-  router.get('/me', expressJwt({ secret: config.jwtsecret, algorithms: ['HS256'] }));
-}
+router.get('/me', (req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (config.auth) {
+    expressJwt({ secret: config.jwtsecret, algorithms: ['HS256'] })(req, res, next);
+    return;
+  }
+  next();
+});
 
 // 获取用户信息
  
-router.get('/me', (req: express.Request & { user?: { name: string, group: string } }, res: express.Response) => {
+router.get('/me', async (req: express.Request & { user?: { name: string, group: string } }, res: express.Response) => {
   // 同时告诉客户端，服务器是否启用用户验证
   const auth = config.auth;
-  let user;
-  if (config.auth) {
-    user = { name: req.user.name, group: req.user.group };
-  } else {
-    user = { name: 'admin', group: 'administrator' };
+  if (!config.auth) {
+    res.send({ user: { name: 'admin', group: 'administrator', allowFileWrite: true }, auth });
+    return;
   }
-  res.send({ user, auth });
+  try {
+    const allowFileWrite = await getUserFileWrite(req.user.name);
+    res.send({
+      user: { name: req.user.name, group: req.user.group, allowFileWrite },
+      auth,
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).send({ error: '服务器错误' });
+  }
 });
 
 export default router;

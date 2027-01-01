@@ -703,6 +703,8 @@ export async function deleteWorkEntries(
 /* 上传                                                                        */
 /* -------------------------------------------------------------------------- */
 
+export type UploadConflictMode = 'rename' | 'overwrite' | 'error';
+
 export interface UploadTempFile {
   path: string;
   originalname: string;
@@ -720,6 +722,12 @@ export interface UploadResult extends WorkFileChangeResult {
   success: boolean;
   files: UploadedFileResult[];
   errors: Array<{ name: string; error: string }>;
+}
+
+function parseUploadConflictMode(raw: unknown): UploadConflictMode {
+  if (raw === undefined || raw === null || raw === '') return 'rename';
+  if (raw === 'rename' || raw === 'overwrite' || raw === 'error') return raw;
+  throw new WorkFileError(400, 'onConflict 仅支持 rename / overwrite / error');
 }
 
 /**
@@ -767,11 +775,50 @@ async function uniqueNameInDir(dirAbs: string, name: string): Promise<string> {
   throw new WorkFileError(409, `同名文件过多：${name}`);
 }
 
-async function moveTempFile(tempPath: string, destAbs: string): Promise<void> {
+async function moveTempFile(tempPath: string, destAbs: string, overwrite = false): Promise<void> {
+  if (!overwrite) {
+    try {
+      await fs.promises.link(tempPath, destAbs);
+      await fs.promises.unlink(tempPath);
+      return;
+    } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === 'EEXIST') {
+        throw new WorkFileError(409, `目标位置已存在同名项：${path.basename(destAbs)}`);
+      }
+      if (
+        code === 'EXDEV' ||
+        code === 'EPERM' ||
+        code === 'EACCES' ||
+        code === 'ENOSYS' ||
+        code === 'ENOTSUP' ||
+        code === 'EOPNOTSUPP'
+      ) {
+        try {
+          await fs.promises.copyFile(tempPath, destAbs, fs.constants.COPYFILE_EXCL);
+        } catch (copyErr) {
+          if ((copyErr as { code?: string }).code === 'EEXIST') {
+            throw new WorkFileError(409, `目标位置已存在同名项：${path.basename(destAbs)}`);
+          }
+          throw copyErr;
+        }
+        await fs.promises.unlink(tempPath);
+        return;
+      }
+      throw err;
+    }
+  }
   try {
     await fs.promises.rename(tempPath, destAbs);
   } catch (err) {
-    if ((err as { code?: string }).code !== 'EXDEV') throw err;
+    const code = (err as { code?: string }).code;
+    if (code === 'EEXIST' || code === 'EPERM') {
+      // Windows 下 rename 覆盖已存在文件可能报 EEXIST/EPERM，先删后移
+      await fs.promises.unlink(destAbs);
+      await fs.promises.rename(tempPath, destAbs);
+      return;
+    }
+    if (code !== 'EXDEV') throw err;
     await fs.promises.copyFile(tempPath, destAbs);
     await fs.promises.unlink(tempPath);
   }
@@ -781,11 +828,13 @@ export async function uploadWorkFiles(
   workId: number,
   rawTarget: unknown,
   files: UploadTempFile[],
+  rawOnConflict?: unknown,
 ): Promise<UploadResult> {
   const ctx = await loadLocalWorkContext(workId);
   if (!Array.isArray(files) || files.length === 0) {
     throw new WorkFileError(400, '没有收到上传文件');
   }
+  const onConflict = parseUploadConflictMode(rawOnConflict);
   const targetRel = normalizeWorkRelPath(rawTarget ?? '', true);
   await resolveDir(ctx, targetRel);
 
@@ -798,11 +847,26 @@ export async function uploadWorkFiles(
       if (!file.path) throw new WorkFileError(400, '上传文件缺少临时路径');
       const name = sanitizeUploadName(originalName);
       const targetDirAbs = absOf(ctx, targetRel);
-      const finalName = await uniqueNameInDir(targetDirAbs, name);
+      let finalName = name;
+      let overwrite = false;
+      if (onConflict === 'rename') {
+        finalName = await uniqueNameInDir(targetDirAbs, name);
+      } else {
+        const existing = await lstatOrNull(path.join(targetDirAbs, name));
+        if (existing) {
+          if (onConflict === 'error') {
+            throw new WorkFileError(409, `目标位置已存在同名项：${name}`);
+          }
+          if (existing.isDirectory() || existing.isSymbolicLink()) {
+            throw new WorkFileError(409, `目标位置已存在同名文件夹或符号链接：${name}`);
+          }
+          overwrite = true;
+        }
+      }
       const destRel = joinRel(targetRel, finalName);
       const destAbs = absOf(ctx, destRel);
       await assertInsideWork(ctx, destAbs);
-      await moveTempFile(file.path, destAbs);
+      await moveTempFile(file.path, destAbs, overwrite);
       saved.push({ originalName, name: finalName, path: destRel, size: file.size || 0 });
     } catch (err) {
       errors.push({ name: originalName, error: describeBatchError(err) });

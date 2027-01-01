@@ -10,6 +10,8 @@ import os from 'os';
 import path from 'path';
 import multer from 'multer';
 import { param } from 'express-validator';
+import { config } from '../config';
+import { getUserFileWrite } from '../database/db';
 import { isValidRequest } from './utils/validate';
 import {
   WorkFileError,
@@ -107,6 +109,45 @@ function bodyOf(req: express.Request): Record<string, unknown> {
   return (req.body || {}) as Record<string, unknown>;
 }
 
+/**
+ * 判断当前请求用户是否允许调用作品文件写接口：
+ * - 未开启用户验证（config.auth === false）时直接放行，不做任何校验；
+ * - 开启用户验证时实时读取 t_user.allow_file_write，使开关变更立即生效。
+ */
+async function canCurrentUserWriteFiles(
+  req: express.Request & { user?: { name?: string } },
+): Promise<boolean> {
+  if (!config.auth) {
+    return true;
+  }
+  const userName = req.user?.name;
+  if (!userName) {
+    return false;
+  }
+  return getUserFileWrite(userName);
+}
+
+/**
+ * 作品文件写接口权限校验中间件；只读接口（tree/download/content）不受拦截。
+ */
+function requireWorkFileWritePermission(
+  req: express.Request & { user?: { name?: string } },
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  canCurrentUserWriteFiles(req)
+    .then((allowed) => {
+      if (!allowed) {
+        res.status(403).send({ error: '当前账号未开启作品文件写入权限' });
+        return;
+      }
+      next();
+    })
+    .catch((err) => {
+      sendWorkFileError(res, err);
+    });
+}
+
 function uploadMiddleware(req: express.Request, res: express.Response, next: express.NextFunction): void {
   upload.array('files', MAX_UPLOAD_FILES)(req, res, (err: unknown) => {
     if (!err) {
@@ -136,7 +177,12 @@ router.get('/:id/tree',
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
-    res.send(await getWorkFileTree(workIdOf(req)));
+    const tree = await getWorkFileTree(workIdOf(req));
+    const canWrite = await canCurrentUserWriteFiles(req as express.Request & { user?: { name?: string } });
+    res.send({
+      ...tree,
+      writable: tree.writable && canWrite,
+    });
   })
 );
 
@@ -174,6 +220,7 @@ router.get('/:id/content',
 
 // POST /api/files/:id/rename  body: { path, newName }
 router.post('/:id/rename',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -184,6 +231,7 @@ router.post('/:id/rename',
 
 // POST /api/files/:id/mkdir  body: { path: 父目录相对路径, name }
 router.post('/:id/mkdir',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -194,6 +242,7 @@ router.post('/:id/mkdir',
 
 // POST /api/files/:id/move  body: { paths: [], target: 目标目录 }
 router.post('/:id/move',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -204,6 +253,7 @@ router.post('/:id/move',
 
 // POST /api/files/:id/copy  body: { paths: [], target: 目标目录 }
 router.post('/:id/copy',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -214,6 +264,7 @@ router.post('/:id/copy',
 
 // POST /api/files/:id/delete  body: { paths: [], recursive: boolean }
 router.post('/:id/delete',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;
@@ -222,8 +273,9 @@ router.post('/:id/delete',
   })
 );
 
-// POST /api/files/:id/upload  multipart: path（目标目录）, files[]（可多选）
+// POST /api/files/:id/upload  multipart: path（目标目录）, onConflict（rename|overwrite|error）, files[]（可多选）
 router.post('/:id/upload',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   uploadMiddleware,
   asyncRoute(async (req, res) => {
@@ -240,7 +292,8 @@ router.post('/:id/upload',
     }
 
     try {
-      const result = await uploadWorkFiles(workIdOf(req), bodyOf(req).path, tempFiles);
+      const body = bodyOf(req);
+      const result = await uploadWorkFiles(workIdOf(req), body.path, tempFiles, body.onConflict);
       res.send(result);
     } catch (err) {
       // 目标目录校验失败等情况下 service 还没来得及逐个清理临时文件
@@ -252,6 +305,7 @@ router.post('/:id/upload',
 
 // POST /api/files/:id/fix-gbk  body: { paths: []（空=整个作品）, dryRun: boolean }
 router.post('/:id/fix-gbk',
+  requireWorkFileWritePermission,
   param('id').isInt(),
   asyncRoute(async (req, res) => {
     if (!isValidRequest(req, res)) return;

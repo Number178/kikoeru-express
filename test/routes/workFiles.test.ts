@@ -9,6 +9,7 @@ import type { TestApp } from '../helpers/app';
 import { getJson, jsonRequest, request } from '../helpers/http';
 import { seedWorkWithTrack } from '../helpers/db';
 import { TEST_MEDIA_ROOT } from '../setup/isolate';
+import { knex } from '../../src/database/db';
 import { getTrackRows } from '../../src/database/trackStore';
 import * as registry from '../../src/filesystem/backend/registry';
 
@@ -551,6 +552,139 @@ describe('作品内文件管理 /api/files/:id', () => {
       assert.equal((res.body as { remoteReadonly?: boolean }).remoteReadonly, true);
     } finally {
       (registry as unknown as { resolveWork: unknown }).resolveWork = original;
+    }
+  });
+
+  it('上传普通 .lrc 后自动更新 memo、lyric_status=local、t_track 并可被 query-lrc 匹配', async () => {
+    const workDir = newWorkDir();
+    writeFile(workDir, 'track01.wav', 'fake');
+    const seeded = await seedWorkWithTrack({ workDir, relPath: 'track01.wav', ext: '.wav', duration: 10, title: 'WF lrc' });
+
+    const form = new FormData();
+    form.append('path', '');
+    form.append('files', new Blob(['[00:00.00]hello\n']), 'track01.lrc');
+
+    const res = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.equal((res.body as { success?: boolean }).success, true);
+
+    const workRow = await knex('t_work').select('memo', 'lyric_status').where('id', seeded.workId).first();
+    const memo = typeof workRow.memo === 'string' ? JSON.parse(workRow.memo) : workRow.memo;
+    assert.equal(memo.isContainLyric, true);
+    assert.equal(workRow.lyric_status, 'local');
+
+    const rows = await getTrackRows(seeded.workId);
+    assert.ok(rows.some((row) => row.rel_path === 'track01.lrc'));
+
+    const queryRes = await getJson(`${app.baseUrl}/api/media/query-lrc/${seeded.workId}/${seeded.seq}`);
+    assert.equal(queryRes.status, 200);
+    const lyricList = (queryRes.body as { lyricList?: Array<{ title?: string; isAI?: boolean }> }).lyricList || [];
+    assert.ok(lyricList.some((item) => item.title === 'track01.lrc' && item.isAI === false));
+  });
+
+  it('上传 onConflict 策略：rename / error / overwrite 与非法参数校验', async () => {
+    const workDir = newWorkDir();
+    writeFile(workDir, 'track.wav', 'fake');
+    writeFile(workDir, 'track.lrc', 'v1');
+    fs.mkdirSync(workAbs(workDir, 'conflict-dir'), { recursive: true });
+    const seeded = await seedWorkWithTrack({ workDir, relPath: 'track.wav', ext: '.wav', duration: 5, title: 'WF conflict' });
+
+    // rename（显式传 rename）
+    const renameForm = new FormData();
+    renameForm.append('path', '');
+    renameForm.append('onConflict', 'rename');
+    renameForm.append('files', new Blob(['v2-rename']), 'track.lrc');
+    const renameRes = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: renameForm,
+    });
+    assert.equal(renameRes.status, 200);
+    assert.equal((renameRes.body as { success?: boolean }).success, true);
+    assert.equal(fs.readFileSync(workAbs(workDir, 'track.lrc'), 'utf8'), 'v1');
+    assert.equal(fs.readFileSync(workAbs(workDir, 'track (1).lrc'), 'utf8'), 'v2-rename');
+
+    // error：同名记入 errors，原文件保持不变
+    const errorForm = new FormData();
+    errorForm.append('path', '');
+    errorForm.append('onConflict', 'error');
+    errorForm.append('files', new Blob(['v2-error']), 'track.lrc');
+    const errorRes = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: errorForm,
+    });
+    assert.equal(errorRes.status, 200);
+    const errorBody = errorRes.body as { success?: boolean; errors?: Array<{ name?: string; error?: string }> };
+    assert.equal(errorBody.success, false);
+    assert.equal(errorBody.errors?.length, 1);
+    assert.equal(fs.readFileSync(workAbs(workDir, 'track.lrc'), 'utf8'), 'v1');
+
+    // overwrite：同名普通文件被覆盖且触发 finalizeChange
+    const overwriteForm = new FormData();
+    overwriteForm.append('path', '');
+    overwriteForm.append('onConflict', 'overwrite');
+    overwriteForm.append('files', new Blob(['[00:01.00]updated\n']), 'track.lrc');
+    const overwriteRes = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: overwriteForm,
+    });
+    assert.equal(overwriteRes.status, 200);
+    assert.equal((overwriteRes.body as { success?: boolean }).success, true);
+    assert.equal(fs.readFileSync(workAbs(workDir, 'track.lrc'), 'utf8'), '[00:01.00]updated\n');
+    const afterWork = await knex('t_work').select('lyric_status').where('id', seeded.workId).first();
+    assert.equal(afterWork.lyric_status, 'local');
+
+    // overwrite：同名目录不能被覆盖
+    const dirForm = new FormData();
+    dirForm.append('path', '');
+    dirForm.append('onConflict', 'overwrite');
+    dirForm.append('files', new Blob(['nope']), 'conflict-dir');
+    const dirRes = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: dirForm,
+    });
+    assert.equal(dirRes.status, 200);
+    const dirBody = dirRes.body as { success?: boolean; errors?: Array<{ error?: string }> };
+    assert.equal(dirBody.success, false);
+    assert.match(dirBody.errors?.[0]?.error || '', /文件夹/);
+    assert.equal(fs.statSync(workAbs(workDir, 'conflict-dir')).isDirectory(), true);
+
+    // 非法 onConflict 返回 400
+    const badForm = new FormData();
+    badForm.append('path', '');
+    badForm.append('onConflict', 'invalid');
+    badForm.append('files', new Blob(['nope']), 'new.lrc');
+    const badRes = await request(`${app.baseUrl}/api/files/${seeded.workId}/upload`, {
+      method: 'POST',
+      body: badForm,
+    });
+    assert.equal(badRes.status, 400);
+    assert.equal(fs.existsSync(workAbs(workDir, 'new.lrc')), false);
+  });
+
+  it('未开启用户验证时即使 admin.allow_file_write 为 false 仍放行写接口', async () => {
+    const workDir = newWorkDir();
+    const seeded = await seedText(workDir, 'a.txt');
+    await knex('t_user').where('name', '=', 'admin').update({ allow_file_write: false });
+    try {
+      const me = await getJson(`${app.baseUrl}/api/auth/me`);
+      assert.equal(me.status, 200);
+      assert.equal((me.body as { user: { allowFileWrite: boolean } }).user.allowFileWrite, true);
+
+      const tree = await getJson(`${app.baseUrl}/api/files/${seeded.workId}/tree`);
+      assert.equal(tree.status, 200);
+      assert.equal((tree.body as { writable: boolean }).writable, true);
+
+      const mkdir = await jsonRequest(`${app.baseUrl}/api/files/${seeded.workId}/mkdir`, 'POST', {
+        path: '',
+        name: 'no-auth-dir',
+      });
+      assert.equal(mkdir.status, 200);
+      assert.equal(fs.statSync(workAbs(workDir, 'no-auth-dir')).isDirectory(), true);
+    } finally {
+      await knex('t_user').where('name', '=', 'admin').update({ allow_file_write: true });
     }
   });
 

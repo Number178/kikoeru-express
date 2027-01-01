@@ -88,6 +88,7 @@
   "POST /api/work/scan/:id",
   "PUT /api/config/admin",
   "PUT /api/credentials/user",
+  "PUT /api/credentials/user/file-write",
   "PUT /api/histroy",
   "PUT /api/lyric/translate/:id/:index",
   "PUT /api/playlists/:id",

@@ -68,6 +68,7 @@ interface UserRecord {
   name: string;
   group?: string;
   password?: string;
+  allow_file_write?: boolean;
 }
 
 /** knex 事务提供者 */
@@ -156,6 +157,21 @@ async function fixDatabase(){
     } catch (err) {
       console.error('重建 staticMetadata 视图失败', err);
     }
+  }
+
+  // 兼容未提升版本号直接升级的已有库：确保 t_user 存在 allow_file_write 列，
+  // 已有老用户（含非 admin）统一回填为 true，避免升级后产生 breaking change。
+  try {
+    const hasAllowFileWrite = await knex.schema.hasColumn('t_user', 'allow_file_write');
+    if (!hasAllowFileWrite) {
+      await knex.schema.alterTable('t_user', (table) => {
+        table.boolean('allow_file_write').notNullable().defaultTo(false);
+      });
+      await knex('t_user').update({ allow_file_write: true });
+      console.log('已为 t_user 补充 allow_file_write 列');
+    }
+  } catch (err) {
+    console.error('补充 t_user.allow_file_write 列失败', err);
   }
 }
 
@@ -867,8 +883,39 @@ const createUser = (user: UserRecord) => knex.transaction(trx => trx('t_user')
     if (res) {
       throw new Error(`用户 ${user.name} 已存在.`);
     }
+    const allowFileWrite = user.allow_file_write === undefined
+      ? user.group === 'administrator'
+      : Boolean(user.allow_file_write);
     return trx('t_user')
-      .insert(user);
+      .insert({
+        ...user,
+        allow_file_write: allowFileWrite,
+      });
+  }));
+
+/**
+ * 查询指定用户是否允许调用作品文件写接口。
+ */
+const getUserFileWrite = async (name: string): Promise<boolean> => {
+  const row = await knex('t_user').select('allow_file_write').where('name', '=', name).first();
+  return Boolean(row && row.allow_file_write);
+};
+
+/**
+ * 更新指定用户的作品文件写入权限开关。
+ */
+const updateUserFileWrite = (name: string, allowFileWrite: boolean) => knex.transaction(trx => trx('t_user')
+  .where('name', '=', name)
+  .first()
+  .then((res) => {
+    if (!res) {
+      throw new Error('用户名错误.');
+    }
+    return trx('t_user')
+      .where('name', '=', name)
+      .update({
+        allow_file_write: Boolean(allowFileWrite),
+      });
   }));
 
 /**
@@ -1236,6 +1283,7 @@ export {
   updateWorkLocalLyricStatus, updateWorkAILyricStatus,
   getLabels, getMetadata,
   createUser, updateUserPassword, resetUserPassword, deleteUser,
+  getUserFileWrite, updateUserFileWrite,
   getWorksWithReviews, updateUserReview, deleteUserReview,
   getPlayHistroy, updatePlayHistroy, deletePlayHistroy,
   createTranslateTask, getTranslateTasks, markWorkAILyricStatus,

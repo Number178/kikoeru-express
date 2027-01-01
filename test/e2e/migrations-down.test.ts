@@ -53,5 +53,6 @@ describe('迁移：从最旧 schema 回滚 down', () => {
     assert.equal(await knex.schema.hasTable('t_review'), false);
     // 后续迁移加的列应被移除
     assert.equal(await knex.schema.hasColumn('t_work', 'is_custom_meta'), false);
+    assert.equal(await knex.schema.hasColumn('t_user', 'allow_file_write'), false);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * 真实执行迁移链：先用 test/fixtures/legacySchema.ts 建出最旧的基础结构，
- * 再完整跑一遍 knexMigrate('up')，验证 29 个增量迁移都能应用并到达预期结构。
+ * 再完整跑一遍 knexMigrate('up')，验证 30 个增量迁移都能应用并到达预期结构。
  *
  * 迁移生产上用 KNEX_ENV=upgrade（关闭外键）执行，这里保持一致。
  */
@@ -13,8 +13,12 @@ import { createLegacySchema } from '../fixtures/legacySchema';
 describe('迁移：从最旧 schema 完整应用 up', () => {
   after(async () => { await knex.destroy(); });
 
-  it('29 个增量迁移全部应用并建出预期结构', async () => {
+  it('30 个增量迁移全部应用并建出预期结构', async () => {
     await createLegacySchema(knex);
+    await knex('t_user').insert([
+      { name: 'admin', password: 'pw', group: 'administrator' },
+      { name: 'user01', password: 'pw', group: 'user' },
+    ]);
 
     const prevEnv = process.env.KNEX_ENV;
     process.env.KNEX_ENV = 'upgrade';
@@ -40,6 +44,12 @@ describe('迁移：从最旧 schema 完整应用 up', () => {
     }
     // t_review 上后续迁移新增的列
     assert.equal(await knex.schema.hasColumn('t_review', 'progress'), true);
+    // t_user 上后续迁移新增的列及默认值回填
+    assert.equal(await knex.schema.hasColumn('t_user', 'allow_file_write'), true);
+    const adminRow = await knex('t_user').where('name', '=', 'admin').first();
+    const userRow = await knex('t_user').where('name', '=', 'user01').first();
+    assert.equal(Boolean(adminRow.allow_file_write), true);
+    assert.equal(Boolean(userRow.allow_file_write), true);
 
     // 最新迁移重建过的视图应含 root_folder
     const info = await knex('staticMetadata').columnInfo();
